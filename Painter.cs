@@ -28,8 +28,7 @@ internal enum Map
 /// </list>
 /// The body's colour is always computed from those, never replaced: the body shader (JS Games/Dragon Bumped Spec)
 /// gives, measured to 1.7 / 255, colour = detail × (skin × (1 − r − g − b) + pattern × g + details × b + white × r),
-/// with r g b the mask's. So an image in place of the detail map is still tinted by the colours. <see cref="Compose"/>
-/// does the same on the CPU, for the result's preview and its baked export.
+/// with r g b the mask's. So an image in place of the detail map is still tinted by the colours.
 /// </summary>
 internal sealed class Painter
 {
@@ -51,11 +50,7 @@ internal sealed class Painter
     private readonly DateTime[] replacedTime = new DateTime[Maps];
     private float nextPoll;
 
-    // The previews: the result composed at PreviewSize from the detail and mask read back at that size; Normal decoded.
-    private Color32[] previewDetail, previewMask;
-    private Texture2D resultPreview, normalPreview;
-    private bool previewStale = true;
-    private float nextPreview;
+    private Texture2D normalPreview; // the game's normal map decoded, for its thumbnail
 
     public static string TexturesDir => Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), "Textures");
 
@@ -82,12 +77,12 @@ internal sealed class Painter
 
     public void Dispose()
     {
-        foreach (Texture2D t in replaced.Concat(new[] { resultPreview, normalPreview }))
+        foreach (Texture2D t in replaced.Concat(new[] { normalPreview }))
             if (t != null)
                 Object.Destroy(t);
     }
 
-    /// <summary>Per frame: replaced files that changed are read again; the result's preview follows the colours.</summary>
+    /// <summary>Per frame: replaced files that changed are read again.</summary>
     public void Tick()
     {
         if (Time.unscaledTime >= nextPoll)
@@ -99,12 +94,6 @@ internal sealed class Painter
                     Plugin.Log.LogInfo($"paint: {Path.GetFileName(replacedFile[i])} changed, reading it again");
                     Replace((Map)i, replacedFile[i], save: false);
                 }
-        }
-        if (previewStale && Time.unscaledTime >= nextPreview)
-        {
-            nextPreview = Time.unscaledTime + 0.1f;
-            previewStale = false;
-            UpdateResultPreview();
         }
     }
 
@@ -119,7 +108,6 @@ internal sealed class Painter
         color.a = 1;
         colors[slot] = color;
         ApplyColors();
-        previewStale = true;
         if (save)
             Save();
     }
@@ -129,7 +117,6 @@ internal sealed class Painter
     {
         Array.Copy(original, colors, 3);
         ApplyColors();
-        previewStale = true;
         Save();
     }
 
@@ -152,8 +139,6 @@ internal sealed class Painter
         ? normalPreview ??= Decode(originals[(int)Map.Normal], PreviewSize)
         : originals[(int)map]);
 
-    /// <summary>The body's colour as the shader computes it (small; follows the colours and maps).</summary>
-    public Texture ResultPreview => resultPreview;
 
     private Texture Current(Map map) => (Texture)replaced[(int)map] ?? originals[(int)map];
 
@@ -165,8 +150,6 @@ internal sealed class Painter
         body.SetTexture("_ColorMask", Current(Map.Mask));
         if (originals[(int)Map.Normal] != null)
             body.SetTexture("_BumpMap", Current(Map.Normal));
-        previewDetail = previewMask = null; // read back again for the preview
-        previewStale = true;
     }
 
     /// <summary>Puts an image from a file in place of a map (and keeps watching the file).</summary>
@@ -202,65 +185,16 @@ internal sealed class Painter
         }
     }
 
-    /// <summary>Writes the body's colour as the shader computes it now (detail × colours, through the mask), at the
-    /// detail map's size, to a new PNG in <paramref name="folder"/>. Returns its path.</summary>
-    public string ExportBaked(string folder)
+    /// <summary>Back to the game's own map.</summary>
+    public void Restore(Map map)
     {
-        Texture detail = Current(Map.Detail);
-        int size = detail != null ? Mathf.Max(detail.width, detail.height) : 1024;
-        return Write(ToTexture(Compose(Read(detail, size), Read(Current(Map.Mask), size)), size), folder, "baked");
-    }
-
-    /// <summary>Saves <paramref name="tex"/> (then destroys it) as &lt;Species&gt;-&lt;what&gt;.png in the folder; never
-    /// overwrites a file (which might be one being painted): -2, -3... instead.</summary>
-    private string Write(Texture2D tex, string folder, string what)
-    {
-        try
-        {
-            Directory.CreateDirectory(folder);
-            string name = $"{species}-{what}";
-            string path = Path.Combine(folder, name + ".png");
-            for (int n = 2; File.Exists(path); n++)
-                path = Path.Combine(folder, $"{name}-{n}.png");
-            File.WriteAllBytes(path, tex.EncodeToPNG());
-            Plugin.Log.LogInfo($"paint: exported {path}");
-            return path;
-        }
-        finally
-        {
-            Object.Destroy(tex);
-        }
-    }
-
-    private void UpdateResultPreview()
-    {
-        if (body == null)
-            return;
-        previewDetail ??= Read(Current(Map.Detail), PreviewSize);
-        previewMask ??= Read(Current(Map.Mask), PreviewSize);
-        Color32[] pixels = Compose(previewDetail, previewMask);
-        if (resultPreview == null)
-            resultPreview = new Texture2D(PreviewSize, PreviewSize, TextureFormat.RGBA32, false) { name = "Result preview" };
-        resultPreview.SetPixels32(pixels);
-        resultPreview.Apply();
-    }
-
-    /// <summary>The shader's colouring, on the CPU: detail × (skin × (1 − r − g − b) + pattern × g + details × b + r).</summary>
-    private Color32[] Compose(Color32[] detail, Color32[] mask)
-    {
-        Color32[] o = new Color32[detail.Length];
-        Color c0 = colors[0], c1 = colors[1], c2 = colors[2];
-        const float n = 1 / 255f;
-        for (int i = 0; i < o.Length; i++)
-        {
-            Color32 d = detail[i], m = mask[i];
-            float r = m.r * n, g = m.g * n, b = m.b * n, k = Mathf.Max(0, 1 - r - g - b);
-            float tr = c0.r * k + c1.r * g + c2.r * b + r;
-            float tg = c0.g * k + c1.g * g + c2.g * b + r;
-            float tb = c0.b * k + c1.b * g + c2.b * b + r;
-            o[i] = new Color32((byte)Mathf.Min(255, d.r * tr), (byte)Mathf.Min(255, d.g * tg), (byte)Mathf.Min(255, d.b * tb), 255);
-        }
-        return o;
+        int i = (int)map;
+        if (replaced[i] != null)
+            Object.Destroy(replaced[i]);
+        replaced[i] = null;
+        replacedFile[i] = null;
+        ApplyMaps();
+        Save();
     }
 
     /// <summary>A texture's pixels at size × size, through the GPU (game textures aren't readable; compressed ones

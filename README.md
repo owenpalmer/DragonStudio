@@ -3,7 +3,7 @@
 A dragon designer inside School of Dragons: paint a dragon's colours and resize its parts, species by species, with
 the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app.
 
-Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images; a baked export) and
+Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images) and
 **animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
 architecture, what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game
 yet.
@@ -55,11 +55,12 @@ settled their own state. The bone label and the help line along the bottom are t
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
-  - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette, Reset), then
-    the result, as the shader computes it, with **Export baked…** (a folder in the system's chooser; never
-    overwrites: `-2`, `-3`...).
-  - **Detail**, **Mask**, **Normal**: the image and **Change…** (the system's file chooser, starting in the Textures
-    folder), and under them its path, or "Default, in the dragon's bundle: <texture>".
+  - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette), without its
+    Reset button, so the three slots fit in its frame.
+  - **Detail**, **Mask**, **Normal**: the image beside **Change…** (the system's file chooser, starting in the
+    Textures folder) and **Use original** (greyed out while it's the original: going back to the game's own map isn't
+    the same as changing to an exported copy of it), and under them its path, or "Default, in the dragon's bundle:
+    <texture>".
 - **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
   the playing one in gold; **Loop** off plays a clip once and goes back to the idle.
 
@@ -77,9 +78,9 @@ Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json`: the col
 - **The colour is always computed, never replaced**: colour = detail × the tints placed by the mask (see Textures
   below). So an image in place of the Detail map (the user's lava, say) is still tinted by the colours: white shows it
   as it is, any other colour multiplies it (it can darken, not brighten); where the mask is red the detail shows
-  untinted. The result's thumbnail and **Export baked** compose it on the CPU from the detail and mask read back
-  through the GPU. (An earlier version could replace the colour itself and give each slot an image; both hid that the
-  colour is baked, and the Detail map does the job.)
+  untinted. (An earlier version could replace the colour itself and give each slot an image; both hid that the colour
+  is computed, and the Detail map does the job. A baked export and a result thumbnail came and went too: in git
+  history, `Painter.Compose`.)
 - **Normal**: the game's is DXT5nm (X in alpha); the thumbnail decodes it; a replacement can be plain RGB, which the
   shader's UnpackNormal also reads.
 - **Watching**: a replaced map is read again within a second of its file changing: save it in an image editor and the
@@ -185,7 +186,7 @@ component plays on its own.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
 - `StudioUi.cs`: the sidebar (modes, pages, bone label, help line), copies of the game's widgets.
-- `Painter.cs`: colours, texture maps, the result and its export, the paint file.
+- `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser from inside Wine.
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.
 - `tools/export-textures.cs`: texture export (see Textures).

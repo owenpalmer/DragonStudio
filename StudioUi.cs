@@ -39,7 +39,6 @@ internal sealed class StudioUi
                          PickerPath = "Anchor-Center/ColorSelection/ColorPicker",   // customisation: the palette,
                          MarkerPath = "Anchor-Center/ColorSelection/ColorSelector", // its marker,
                          SlotsPath = "Anchor-Center/ColorSelection/CheckBox/",      // Skin / Pattern / Details,
-                         ResetColorsPath = "Anchor-Center/ColorSelection/ResetBtn",  // its red Reset,
                          CellPath = "Anchor-Center/Template",                       // an item cell,
                          CellSelectPath = "Anchor-Center/ItemSelect",               // its highlight
                          TabPath = "Anchor-Center/Tabs/TglTabGameplay",
@@ -327,17 +326,16 @@ internal sealed class StudioUi
         public bool Open = true;
         public Transform Arrow;
         public UILabel Summary;
-        // A map's section: its thumbnail and file path. Note: what's going on (shown under Export baked in Colours,
-        // in the header's summary in the others).
+        // A map's section: its thumbnail, file path and Use original; Note: what's going on (in the header's summary).
         public Map? Map;
         public UITexture Thumb;
-        public UILabel Path, Status;
+        public UILabel Path;
+        public KAButton Original;
         public string Note;
     }
 
     private readonly List<Section> sections = new();
     private UIScrollView scroll;
-    private Section coloursSection;
 
     private void BuildPaint(Transform page)
     {
@@ -358,9 +356,9 @@ internal sealed class StudioUi
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
         AddScrollBar(page);
 
-        coloursSection = AddSection(content.transform, "Colours", 320, BuildColours);
+        AddSection(content.transform, "Colours", 198, BuildColours);
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(content.transform, m.ToString(), 136, s => BuildMap(s, m));
+            AddSection(content.transform, m.ToString(), 150, s => BuildMap(s, m));
         LayoutSections();
         scroll.ResetPosition();
     }
@@ -463,7 +461,7 @@ internal sealed class StudioUi
     // ------------------------------------------------------------------ Paint: Colours
 
     private static readonly string[] SlotButtons = { "SkinColorBtn", "PatternColorBtn", "DetailColorBtn" };
-    private UITexture palette, resultThumb;
+    private UITexture palette;
     private Transform marker;
     private readonly KAToggleButton[] slotButtons = new KAToggleButton[3];
     private readonly UIWidget[] swatches = new UIWidget[3];
@@ -486,26 +484,13 @@ internal sealed class StudioUi
         for (int i = 0; i < 3; i++)
         {
             int s = i;
-            GameObject b = Copy(custom, SlotsPath + SlotButtons[i], slotRow, Painter.Slots[i], -132 + i * 84, -110);
+            GameObject b = Copy(custom, SlotsPath + SlotButtons[i], slotRow, Painter.Slots[i], (i - 1) * 84, -110); // centred: no Reset
             slotButtons[i] = b.GetComponent<KAToggleButton>();
             slotButtons[i]._Grouped = true;
             swatches[i] = b.transform.Find("Background").GetComponent<UIWidget>();
             OnClick(b, () => SelectSlot(s));
         }
-        GameObject reset = Copy(custom, ResetColorsPath, colours, "ResetColours", 134, -106);
-        OnClick(reset, () =>
-        {
-            DevScene.Painter?.ResetColors();
-            PlaceMarker();
-        });
         SelectSlot(0);
-
-        // What the shader makes of it all: computed, never replaced; it can be baked into a PNG.
-        resultThumb = Thumb(body, "Result", -98, -246);
-        Label(body, "ResultTitle", 40, -214, 184, 26, 19, "The result");
-        Label(body, "ResultText", 40, -240, 184, 24, 15, "Detail × colours, by the Mask", Faint, lines: 1);
-        Button(body, "ExportBaked", 40, -276, 176, 38, "Export baked…", 18, () => ExportBaked(section));
-        section.Status = Label(body, "Status", 0, -306, ScrollWidth - 16, 22, 14, "", Faint, lines: 1);
     }
 
     private void SelectSlot(int s)
@@ -517,14 +502,21 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ Paint: Detail, Mask, Normal
 
-    /// <summary>The map's image beside a Change button, and under them where the image comes from.</summary>
+    /// <summary>The map's image beside Change and Use original (one above the other), and under them where the image
+    /// comes from. Use original is greyed out while the map is the game's own: going back to it isn't the same as
+    /// changing to an exported copy of it.</summary>
     private void BuildMap(Section s, Map m)
     {
         Transform body = s.Body;
         s.Map = m;
-        s.Thumb = Thumb(body, "Thumb", -98, -42);
-        Button(body, "Change", 40, -42, 150, 42, "Change…", 20, () => Change(s, m));
-        s.Path = Label(body, "Path", 0, -106, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
+        s.Thumb = Thumb(body, "Thumb", -98, -46);
+        Button(body, "Change", 40, -25, 170, 38, "Change…", 19, () => Change(s, m));
+        s.Original = Button(body, "Original", 40, -67, 170, 38, "Use original", 19, () =>
+        {
+            DevScene.Painter?.Restore(m);
+            s.Note = null;
+        });
+        s.Path = Label(body, "Path", 0, -118, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
     }
 
     /// <summary>Picks an image file for a map in the system's file chooser (starting in the Textures folder).</summary>
@@ -539,35 +531,6 @@ internal sealed class StudioUi
             return;
         }
         s.Note = "choosing…";
-    }
-
-    /// <summary>Writes the baked colour to a folder picked in the system's file chooser.</summary>
-    private void ExportBaked(Section s)
-    {
-        if (!FileDialog.Choose("Export the baked colour to which folder?", Painter.TexturesDir, folder: true, folder =>
-            {
-                Painter painter = DevScene.Painter;
-                if (folder == null || painter == null)
-                {
-                    s.Note = null;
-                    return;
-                }
-                try
-                {
-                    string path = painter.ExportBaked(folder);
-                    s.Note = "Exported " + System.IO.Path.GetFileName(path);
-                }
-                catch (Exception e)
-                {
-                    Plugin.Log.LogError("export: " + e);
-                    s.Note = "Couldn't write there: " + e.Message;
-                }
-            }))
-        {
-            s.Note = FileDialog.Busy ? "A file chooser is already open" : "Couldn't open the file chooser (zenity)";
-            return;
-        }
-        s.Note = "Choosing a folder…";
     }
 
     /// <summary>A path in lines of at most <paramref name="max"/> characters, broken after its slashes (NGUI only
@@ -640,9 +603,6 @@ internal sealed class StudioUi
         for (int i = 0; i < 3; i++)
             if (swatches[i].color != painter.GetColor(i))
                 swatches[i].color = painter.GetColor(i);
-        if (resultThumb.mainTexture != painter.ResultPreview)
-            resultThumb.mainTexture = painter.ResultPreview;
-        Show(coloursSection.Status, coloursSection.Note ?? "");
         foreach (Section s in sections)
         {
             if (s.Map is not { } m)
@@ -654,6 +614,8 @@ internal sealed class StudioUi
             string file = painter.ReplacedFile(m);
             Show(s.Path, replaced ? WrapPath(FileDialog.ToUnix(file) ?? file, 40) : "Default, in the dragon's bundle: " + painter.OriginalName(m));
             Show(s.Summary, s.Note ?? (replaced ? System.IO.Path.GetFileName(file) : "default"));
+            if ((s.Original.GetState() == KAUIState.DISABLED) == replaced)
+                s.Original.SetDisabled(!replaced);
         }
 
         if (!markerPlaced)

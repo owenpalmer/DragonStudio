@@ -143,8 +143,8 @@ One plugin, three layers.
    saved per species. Next: decide limits and which bones a player sees.
 2b. **Editor UI** (2026-12-10, `StudioUi.cs`, `Painter.cs`): a sidebar of the game's own widgets with Shape / Paint /
    Play modes: the selected bone; Paint as a scrolling panel of collapsible sections (the game's colour picker for the
-   three tints and the computed result with a baked export; Detail, Mask and Normal each replaced by an image file
-   picked in the system's chooser, reloaded when the file changes); the clips by category with loop or play once.
+   three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
+   the file changes, or back to the original); the clips by category with loop or play once.
    Bone length / radius sliders: not yet (dragging and scrolling do it).
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
