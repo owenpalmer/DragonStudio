@@ -143,6 +143,7 @@ internal static class DevScene
             Object.Destroy(go);
         SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // their roots were in the scene too
         SoDMods.SodUi.Ui.Hide(StudioUi.LeftName);
+        SoDMods.SodUi.Ui.Hide(StudioUi.RightName);
         Pet = null;
         Editor?.Dispose();
         Editor = null;
