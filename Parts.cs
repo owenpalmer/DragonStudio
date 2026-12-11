@@ -20,7 +20,7 @@ namespace SoDMods.DragonStudio;
 /// </summary>
 internal sealed class Parts
 {
-    private const float MinSize = 0.02f, MaxSize = 4f, SizePerNotch = 1.06f;
+    private const float MinSize = 0.02f, MaxSize = 4f, SizePerNotch = 1.06f, MinLength = 0.2f, MaxLength = 6f;
     private static readonly Color Plain = new(0.85f, 0.83f, 0.78f), Lit = new(1f, 0.8f, 0.3f);
 
     /// <summary>A shape parts can have: its mesh in the part's own space (size 1: the part's scale is its size), where
@@ -29,7 +29,7 @@ internal sealed class Parts
     private sealed class PartShape
     {
         public Mesh Mesh;
-        public float BaseY, Sink, NewSize;
+        public float BaseY, TopY, Sink, NewSize;
         public Bounds Pick;
         public bool Ours; // built here (destroyed with the editor), not Unity's own
         public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
@@ -45,6 +45,7 @@ internal sealed class Parts
         public Material Material;
         public bool OnDragon;
         public Part Twin; // its mirror image on the other side (none on the centre line)
+        public float Length = 1; // stretched along its axis (its local y) by this, on top of its size
         public Transform T => Go.transform;
     }
 
@@ -54,6 +55,7 @@ internal sealed class Parts
         public Transform Parent;
         public Vector3 Pos, Scale;
         public Quaternion Rot;
+        public float Length;
         public bool Shown;
     }
 
@@ -70,6 +72,7 @@ internal sealed class Parts
     private readonly int layer;
     private readonly Shader shader;
     private readonly Transform loose; // where a part being dragged off the dragon hangs
+    private readonly PartGizmo gizmo; // the selected part's arrows
 
     private Part hover, drag, selected;
     private Part grabbed;  // pressed on, not moved yet: a click selects it, a drag (a few pixels) moves it
@@ -77,6 +80,12 @@ internal sealed class Parts
     private Vector2 pressAt, grabAt;
     // A part being moved (and its twin): where they were, to go back there if it's dropped off the dragon.
     private Placed was, twinWas;
+    // The handles: the one under the mouse, the one pressed (a move arrow, until the drag ends), the mouse's offset from
+    // the part's base on screen when it was pressed (the base keeps it while moving), and lengthening (the tip arrow).
+    private int handleHover = PartGizmo.None, handleHeld = PartGizmo.None;
+    private Vector2 dragOffset;
+    private bool stretching;
+    private float stretchFrom, stretchHeight, stretchLength;
 
     /// <summary>Mirroring (the bone editor's, M): a part off the centre line has a twin on the other side, reflected
     /// across the dragon's middle; moving, sizing or removing one does the same to the other.</summary>
@@ -94,10 +103,10 @@ internal sealed class Parts
     public bool KeysBlocked { get; set; }
 
     public bool Dragging => drag != null;
-    public bool OwnsLeftButton => drag != null || grabbed != null;
+    public bool OwnsLeftButton => drag != null || grabbed != null || stretching;
     public bool OwnsWheel => (drag ?? hover) != null;
-    /// <summary>On a part (as of the last frame: the bone editor, which runs first, leaves the mouse alone).</summary>
-    public bool HasMouse => drag != null || grabbed != null || hover != null;
+    /// <summary>On a part or a handle (as of the last frame: the bone editor, which runs first, leaves the mouse alone).</summary>
+    public bool HasMouse => drag != null || grabbed != null || hover != null || stretching || handleHover != PartGizmo.None;
     public int Count => parts.Count;
 
     public bool HasSelection => selected != null;
@@ -107,6 +116,8 @@ internal sealed class Parts
     public bool SelectedHasTwin => Mirror && selected?.Twin != null;
     /// <summary>The selected part's size as seen, against a new one's (×1).</summary>
     public float SelectedSize => selected == null ? 0 : WorldSize(selected) / selected.Kind.NewSize;
+
+    public float SelectedLength => selected?.Length ?? 1;
 
     public bool HasShape(string shape) => shapes.ContainsKey(shape);
 
@@ -133,7 +144,7 @@ internal sealed class Parts
         GameObject probe = GameObject.CreatePrimitive(PrimitiveType.Cube); // for Unity's own cube mesh
         shapes["cube"] = new PartShape
         {
-            Mesh = probe.GetComponent<MeshFilter>().sharedMesh, BaseY = -0.5f, Sink = 0.2f, NewSize = defaultSize,
+            Mesh = probe.GetComponent<MeshFilter>().sharedMesh, BaseY = -0.5f, TopY = 0.5f, Sink = 0.2f, NewSize = defaultSize,
             Pick = new Bounds(Vector3.zero, Vector3.one),
         };
         Object.DestroyImmediate(probe);
@@ -143,6 +154,7 @@ internal sealed class Parts
         shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         loose = new GameObject("Loose parts").transform;
         loose.SetParent(pet.transform.parent, false);
+        gizmo = new PartGizmo(pet.transform.parent, layer);
         path = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".parts.json");
         Load();
     }
@@ -158,6 +170,7 @@ internal sealed class Parts
             Destroy(drag.Twin);
         if (loose != null)
             Object.Destroy(loose.gameObject);
+        gizmo.Dispose();
         Object.Destroy(baked);
         foreach (PartShape shape in shapes.Values)
             if (shape.Ours)
@@ -175,18 +188,36 @@ internal sealed class Parts
         {
             if (drag != null)
                 Drop(off: true);
+            if (stretching)
+                EndStretch();
             hover = grabbed = null;
+            handleHover = handleHeld = PartGizmo.None;
+            gizmo.Hide();
             Tint();
             return;
         }
         Vector2 mouse = Input.mousePosition;
-        hover = drag == null && !MouseBlocked ? PickPart(camera.ScreenPointToRay(mouse)) : null;
-        if (Input.GetMouseButtonDown(0) && !MouseBlocked && drag == null)
+        Ray ray = camera.ScreenPointToRay(mouse);
+        PlaceGizmo(camera); // where the pose put the part this frame
+        bool free = drag == null && grabbed == null && !stretching && !MouseBlocked;
+        handleHover = free ? gizmo.Pick(camera, mouse) : PartGizmo.None;
+        hover = free && handleHover == PartGizmo.None ? PickPart(ray) : null;
+        if (Input.GetMouseButtonDown(0) && free)
         {
-            if (hover != null)
+            if (handleHover == PartGizmo.Tip)
+                BeginStretch(ray);
+            else if (handleHover != PartGizmo.None) // a move arrow: like dragging the part, its base keeping its place
+            {                                       // relative to the mouse
+                grabbed = selected;
+                grabAt = mouse;
+                handleHeld = handleHover;
+                dragOffset = (Vector2)camera.WorldToScreenPoint(BasePoint(selected)) - mouse;
+            }
+            else if (hover != null)
             {
                 grabbed = selected = hover; // selected at once
                 grabAt = mouse;
+                dragOffset = Vector2.zero;
             }
             else
             {
@@ -194,10 +225,22 @@ internal sealed class Parts
                 pressAt = mouse;
             }
         }
+        if (stretching)
+        {
+            if (selected == null)
+                stretching = false;
+            else if (Input.GetMouseButton(0))
+                Stretch(ray);
+            else
+                EndStretch();
+        }
         if (grabbed != null)
         {
             if (!Input.GetMouseButton(0))
+            {
                 grabbed = null; // a click: selected, left where it is
+                handleHeld = PartGizmo.None;
+            }
             else if ((mouse - grabAt).magnitude > 4 * Screen.height / 600f)
             {
                 drag = grabbed;
@@ -211,7 +254,7 @@ internal sealed class Parts
         if (drag != null)
         {
             if (Input.GetMouseButton(0))
-                Follow(camera, mouse);
+                Follow(camera, mouse + dragOffset);
             else
                 Drop(off: !drag.OnDragon || OverUi);
         }
@@ -229,9 +272,67 @@ internal sealed class Parts
             if (drag == null)
                 Save();
         }
-        if (!KeysBlocked && drag == null && selected != null && Input.GetKeyDown(KeyCode.Delete))
+        if (!KeysBlocked && drag == null && !stretching && selected != null && Input.GetKeyDown(KeyCode.Delete))
             RemoveSelected();
+        PlaceGizmo(camera); // where it's been moved to
+        gizmo.Light(stretching ? PartGizmo.Tip : handleHeld != PartGizmo.None ? handleHeld : handleHover);
         Tint();
+    }
+
+    /// <summary>The handles round the selected part (or the one being moved), while it's on the dragon.</summary>
+    private void PlaceGizmo(Camera camera)
+    {
+        Part p = drag != null ? dragIsNew || !drag.OnDragon ? null : drag : selected;
+        if (p == null || !p.Go.activeInHierarchy)
+        {
+            gizmo.Hide();
+            return;
+        }
+        Transform t = p.T;
+        Bounds b = p.Kind.Mesh.bounds;
+        float reach = Mathf.Max(b.extents.x, b.extents.z) * WorldSize(p);
+        gizmo.Show(camera, BasePoint(p), t.up, t.right, t.forward, reach, Tip(p));
+    }
+
+    // ------------------------------------------------------------------ lengthening (the tip's arrow)
+
+    private void BeginStretch(Ray ray)
+    {
+        if (selected == null || AlongAxis(selected, ray) is not float at)
+            return;
+        stretching = true;
+        stretchFrom = at;
+        stretchLength = selected.Length;
+        stretchHeight = Vector3.Distance(Tip(selected), BasePoint(selected));
+    }
+
+    /// <summary>The tip follows the mouse along the part's axis (the base stays put); the twin does the same.</summary>
+    private void Stretch(Ray ray)
+    {
+        if (AlongAxis(selected, ray) is not float at || stretchHeight < 1e-5f)
+            return;
+        float height = Mathf.Max(stretchHeight * 0.01f, stretchHeight + at - stretchFrom);
+        SetLength(selected, stretchLength * height / stretchHeight);
+        if (Mirror && selected.Twin != null)
+            SetLength(selected.Twin, selected.Length);
+    }
+
+    private void EndStretch()
+    {
+        stretching = false;
+        Save();
+        if (selected != null)
+            Plugin.Log.LogInfo($"parts: {selected.Shape} on {selected.T.parent.name}, length ×{selected.Length:0.00}");
+    }
+
+    /// <summary>How far along the part's axis (from its base) the mouse's ray passes closest; none when the ray runs
+    /// along the axis.</summary>
+    private static float? AlongAxis(Part p, Ray ray)
+    {
+        Vector3 axis = p.T.up.normalized, w = BasePoint(p) - ray.origin;
+        float b = Vector3.Dot(axis, ray.direction), d = Vector3.Dot(axis, w), e = Vector3.Dot(ray.direction, w);
+        float across = 1 - b * b;
+        return across < 1e-3f ? null : (b * e - d) / across;
     }
 
     /// <summary>A new part of this shape, carried by the mouse (the sidebar's tile was pressed): dropped on the dragon it
@@ -304,7 +405,7 @@ internal sealed class Parts
                 forward = Vector3.ProjectOnPlane(camera.transform.up, normal);
             t.rotation = Quaternion.LookRotation(forward, normal);
             SetWorldSize(drag, size);
-            t.position = point + normal * (size * drag.Kind.Lift);
+            t.position = point + normal * (size * drag.Length * drag.Kind.Lift);
             drag.OnDragon = true;
             PlaceTwin(drag, bone);
         }
@@ -355,6 +456,7 @@ internal sealed class Parts
         if (twin.T.parent != other)
             twin.T.SetParent(other, true);
         twin.T.SetPositionAndRotation(Reflect(p.T.position), Quaternion.LookRotation(ReflectDirection(p.T.forward), ReflectDirection(p.T.up)));
+        twin.Length = p.Length;
         SetWorldSize(twin, WorldSize(p));
         twin.OnDragon = true;
         if (!twin.Go.activeSelf)
@@ -375,6 +477,7 @@ internal sealed class Parts
     {
         Part p = drag;
         drag = null;
+        handleHeld = PartGizmo.None;
         Part twin = p.Twin;
         if (!off)
         {
@@ -411,14 +514,15 @@ internal sealed class Parts
 
     private static Placed Snapshot(Part p) => new()
     {
-        Parent = p.T.parent, Pos = p.T.localPosition, Rot = p.T.localRotation, Scale = p.T.localScale, Shown = p.Go.activeSelf,
+        Parent = p.T.parent, Pos = p.T.localPosition, Rot = p.T.localRotation, Scale = p.T.localScale, Length = p.Length,
+        Shown = p.Go.activeSelf,
     };
 
     private static void Restore(Part p, Placed was)
     {
         Transform t = p.T;
         t.SetParent(was.Parent, false);
-        (t.localPosition, t.localRotation, t.localScale) = (was.Pos, was.Rot, was.Scale);
+        (t.localPosition, t.localRotation, t.localScale, p.Length) = (was.Pos, was.Rot, was.Scale, was.Length);
         p.Go.SetActive(was.Shown);
         p.OnDragon = true;
     }
@@ -471,17 +575,33 @@ internal sealed class Parts
     private static void SetWorldSize(Part p, float size)
     {
         float parent = p.T.parent != null ? Mathf.Max(1e-4f, p.T.parent.lossyScale.x) : 1;
-        p.T.localScale = Vector3.one * (size / parent);
+        SetLocalSize(p, size / parent);
     }
 
+    /// <summary>Its size (relative to its bone) and its length on top: the part's scale.</summary>
+    private static void SetLocalSize(Part p, float size) => p.T.localScale = new Vector3(size, size * p.Length, size);
+
+    /// <summary>The middle of its top (along its axis).</summary>
+    private static Vector3 Tip(Part p) => p.T.TransformPoint(0, p.Kind.TopY, 0);
+
+    /// <summary>Where it meets the skin (its base, sunk a little: the point it was placed at).</summary>
+    private static Vector3 BasePoint(Part p) => p.T.TransformPoint(0, -p.Kind.Lift, 0);
+
+    /// <summary>Bigger or smaller about its base on the skin: the base stays put.</summary>
     private static void Resize(Part p, float factor)
     {
-        // About its base on the skin: the base stays put.
-        Transform t = p.T;
-        float before = WorldSize(p);
-        t.localScale = Vector3.one * Mathf.Clamp(t.localScale.x * factor, MinSize, MaxSize);
-        float after = WorldSize(p);
-        t.position += t.up * ((after - before) * p.Kind.Lift);
+        Vector3 at = BasePoint(p);
+        SetLocalSize(p, Mathf.Clamp(p.T.localScale.x * factor, MinSize, MaxSize));
+        p.T.position += at - BasePoint(p);
+    }
+
+    /// <summary>Longer or shorter along its axis, the base staying put.</summary>
+    private static void SetLength(Part p, float length)
+    {
+        Vector3 at = BasePoint(p);
+        p.Length = Mathf.Clamp(length, MinLength, MaxLength);
+        SetLocalSize(p, p.T.localScale.x);
+        p.T.position += at - BasePoint(p);
     }
 
     private static string Title(string shape) => shape.Length == 0 ? shape : char.ToUpperInvariant(shape[0]) + shape.Substring(1);
@@ -640,7 +760,7 @@ internal sealed class Parts
         pick.size = Vector3.Max(pick.size, new Vector3(0.35f, 0, 0.35f));
         float scale = skin.transform.lossyScale.x;
         Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
-        return new PartShape { Mesh = made, BaseY = 0, Sink = 0.08f, NewSize = height * scale, Pick = pick, Ours = true };
+        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Pick = pick, Ours = true };
     }
 
     // ------------------------------------------------------------------ the skin under the mouse
@@ -757,6 +877,8 @@ internal sealed class Parts
                   .Append("\", \"position\": ").Append(Numbers(t.localPosition.x, t.localPosition.y, t.localPosition.z))
                   .Append(", \"rotation\": ").Append(Numbers(t.localRotation.x, t.localRotation.y, t.localRotation.z, t.localRotation.w))
                   .Append(", \"size\": ").Append(N(t.localScale.x));
+                if (p.Length != 1)
+                    sb.Append(", \"length\": ").Append(N(p.Length));
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -803,7 +925,9 @@ internal sealed class Parts
                 if (rot.Length == 4)
                     t.localRotation = new Quaternion(rot[0], rot[1], rot[2], rot[3]);
                 Match size = Regex.Match(o, "\"size\"\\s*:\\s*([-0-9.eE]+)");
-                t.localScale = Vector3.one * (size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : p.Kind.NewSize);
+                Match length = Regex.Match(o, "\"length\"\\s*:\\s*([-0-9.eE]+)");
+                p.Length = length.Success ? Mathf.Clamp(Parse(length.Groups[1].Value), MinLength, MaxLength) : 1;
+                SetLocalSize(p, size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : p.Kind.NewSize);
                 parts.Add(p);
                 inFile[inFile.Count - 1] = p;
             }

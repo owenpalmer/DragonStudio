@@ -156,6 +156,17 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   part**: removes the selected one; a click off the parts deselects. The camera's left drag and wheel are left alone
   while they're on a part. Parts are picked after the bone editor has posed the dragon: before that, the bones hold
   the animation's pose, not the default pose the dragon shows under the mouse, and clicks missed.
+- **Handles** (`PartGizmo.cs`): the selected part gets white 3D arrows, the same size on screen at any zoom (30 px
+  long at 600 high; the tip's 42). Four at its base, just off the skin, pointing out along its own right / forward:
+  drag one to move the part over the skin (as dragging the part does, but the base keeps its offset from the mouse,
+  so it doesn't jump). A two-headed arrow just past its tip, along its axis: drag it for the part's **length** (the
+  tip follows the mouse's nearest point on the axis; the base stays put; ×0.2 to ×6; the twin does the same). The
+  handle under the mouse (or held) turns yellow, and handles win over parts under them. Picked on screen: within 9 px
+  of the line between a handle's ends. Each is one mesh drawn with two materials: lit (`Legacy Shaders/VertexLit`,
+  white with grey emission so the far side stays light) and, at 30%, `Hidden/Internal-Colored` with `ZTest Greater`
+  (only where the skin or the part is in front: the base arrows sit half in the skin).
+- **Length** is a stretch along the part's own y on top of its size (scale = size, size × length, size); the sidebar
+  shows it when it isn't ×1.
 - **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
   across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
   other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
@@ -168,7 +179,7 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "twin" }` per part, relative to the bone; `twin` is the other's index in the list (written after
+  "rotation", "size", "length", "twin" }` per part, relative to the bone (`length` only when it isn't 1); `twin` is the other's index in the list (written after
   every change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
@@ -297,7 +308,8 @@ component plays on its own.
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
 - `StudioUi.cs`: the sidebar (modes, pages, help line), copies of the game's widgets.
-- `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing), the parts file.
+- `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
+- `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser from inside Wine.
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.
