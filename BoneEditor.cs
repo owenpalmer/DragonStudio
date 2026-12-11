@@ -82,7 +82,6 @@ internal sealed class BoneEditor : IDisposable
     private float dragStartLength, dragReach;
     private Vector2 dragStart, dragAxis, pressAt;
     private Material lineMaterial;
-    private GUIStyle labelStyle;
 
     // The legs' skin, for keeping the feet on the ground (see GroundShift): vertices weighted mostly to a leg bone,
     // with their weights pointing into footBones (indices into skinBones; footMatrices: their skinning matrices).
@@ -893,28 +892,20 @@ internal sealed class BoneEditor : IDisposable
         }
     }
 
-    // ------------------------------------------------------------------ labels (IMGUI)
+    // ------------------------------------------------------------------ the label (drawn by the sidebar, StudioUi)
 
-    public void OnGui(Camera camera)
+    /// <summary>The bone under the mouse (or being dragged), for its label: what to say, and the middle of the bone on
+    /// screen (pixels, origin bottom left).</summary>
+    public bool HoverLabel(out string name, out string values, out Vector2 at)
     {
-        if (Event.current.type != EventType.Repaint || !active || !ShowBones)
-            return;
-        float px = Px;
-        labelStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleLeft, richText = true };
-        labelStyle.fontSize = Mathf.RoundToInt(13 * px);
-
-        if ((drag ?? hover) is { } s && Visible(s))
-        {
-            string text = $"<b>{s.Label}</b>";
-            if (mirror && s.Mirror != null)
-                text += "  <i>+ other side</i>";
-            text += $"   length ×{s.Length.ToString("0.00", CultureInfo.InvariantCulture)}" +
-                    $"   radius ×{s.Radius.ToString("0.00", CultureInfo.InvariantCulture)}";
-            Vector2 size = labelStyle.CalcSize(new GUIContent(text));
-            Vector2 mid = ((Vector2)s.Start + (Vector2)s.End) / 2;
-            float x = mid.x + 40 * px, y = Screen.height - mid.y - 56 * px;
-            GUI.Box(new Rect(Mathf.Min(x, Screen.width - size.x - 12 * px), Mathf.Max(y, 4), size.x + 8 * px, size.y + 4 * px), text, labelStyle);
-        }
+        name = values = null;
+        at = default;
+        if (!active || !ShowBones || (drag ?? hover) is not { } s || !Visible(s))
+            return false;
+        name = s.Label + (mirror && s.Mirror != null ? "  + other side" : "");
+        values = $"length ×{s.Length.ToString("0.00", CultureInfo.InvariantCulture)}   radius ×{s.Radius.ToString("0.00", CultureInfo.InvariantCulture)}";
+        at = ((Vector2)s.Start + (Vector2)s.End) / 2;
+        return true;
     }
 
     // ------------------------------------------------------------------ the design file

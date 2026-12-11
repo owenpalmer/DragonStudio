@@ -64,7 +64,7 @@ internal static class DevScene
         // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
         // lives in the startup and game scenes, not here, so show the system cursor.
         Cursor.visible = true;
-        Hooks.Set(Tick, OnGui, OnPostRender);
+        Hooks.Set(Tick, null, OnPostRender); // labels and help: the sidebar (NGUI)
         Host.StartCoroutine(LoadDragon(root.transform));
         Ui = new StudioUi();
         Host.StartCoroutine(Ui.Load()); // its objects are a root of this scene too
@@ -128,19 +128,6 @@ internal static class DevScene
         }
     }
 
-    private static void OnGui()
-    {
-        try
-        {
-            Editor?.OnGui(camera);
-            HelpLine();
-        }
-        catch (Exception e)
-        {
-            Report(e);
-        }
-    }
-
     private static void OnPostRender(Camera rendering)
     {
         try
@@ -152,28 +139,6 @@ internal static class DevScene
         {
             Report(e);
         }
-    }
-
-    private static GUIStyle helpStyle;
-
-    /// <summary>What the mouse and keys do in the current mode, along the bottom of the screen.</summary>
-    private static void HelpLine()
-    {
-        if (Event.current.type != EventType.Repaint)
-            return;
-        float px = Screen.height / 600f;
-        helpStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
-        helpStyle.fontSize = Mathf.RoundToInt(11 * px);
-        string help = (Ui?.Mode ?? StudioMode.Shape) switch
-        {
-            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length" +
-                                "  ·  scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  ",
-            StudioMode.Paint => "",
-            _ => "Space / Backspace: next / previous animation  ·  ",
-        };
-        help += "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
-        float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
-        GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);
     }
 
     /// <summary>Logs an exception from the per-frame code once (not every frame).</summary>

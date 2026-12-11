@@ -145,7 +145,81 @@ internal sealed class StudioUi
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
+        BuildOverlay();
         SetMode(Mode);
+    }
+
+    // ------------------------------------------------------------------ the bone label and the help line
+
+    private Transform boneTag;
+    private UILabel boneTagText, helpText;
+    private UISprite boneTagBack, helpBack;
+    private string shownTag, shownHelp;
+
+    private void BuildOverlay()
+    {
+        // The label of the bone under the mouse: game text on a dark panel (the Settings window's inset sprite).
+        boneTag = Child(root.transform, "BoneLabel").transform;
+        boneTagBack = Sprite(options, InsetPath, boneTag, "Back", 0, 0, 100, 56, 30);
+        boneTagText = Label(boneTag, "Text", 0, 0, 600, 52, 18, "");
+        boneTagText.depth = 31;
+        boneTagText.overflowMethod = UILabel.Overflow.ResizeFreely;
+        boneTag.gameObject.SetActive(false);
+
+        // The help line along the bottom, on the same panel sprite.
+        GameObject bottom = Child(root.transform, "Anchor-Bottom");
+        UIAnchor a = bottom.AddComponent<UIAnchor>();
+        a.side = UIAnchor.Side.Bottom;
+        a.runOnlyOnce = false;
+        helpBack = Sprite(options, InsetPath, bottom.transform, "HelpBack", 0, 26, 1200, 48, 30);
+        helpText = Label(bottom.transform, "Help", 0, 26, 1160, 40, 17, "", Faint);
+        helpText.depth = 31;
+        helpText.maxLineCount = 2;
+    }
+
+    private void RefreshOverlay()
+    {
+        Camera cam = NGUITools.FindCameraForLayer(layer);
+        if (cam == null)
+            return;
+        // The UI is 768 units tall, so as wide as the screen's aspect says.
+        int wide = Mathf.RoundToInt(768f * Screen.width / Screen.height);
+        if (helpBack.width != wide + 8)
+        {
+            helpBack.width = wide + 8;
+            helpText.width = wide - 40;
+        }
+        string help = Mode switch
+        {
+            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length  ·  " +
+                                "scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  ",
+            StudioMode.Paint => "drag on the palette: the slot's colour  ·  click a map, then Save, Replace or Original  ·  ",
+            _ => "Space / Backspace: next / previous animation  ·  ",
+        } + "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
+        if (help != shownHelp)
+        {
+            shownHelp = help;
+            SetText(helpText, help);
+        }
+
+        if (DevScene.Editor == null || !DevScene.Editor.HoverLabel(out string name, out string values, out Vector2 at))
+        {
+            boneTag.gameObject.SetActive(false);
+            return;
+        }
+        boneTag.gameObject.SetActive(true);
+        string tag = "[FFD34D]" + name + "[-]   " + values;
+        if (tag != shownTag)
+        {
+            shownTag = tag;
+            SetText(boneTagText, tag);
+            boneTagBack.width = Mathf.RoundToInt(boneTagText.printedSize.x) + 28;
+        }
+        // Up and to the right of the bone's middle, kept on screen.
+        float px = Screen.height / 768f, w = boneTagBack.width * px;
+        float x = Mathf.Min(at.x + 40 * px + w / 2, Screen.width - w / 2 - 6 * px), y = Mathf.Min(at.y + 60 * px, Screen.height - 36 * px);
+        Vector3 world = cam.ScreenToWorldPoint(new Vector3(x, y, 0));
+        boneTag.position = new Vector3(world.x, world.y, boneTag.position.z);
     }
 
     private void SetMode(StudioMode mode)
@@ -188,6 +262,7 @@ internal sealed class StudioUi
             TickPaint();
         RefreshPlay();
         RefreshTicks();
+        RefreshOverlay();
     }
 
     // ------------------------------------------------------------------ Shape

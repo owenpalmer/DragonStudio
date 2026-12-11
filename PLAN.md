@@ -141,6 +141,10 @@ One plugin, three layers.
    hover, drag along a bone for its length, scroll for its radius, the skin shaped through per-bone bind poses (shared
    joints' skin split between their bones), left and right mirrored (M toggles), the ground moving to meet the feet,
    saved per species. Next: decide limits and which bones a player sees.
+2b. **Editor UI** (2026-12-10, `StudioUi.cs`, `Painter.cs`): a sidebar of the game's own widgets with Shape / Paint /
+   Play modes: the selected bone; the game's colour picker for the three tints; texture maps saved as PNGs and
+   replaced by images that reload when their file changes; an image per colour slot, baked into one map; the clips by
+   category with loop or play once. Bone length / radius sliders: not yet (dragging and scrolling do it).
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.

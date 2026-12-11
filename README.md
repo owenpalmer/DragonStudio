@@ -3,8 +3,10 @@
 A dragon designer inside School of Dragons: paint a dragon's colours and resize its parts, species by species, with
 the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app.
 
-Status: **development boot** and **bone scaling** in the dev scene (`PLAN.md` has the decisions, the architecture,
-what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game yet.
+Status: **development boot**, **bone scaling**, **paint** (colours, texture maps, an image per colour slot) and
+**animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
+architecture, what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game
+yet.
 
 ## Dev boot
 
@@ -20,17 +22,63 @@ sod reload DragonStudio          # hot-swap a new build: the scene is rebuilt wi
 cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by hand
 ```
 
-| Input | |
+| Input (Shape mode) | |
 |---|---|
 | hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
-| click empty space | back to the animation |
+| click empty space | back to the animation (and nothing selected) |
 | drag along a bone | its length: the tip follows the mouse, out longer, in shorter; what hangs off it keeps its size |
 | scroll on a bone | its radius (6% a notch) |
-| R / Ctrl+R | reset the bone under the mouse / every bone |
+| click a bone | select it: the sidebar shows it |
+| R / Ctrl+R | reset the bone under the mouse (or the selected one) / every bone |
 | M | mirroring on / off (on at start): a change on one side does the same to the other |
+
+| Input (every mode) | |
+|---|---|
 | right drag, or left drag off the bones | orbit |
 | middle drag / wheel off the bones / F | pan / zoom / frame the dragon |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
+
+The mouse over the sidebar never reaches the dragon or the camera (nor does a press that started there).
+
+## The sidebar (`StudioUi.cs`)
+
+On the left: three mode tabs over a page, like Spore's editors. Everything in it is a copy of the game's own widgets
+from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
+base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
+(`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
+item cells and their highlight). The windows' scripts don't come along (they want a logged-in player's dragon):
+clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
+settled their own state. The bone label and the help line along the bottom are the same game text on the inset sprite.
+
+- **Shape**: bones drawn, editing as in the table above. The page shows the selected bone (name, length, radius,
+  "and the other side" while mirroring), Mirror left / right, Show bones, Reset bone, Reset all.
+- **Paint**: bones hidden, the dragon animates. The customisation window's picker: pick Skin, Pattern or Details, drag
+  on the palette. "<Slot>: use an image" gives the slot an image instead (see Paint). Texture maps: Colours, Detail,
+  Mask, Normal as thumbnails; **Save** writes the selected one as a PNG, **Replace** lists the images in the Textures
+  folder (newest first, six at most), **Original** goes back to the game's.
+- **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
+  the playing one in gold; **Loop** off plays a clip once and goes back to the idle.
+
+Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the mode tabs have that side turned
+down); in NGUI 3, changing a widget's pivot moves it to stay in place, so position after setting the pivot; the
+Settings window's own script ticks its toggle rows (swap the tick's sprite); the UI camera shows 768 units from top to
+bottom whatever the window's size.
+
+## Paint (`Painter.cs`)
+
+Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json` (colours, replaced maps, slot images by file
+name); images live in `BepInEx/config/DragonStudio/Textures/`.
+
+- **Colours** are set on every material of the dragon that has the three tints, as `SanctuaryPet` does.
+- **Maps**: the Colours map is computed on the CPU with the shader's formula (see Textures below) from the detail and
+  mask read back through the GPU; a replacement for it is final (the mask becomes "untinted" everywhere, so the colours
+  don't apply). Detail and Mask replacements keep the tinting. Normal: the game's is DXT5nm (X in alpha); saved and
+  replaced ones are plain RGB, which the shader's UnpackNormal also reads. Save never overwrites a file (`-2`, `-3`...).
+- **Watching**: a replaced map or slot image is read again within a second of its file changing: save it in an image
+  editor and the dragon updates.
+- **Slot images**: the shader has one colour per slot, so with an image on any slot the body is baked on the CPU into
+  one full-colour detail map (images laid out by the body's UVs, like the maps; the detail's shading kept), rebaked at
+  most every 0.25 s while colours change. About 90 ms at 1024.
 
 The scenario is `client-mods/SodDev/scenarios/dragon-studio.cs` (`// launch: -dragonstudio`, `// login: no`).
 `sod go dragon-studio` in a game launched without the flag fails at once and says to restart.
@@ -67,8 +115,9 @@ legacy animation, before skinning): a transform value that differs from what we 
 animation wrote this frame (the base); one that doesn't is an unanimated transform, whose base stays. The base is
 blended towards the default pose (the prefab's own transforms), then the lengths go on top. Hovering is a ray test
 against the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis).
-Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); labels and
-the help line: IMGUI. The wheel zooms only off the bones.
+Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); the bone's
+label: the sidebar's (`HoverLabel`). The wheel zooms only off the bones. Outside Shape mode the editor draws and
+handles nothing, and the design still applies.
 
 **Feet on the ground:** with any bone shaped, each frame poses the dragon twice, without the design and with it,
 and finds the lowest point of the legs' skin both times (the vertices weighted mostly to a bone named `Leg...` or one
@@ -126,7 +175,11 @@ component plays on its own.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
+- `StudioUi.cs`: the sidebar (modes, pages, bone label, help line), copies of the game's widgets.
+- `Painter.cs`: colours, texture maps, slot images and the bake, the paint file.
+- `docs/editor-ui-mockup.svg`: the sidebar's mockup.
 - `tools/export-textures.cs`: texture export (see Textures).
 - `PLAN.md`: the project brief.
 - `Directory.Build.props`: game, Unity and BepInEx references (shared settings, copied from the other mods);
-  `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI, physics and IMGUI.
+  `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI, physics, IMGUI and image conversion (PNGs); `tools/` is
+  left out of the build (`sod eval` scripts).
