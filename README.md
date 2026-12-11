@@ -83,6 +83,30 @@ The plugin component has three hooks (`LateUpdateHook`, `GuiHook`, `PostRenderHo
 (`Hooks.Set`), since a hot-reloaded build can't add MonoBehaviours. The hooks themselves only change with a restart.
 The game's own cursor is a UI widget whose manager isn't in the dev scene, so the scene shows the system cursor.
 
+## Textures (for procedural texturing)
+
+`tools/export-textures.cs` writes the Nadder's textures to `extracted/` (gitignored: game assets) from the running dev
+scene: `sod eval < tools/export-textures.cs && sod eval 'TexExport.Run()'`. The raw maps are copied off the GPU; the
+in-game colours are the body mesh laid out flat by its UVs, rendered with the game's own material under flat white
+ambient light and no lights.
+
+The body material (`JS Games/Dragon Bumped Spec`) has no colour texture. Measured against that render (RMS error
+1.7 / 255, factor 1.00 in every region):
+
+    colour = detail * (primary * (1 - r - g - b) + secondary * g + tertiary * b + white * r)
+
+- `_DetailTex` (1024, DXT1): greyscale where the player's colours go, full colour where they don't (tongue, mouth,
+  teeth, eye).
+- `_ColorMask` (1024, DXT1): **black = primary** (the main body), **green = secondary** (belly, throat, wing
+  membranes), **blue = tertiary** (spikes, horns, tail stripes), **red = the detail's own colour**. Edges are soft.
+  (DragonCreator's approximate bake treats the channels differently, which may be why it comes out greyer.)
+- `_BumpMap` (1024, DXT5nm: X in alpha, Y in green; decoded to `nadder-body-normal.png`), strength 0.15; specular
+  colour 0.25, gloss 0.09. Unused slots: `_SpecularMap`, `_EmissiveMap`, `_DecalMap` / `_DecalOpacity` (the splash
+  effect swaps in a shader with `_DecalTex`).
+- The eyes are a separate submesh (`JS Games/VertexLit`, `NadderDetail` 512: the same detail texture, smaller).
+- **The sides share UV space**: 1128 of the 1208 vertices with a mirror twin have the twin's UV, so a texture is
+  mirrored left to right by construction. An asymmetric pattern needs the copied mesh's UVs for one side moved.
+
 ## How the dragon is made
 
 The way the store's 3D preview makes one (`KAUIStoreChoose3D.CreatePet`): the pet types come from
@@ -102,6 +126,7 @@ component plays on its own.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
+- `tools/export-textures.cs`: texture export (see Textures).
 - `PLAN.md`: the project brief.
 - `Directory.Build.props`: game, Unity and BepInEx references (shared settings, copied from the other mods);
   `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI, physics and IMGUI.
