@@ -76,12 +76,17 @@ internal static class GameSession
         go.name = ButtonName;
         go.transform.localPosition = stats.localPosition + new Vector3(-150, 0, 0);
         go.GetComponent<KAWidget>().SetText("Studio");
-        UIEventListener.Get(go).onClick += _ =>
-        {
-            if (window != null)
-                Open(window.pPetData);
-        };
         return go.transform;
+    }
+
+    /// <summary>The button's click. It's the window's widget, and the game's UI camera (KAUICamera.NotifyEvent) hands a
+    /// window's widgets' clicks to the window (KAUI.OnClick) instead of sending OnClick to the widget, so a
+    /// UIEventListener on it never hears one.</summary>
+    [HarmonyPatch(typeof(UiDragonCustomization), nameof(UiDragonCustomization.OnClick)), HarmonyPostfix]
+    private static void CustomizationClick(UiDragonCustomization __instance, KAWidget inItem)
+    {
+        if (inItem != null && inItem.name == ButtonName)
+            Open(__instance.pPetData);
     }
 
     /// <summary>The dragons the studio can open: the Broad Wing (adult) Deadly Nadder.</summary>

@@ -15,7 +15,12 @@ yet.
   `PfUiDragonCustomization`) gets a copy of its own Stats button, labelled Studio, 150 to the left of Stats. Shown for
   a **Broad Wing** (`RaisedPetStage.ADULT`, the game's name for the stage) Deadly Nadder, the one dragon the studio
   knows, while Stats is shown and Make Active (which stands there for a dragon that isn't the active one) isn't. Added
-  and kept up by a postfix on the window's `Update`; a hot reload removes the old build's buttons first.
+  and kept up by a postfix on the window's `Update`; a hot reload removes the old build's buttons first. Its click
+  comes through a postfix on the window's `OnClick`: the copy is the window's widget, and the game's UI camera
+  (`KAUICamera.NotifyEvent`) hands a window's widgets' clicks to the window (`pEvents.ProcessClickEvent` →
+  `KAUI.OnClick`) instead of sending `OnClick` to the widget, so a `UIEventListener` on it never hears one (sending
+  `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The sidebar's widgets belong to no window, so
+  theirs come through as plain NGUI events.
 - **Over the game**: the button opens the same studio as the dev boot, as a second scene (`DragonStudio`) next to the
   level, its stage 5000 below the level's origin (its camera reaches 500, so nothing of the level is in view), the
   level still loaded and running underneath. While it's open: every camera of the game is off (checked every frame:
