@@ -892,22 +892,6 @@ internal sealed class BoneEditor : IDisposable
         }
     }
 
-    // ------------------------------------------------------------------ the label (drawn by the sidebar, StudioUi)
-
-    /// <summary>The bone under the mouse (or being dragged), for its label: what to say, and the middle of the bone on
-    /// screen (pixels, origin bottom left).</summary>
-    public bool HoverLabel(out string name, out string values, out Vector2 at)
-    {
-        name = values = null;
-        at = default;
-        if (!active || !ShowBones || (drag ?? hover) is not { } s || !Visible(s))
-            return false;
-        name = s.Label + (mirror && s.Mirror != null ? "  + other side" : "");
-        values = $"length ×{s.Length.ToString("0.00", CultureInfo.InvariantCulture)}   radius ×{s.Radius.ToString("0.00", CultureInfo.InvariantCulture)}";
-        at = ((Vector2)s.Start + (Vector2)s.End) / 2;
-        return true;
-    }
-
     // ------------------------------------------------------------------ the design file
 
     private void Save()

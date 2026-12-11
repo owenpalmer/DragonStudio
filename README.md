@@ -50,7 +50,7 @@ base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels
 (`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
 item cells and their highlight). The windows' scripts don't come along (they want a logged-in player's dragon):
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
-settled their own state. The bone label and the help line along the bottom are the same game text on the inset sprite.
+settled their own state. The help line along the bottom is the same game text on the inset sprite.
 
 - **Shape**: bones drawn, editing as in the table above. The page shows the selected bone (name, length, radius,
   "and the other side" while mirroring), Mirror left / right, Show bones, Reset bone, Reset all.
@@ -130,8 +130,8 @@ legacy animation, before skinning): a transform value that differs from what we 
 animation wrote this frame (the base); one that doesn't is an unanimated transform, whose base stays. The base is
 blended towards the default pose (the prefab's own transforms), then the lengths go on top. Hovering is a ray test
 against the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis).
-Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); the bone's
-label: the sidebar's (`HoverLabel`). The wheel zooms only off the bones. Outside Shape mode the editor draws and
+Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); no label
+by the mouse (the sidebar shows the selected bone). The wheel zooms only off the bones. Outside Shape mode the editor draws and
 handles nothing, and the design still applies.
 
 **Feet on the ground:** with any bone shaped, each frame poses the dragon twice, without the design and with it,
@@ -191,7 +191,7 @@ component plays on its own.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
-- `StudioUi.cs`: the sidebar (modes, pages, bone label, help line), copies of the game's widgets.
+- `StudioUi.cs`: the sidebar (modes, pages, help line), copies of the game's widgets.
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser from inside Wine.
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.
