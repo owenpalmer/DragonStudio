@@ -3,7 +3,7 @@
     <AssemblyName>DragonStudio</AssemblyName>
     <RootNamespace>SoDMods.DragonStudio</RootNamespace>
     <Version>0.1.0</Version>
-    <Description>Design your dragon: paint its colours and resize its parts</Description>
+    <Description>Design your dragon: its shape, spikes, colours and textures (Broad Wing Deadly Nadder)</Description>
   </PropertyGroup>
 
   <!-- tools/ holds `sod eval` scripts, not plugin code -->

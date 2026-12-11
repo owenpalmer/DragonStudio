@@ -1,400 +1,99 @@
-# DragonStudio
+# Dragon Studio
 
-A dragon designer inside School of Dragons: paint a dragon's colours and resize its parts, species by species, with
-the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app.
+A dragon designer inside School of Dragons (SoDOff), as a BepInEx mod. Open the studio from your dragon's page in the
+journal and reshape your dragon, add spikes to it, recolour it, give it your own textures and watch its animations.
+Back in the game, your dragon wears the design: beside you, in the journal and while you ride it.
 
-Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images) and
-**animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
-architecture, what's known about the game's dragons, and the build order). The studio also opens from inside the
-game (the **Studio** button on the dragon customization screen, see below), and the design shows on your own Broad
-Wing Nadders in the game.
+**For now: the Broad Wing (adult) Deadly Nadder only.** The design is **only on your computer**: other players see
+your dragon as it always was, and nothing is sent to the server.
 
-## In the game (`GameSession.cs`, `GameLooks.cs`)
+![The studio, on the Parts tab](docs/studio.jpg)
 
-- **The Studio button**: the dragon customization screen (the journal's dragon page, `UiDragonCustomization`,
-  `PfUiDragonCustomization`) gets a copy of its own Stats button, labelled Studio, 150 to the left of Stats. Shown for
-  a **Broad Wing** (`RaisedPetStage.ADULT`, the game's name for the stage) Deadly Nadder, the one dragon the studio
-  knows, while Stats is shown and Make Active (which stands there for a dragon that isn't the active one) isn't. Added
-  and kept up by a postfix on the window's `Update`; a hot reload removes the old build's buttons first. Its click
-  comes through a postfix on the window's `OnClick`: the copy is the window's widget, and the game's UI camera
-  (`KAUICamera.NotifyEvent`) hands a window's widgets' clicks to the window (`pEvents.ProcessClickEvent` →
-  `KAUI.OnClick`) instead of sending `OnClick` to the widget, so a `UIEventListener` on it never hears one (sending
-  `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The sidebar's widgets belong to no window, so
-  theirs come through as plain NGUI events.
-- **Over the game**: the button opens the same studio as the dev boot, as a second scene (`DragonStudio`) next to the
-  level, its stage 5000 below the level's origin (its camera reaches 500, so nothing of the level is in view), the
-  level still loaded and running underneath. While it's open: every camera of the game is off (checked every frame:
-  the customization window's preview camera comes back on otherwise) along with their `UICamera`s and every light of
-  the level (they'd light the studio's dragon); the game's UI camera (`PfKAUIManager`, which the sidebar shares) draws
-  and sends clicks to only the sidebar's own layer (`StudioUi.Layer`, 20, unused by the game), so the game's windows
-  are hidden and inert without being touched; the system cursor is shown. Not done over the game: the dev boot's
-  lighter settings (no physics, 30 fps) and its audio listener (the level's camera's stays). The studio's dragon is
-  made kinematic (physics runs). **Back to game** (top right, a copy of the Settings window's button) closes it at the
-  start of the next frame: the studio's objects and scene go and everything switched off comes back on. That list
-  (Unity objects and plain values) is kept in AppDomain data, so a build hot-reloaded while the studio is open can
-  still close it.
-- **The game's current dragon and the studio's scene**: the studio's scene is the active one while it's open (its
-  lighting is the active scene's), and the game's current dragon destroys itself when the active scene changes
-  (`SanctuaryManager` hooks `SanctuaryPet.OnSceneChanged` to `SceneManager.activeSceneChanged`, for level changes).
-  So it's unhooked while the studio is open and hooked again after (without this, your dragon was gone from the hub
-  after every visit to the studio). Anything else the game creates while the studio is open lands in the studio's
-  scene and goes with it.
-- The studio edits the species' design (the same files as the dev boot); which Broad Wing Nadder it was opened from
-  doesn't matter.
-- **The design on the dragons in the game** (`GameLooks.cs`): every one of the player's own Broad Wing Nadders the
-  game shows (the one beside you, the customization screen's own preview copy, the HUD portrait's) wears the design
-  from the species' files: shape (control sizes, bone lengths and radii), paint (colours, replaced maps) and parts.
-  Each gets a `GameLook`: the studio's own `BoneEditor` (inactive: no default pose, no mouse, nothing drawn),
-  `Painter` and `Parts`, built on the game's pet once it has loaded. Other players' dragons, other species and stages,
-  and the studio's own dragon are left alone. Not saved to the pet or the server: it's local, from the files.
-  - When: after the animation, every frame. A pet whose component runs gets it in a postfix on its own `LateUpdate`
-    (after the bones the pet moves itself, e.g. `Main_Root` while ridden); the journal turns the preview's component
-    off, so pets whose component is off get it from the plugin's late update, which also finds new pets twice a second.
-    The plugin's late-update hook is a dispatcher (`Hooks.LateUpdate`): the studio's per-frame work while it's open,
-    then the game looks.
-  - Feet: longer legs would push the feet into the ground, so `Main_Root` goes up by the studio's ground shift, ridden
-    or not (ridden, the pet sets `Main_Root` itself every frame before this runs); not while flying (no ground). With
-    legs ×1.37 / ×1.34 that's 0.8 up, and the toes stay just above the ground.
-  - Riders: the pet seats its rider (the avatar's root bone on its `AvatarConstraint_J` saddle bone) and pillion rider
-    in its own `LateUpdate`, before the design and the lift move the saddle; the look seats them again afterwards, the
-    same way (`Reseat`), so a reshaped dragon carries its rider on its back.
-  - Colours: the paint wins over the game's colour picker. Around `SanctuaryPet.UpdateShaders` (how the game sets a
-    dragon's colours) the paint steps aside (the dragon's own colours go back on, so a dragon without saved colours,
-    which reads them from its materials and saves them, reads and saves its own) and comes back, taking the game's new
-    colours as the dragon's own. The dragon's saved colours never change.
-  - Off again: opening the studio stops the looks; closing it, a hot reload and switching the mod off take every look
-    off (`RefreshAll`: the dragon's own mesh, bones, `Main_Root` and colours back) and they're made again from the files
-    as saved, on a later frame (a look's parts are destroyed only at the end of the frame). The looks are kept in
-    AppDomain data as `IDisposable`s, so a hot-reloaded build takes an earlier build's off.
-  - The shaping collects only the rig's own bones (the prefab's, loaded from the pet's `Geometry` bundle path): things
-    hung on bones (effects, parts) come and go and would leave destroyed transforms behind.
+## Features
 
-## Dev boot
+- **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
+  over the game; **Back to game** closes it. The game keeps running underneath.
+- **Shape: Bones**: drag the dragon's bones longer or shorter and scroll them thicker or thinner. Controls (Left leg,
+  Right leg, Tail, Head, eyes, ...) resize a whole region at once, within limits (a control ×0.5 to ×2). Add your own
+  controls, switch them on and off, reset one or all. Mirror (on by default) does the same to the other side.
+- **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
+  over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
+  delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+- **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
+  Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
+  dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
+- **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
+- **Help**: the **?** button in the bottom right lists every mouse move and key.
+- **In the game**: your Broad Wing Deadly Nadders wear the design wherever the game shows them: beside you, in the
+  journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
+  ground).
+- Saved automatically, per species, as you go.
+- Built from the game's own widgets, so it looks like part of the game.
+- Works with [ModSettings](https://github.com/owenpalmer/ModSettings) if you have it: Dragon Studio can be switched off
+  and on from its Mods tab without restarting. Not required.
 
-A hidden launch option, `-dragonstudio` on the game's command line: the game starts as usual until its config, main
-bundle and startup data are ready (`ProductStartup.pIsReady`), and then, instead of the login screen, opens an empty
-scene with the adult Deadly Nadder (animation set Full, 41 clips, standing idle), three lights, a 1 m checker ground
-and an orbiting camera. Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
-are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate); no
-physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
-raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
-dropped every core to 200 MHz for seconds at a time, about every 12 s). The sidebar makes its strings only when they
-change, and the hover test bakes the skin only near the bones, at most every 0.1 s while the mouse is still. Without the flag the plugin patches nothing for it and the game starts normally.
+![The design in the game](docs/in-game.jpg)
+
+## Install
+
+You need the SoDOff School of Dragons client on Windows (or Linux with Wine).
+
+1. **BepInEx 5 (x86)**, if you don't have it yet: download `BepInEx_win_x86_5.4.23.x.zip` from
+   [BepInEx's releases](https://github.com/BepInEx/BepInEx/releases) (the **x86** one: the game is 32-bit) and unzip it
+   into the game's folder, the one with `DOMain.exe` in it. Start the game once and close it: BepInEx makes its
+   folders (`BepInEx/plugins`, `BepInEx/config`).
+   On Linux with Wine, also set the `winhttp` DLL override to "native, builtin" (`winecfg` → Libraries), or BepInEx
+   won't load.
+2. Download **`DragonStudio.dll`** from this repository's [Releases](../../releases) and put it in
+   `BepInEx/plugins/` in the game's folder.
+3. Start the game. To check it loaded: `BepInEx/LogOutput.log` (and the game's `Player.log`) has
+   `Loading [Dragon Studio 0.1.0]`.
+
+**Uninstall**: delete `BepInEx/plugins/DragonStudio.dll`. Your designs stay in `BepInEx/config/DragonStudio/`.
+
+## Use
+
+1. Have a Broad Wing (adult) Deadly Nadder as your active dragon. Open the **journal**, go to **Dragons** and pick it.
+2. Click **Studio** (left of Stats). The studio opens with your dragon.
+
+   ![The Studio button on the journal's dragon page](docs/journal.jpg)
+
+3. Pick a mode at the top: **Shape** (with the **Bones** and **Parts** tabs), **Texture** or **Animations**. The **?**
+   in the bottom right explains the mouse and keys.
+4. **Back to game** (top right): your Nadder wears the design.
+
+The camera: right drag orbits, middle drag pans, the wheel zooms, F frames the dragon.
+
+## Your files
+
+Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
+
+- `DeadlyNadder.json` (shape), `DeadlyNadder.parts.json` (parts), `DeadlyNadder.paint.json` (colours and images),
+  `controls/DeadlyNadder.json` (your own controls).
+- `Textures/`: your images, and copies of the dragon's original Detail, Mask and Normal maps to paint over.
+
+Copy the folder to keep a backup or to move your design to another computer. Delete the files to start over.
+
+## Limitations
+
+- **Only you see it.** Other players see your dragon as the game made it, and the design isn't saved to your account
+  or the server. That's on purpose for now: it can't make dragons look different (or bigger) to anyone else.
+- Only the Broad Wing (adult) Deadly Nadder; other species and stages are left alone. More species are planned.
+- One design per species: all your Broad Wing Nadders wear the same one.
+- Spikes are the only part shape so far.
+- PC only (BepInEx doesn't run on the Android client).
+
+## Building from source
+
+With the .NET SDK (6 or later), against your own game folder:
 
 ```bash
-. /mnt/shared/SoDOff/env.sh
-sod restart dragon-studio        # build, deploy, relaunch with -dragonstudio, wait for the Nadder
-sod reload DragonStudio          # hot-swap a new build: the scene is rebuilt with the new code (about a second)
-cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by hand
+dotnet build -c Release -p:GameDir="C:/Games/School of Dragons" -p:BepInExDir="C:/Games/School of Dragons/BepInEx"
 ```
 
-| Input (Shape mode) | |
-|---|---|
-| hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
-| click empty space | back to the animation (and nothing selected) |
-| drag along a bone | its length: the tip follows the mouse, out longer, in shorter; what hangs off it keeps its size |
-| scroll on a bone | its radius (6% a notch) |
-| click a bone | select it: the sidebar shows it |
-| drag a control away from / towards its pivot (the ring) | its size: the whole branch scales about the pivot |
-| scroll on a control | its size (6% a notch) |
-| double-click a control | inside it: its own bones (and the controls inside it) are editable, the rest dimmed |
-| Esc / double-click off the bones | back out one level (the control you were in stays selected) |
-| R / Ctrl+R | reset the bone or control under the mouse (or the selected one) / everything |
-| M | mirroring on / off (on at start): a change on one side does the same to the other |
+The DLL is `bin/Release/DragonStudio.dll`. `DEVELOPMENT.md` explains how each piece works, `PLAN.md` the plan and
+what's known about the game's dragons.
 
-| Input (every mode) | |
-|---|---|
-| right drag, or left drag off the bones | orbit |
-| middle drag / wheel off the bones / F | pan / zoom / frame the dragon |
-| Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
+## License
 
-The mouse over the sidebar never reaches the dragon or the camera (nor does a press that started there).
-
-## The sidebar (`StudioUi.cs`)
-
-The modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`, `Paint`, `Play` in the code) are buttons at the top centre of the screen, as in Spore's editors, on the Settings
-window's base and frame; the current one is gold. On the left, the mode's page. Everything in it is a copy of the game's own widgets
-from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
-base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
-(`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
-item cells and their highlight). The windows' scripts don't come along (they want a logged-in player's dragon):
-clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
-settled their own state.
-
-**Help**: a **?** button bottom right (the journal's help button, `BtnDWDragonsJournalHelp*` from its atlas, through
-a sprite of the customisation window's that uses it; lit on hover, pressed on press) opens a window over everything
-(its own panel, depth 40): the Settings window's base, frame and inset, the hotkeys popup's close button, and in two
-columns what each mouse move and key does (Camera, Shape: Bones, Saving; Shape: Parts, Texture, Animations), the
-action in white, what it does in the sidebar's faint text, section titles in gold. ✕, **?** again or Esc closes it;
-while it's open the studio's own keys are off (Esc only closes it). It replaced a help line along the bottom.
-
-- **Shape**: two tabs over the page (the game's tabs, faded downwards): **Bones** and **Parts** (see Parts below).
-  Bones: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
-  - **Selected**: the selected bone (name, length, radius, "and the other side" while mirroring) or control (its
-    name in a text field to type over: the customisation window's dragon name box, without its window's script; its
-    size and bones), or "Inside: <control>"; **Add control** on the selected bone, or for a control **Delete
-    control** (the player's own) / **Turn control off** (the mod's); Reset, Reset all. While the name field has the
-    keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
-  - **Controls**: a row per control, nested ones indented under the control they're in: a tick box (on / off), its
-    name (click: selects it, going inside the control above it if it's nested; light while selected), and for the
-    player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own control only, mirroring
-    or not (the Selected section's button, like edits on the dragon, does both sides while mirroring). The header
-    says how many are on / off.
-  - **View**: Mirror left / right, Show bones.
-
-  Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
-  mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; their icons are
-  drawn flat-shaded by `Icon`: `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
-  it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
-- **Texture** (`Paint`): bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
-  sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
-  name, "default", "choosing…"):
-  - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette), without its
-    Reset button, so the three slots fit in its frame.
-  - **Detail**, **Mask**, **Normal**: the image beside **Change…** (the system's file chooser, starting in the
-    Textures folder) and **Use default** (greyed out while it's the default: going back to the game's own map isn't
-    the same as changing to a copy of it), and under them its path, or "Default, in the dragon's bundle: <texture>".
-- **Animations** (`Play`): bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
-  the playing one in gold (made again if the clips change); **Loop** off plays a clip once and goes back to the idle.
-
-Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the category tabs have that side
-turned down); the brown ovals can't be drawn shorter than their rims (61 units), so a small one is a scaled copy
-(`Button(..., scale:)`, sizes as seen); in NGUI 3, changing a widget's pivot moves it to stay in place, so position after setting the pivot; the
-Settings window's own script ticks its toggle rows (swap the tick's sprite); the UI camera shows 768 units from top to
-bottom whatever the window's size.
-
-## Paint (`Painter.cs`)
-
-Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json`: the colours, and the replaced maps (a file in
-`BepInEx/config/DragonStudio/Textures/` by its name, any other by its full path).
-
-- **Colours** are set on every material of the dragon that has the three tints, as `SanctuaryPet` does.
-- **The colour is always computed, never replaced**: colour = detail × the tints placed by the mask (see Textures
-  below). So an image in place of the Detail map (the user's lava, say) is still tinted by the colours: white shows it
-  as it is, any other colour multiplies it (it can darken, not brighten); where the mask is red the detail shows
-  untinted. (An earlier version could replace the colour itself and give each slot an image; both hid that the colour
-  is computed, and the Detail map does the job. A baked export and a result thumbnail came and went too: in git
-  history, `Painter.Compose`.)
-- **Normal**: the game's is DXT5nm (X in alpha); the thumbnail decodes it; a replacement can be plain RGB, which the
-  shader's UnpackNormal also reads.
-- **Copies of the defaults**: on load, each map's default is written to the Textures folder as
-  `<Species> <Map> - copy of the original (not used by default).png` (the normal map as plain RGB), to look at or
-  paint over and then choose with Change. Written only when missing, so edits to them stay.
-- **Watching**: a replaced map is read again within a second of its file changing: save it in an image editor and the
-  dragon updates.
-- **File chooser** (`FileDialog.cs`): GNOME's, through zenity. Wine starts a Linux program given by a Unix path but
-  doesn't pass its output back, and its handle on it says it exited at once, so `/bin/sh` writes zenity's answer to
-  `file-chooser-answer.txt.part` and renames it when zenity closes; the game polls for the file (the game keeps running
-  while the chooser is open). Paths: Wine's `Z:` is the Unix root.
-
-The scenario is `client-mods/SodDev/scenarios/dragon-studio.cs` (`// launch: -dragonstudio`, `// login: no`).
-`sod go dragon-studio` in a game launched without the flag fails at once and says to restart.
-
-**Time to the scene** (2026-12-10, quiet machine): the Nadder animates **15 s after the game process starts**
-(17 s after `play-dev.sh` is run: Wine needs about 2 s to create the process), against about 37 s to the hub with a
-remembered login. Of those 15 s: 4 s before Unity's clock starts, plugins at 8 s, `ProductStartup` ready at 13.7 s,
-the dev scene's own work 1.3 s (pet types, the Nadder bundle, its animations). The plugin logs these milestones on
-the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 10 cores gave 47 s, and the desktop's
-"Not Responding" dialog while Unity started).
-
-## Parts (`Parts.cs`)
-
-Things added onto the dragon (later: tails, legs, wings). Shapes so far (the first, a test cube, is gone; a saved
-part of a shape that no longer exists is skipped):
-
-- **Spike**: cut out of the dragon's own mesh when the scene loads (`SpikeFromSkin`). The skin is one mesh, but its
-  spikes are pieces of their own in it, not joined to the body (welding vertices at the same place, the Nadder's mesh
-  is 122 pieces: the body, eyes, eyelids, tongue, and the rest spikes and teeth; 54 on the tail, 9 vertices each:
-  three triangles round a tip, no base, sitting in the skin). The biggest tail spike (on `Tail01_J`) is stood up in
-  its own space: base centre at the origin, tip at y = 1 (its lean back along the tail is left out), so a part's size
-  is its height; a new one is as tall as the original (0.63), 8% of it in the skin. UVs come along (for the dragon's
-  own material, later).
-
-A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks, and a new one's size.
-
-- **Adding**: press a shape's tile and drag. Over the dragon the part sits on the skin under the mouse, up along the
-  skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
-  for wing membranes), forward along the dragon's own forward flattened onto the surface, its base a little into the
-  skin (curved skin leaves no gap under the edges). Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
-  triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
-  dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
-- **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
-  the dragon, it goes back where it was); wheel on the **selected** part (or its twin): its size (6% a notch, about its
-  base; on any other part the wheel zooms); Delete or **Remove part**: removes the selected one; a click off the parts
-  deselects. The camera's left drag is left alone while it's on a part. Parts are picked after the bone editor has
-  posed the dragon: before that, the bones hold the animation's pose, not the default pose the dragon shows under the
-  mouse, and clicks missed.
-- **Picking** (`PickPart`): the nearest part whose own triangles the mouse ray goes through; else the part hovered so
-  far while the mouse stays within 10 px of it; else the nearest within 6 px (at 600 high) of one, each taken as a
-  cone on screen from its base (as wide as it reaches) to its tip, so thin and small spikes are easy to catch. Not a
-  part the skin hides there (the skin is baked and hit once a frame, only when a part is near the mouse). It used to
-  be each shape's box (at least a third as wide as tall): on a grid of points over 18 spikes, the boxes picked a
-  different spike than the one under the mouse 48 times in 104, and some spike at 420 points on no spike; the mesh
-  picks the one under it 45 times in 47 (the other 2 behind the skin) and never another.
-- **Handles** (`PartGizmo.cs`): the selected part gets white 3D arrows, the same size on screen at any zoom (30 px
-  long at 600 high; the tip's 42). Four at its base, just off the skin, pointing out along its own right / forward:
-  drag one to move the part over the skin (as dragging the part does, but the base keeps its offset from the mouse,
-  so it doesn't jump). A two-headed arrow just past its tip, along its axis: drag it for the part's **length** (the
-  tip follows the mouse's nearest point on the axis; the base stays put; ×0.2 to ×6; the twin does the same). The
-  handle under the mouse (or held) turns yellow, and handles win over parts under them. Picked on screen: within 9 px
-  of the line between a handle's ends. Each is one mesh drawn with two materials: lit (`Legacy Shaders/VertexLit`,
-  white with grey emission so the far side stays light) and, at 30%, `Hidden/Internal-Colored` with `ZTest Greater`
-  (only where the skin or the part is in front: the base arrows sit half in the skin).
-- **Length** is a stretch along the part's own y on top of its size (scale = size, size × length, size); the sidebar
-  shows it when it isn't ×1.
-- **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
-  across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
-  other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
-  centre line. Near the centre line (closer than its base reaches out, a spike's base radius, where it would overlap its twin, or 12 px on screen if that's more) a carried part **snaps onto it**:
-  the point goes onto the centre plane, onto the skin there (a ray down the middle along the surface's normal), its
-  up upright in the plane, so it's symmetric; it has no twin there (its twin hides, and dropped there, is removed).
-  Moving, sizing and removing one does the same to its twin; with mirroring off they're
-  edited apart, still paired (removing one then leaves the other on its own). A twin's rotation is the reflection's
-  (forward and up reflected): fine for a spike; a shape with a handedness will need its mesh flipped too.
-- **Size**: a new part is its shape's own size (a spike: as tall as the one it was cut from). The skin renderer's
-  bounds are no use for sizing (twice the dragon).
-- **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
-  the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
-- **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "length", "twin" }` per part, relative to the bone (`length` only when it isn't 1); `twin` is the other's index in the list (written after
-  every change).
-- **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
-  `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
-  bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
-  so it tested a dragon a fifth the size inside the real one; both use the full matrix now.
-
-## Controls (`BoneEditor.cs`, `controls/`)
-
-Many bones only serve the animations (the Nadder's head has 18: jaw, tongue, cheeks, nostrils, eyelids, spikes), and
-resizing them one by one isn't what a designer wants. A **control** stands for a bone and everything under it, down
-to the next control. Its bones are hidden: it's drawn as one bone of its own (a wider kite, lavender, deeper once
-changed), from its pivot (a ring) towards the far end of its branch (the middle of the joints at least 85% as far as
-the farthest: the head points along its tongue, an arm to the wing tip), or two when it holds both sides and nothing
-in the middle (a both-wings control); a branch bunched round its pivot (an eye and its lids) gets a stub pointing
-away from the joint above. It has one value, **size**, which scales the whole branch about the pivot, on top of the
-animation every frame (like the lengths). Controls nest: a control inside another's branch multiplies on top of it
-(the eyes inside the head). A double-click goes inside a control to its own bones and the controls directly in it
-(what's one level up stays, dimmed), as in a drawing program's groups. A control that's off is as if it weren't
-there: its bones show and its size isn't applied (it keeps it).
-
-- **Add control** puts one on the selected bone's joint, or on the unskinned helper right above it (`Head_Scale` above
-  `Head_J`, `Eye_L_Scale` above the eye and its eyelids) when everything that helper holds is on the same side; so the
-  left wing's bone gets its own control rather than `Wing_Scale`'s, which holds both wings. With mirroring on, the
-  other side gets one too (sides by name, `_L_` / `_R_`), and their sizes go together. Default names come from the
-  bone: `Eye_L_Scale` → "Left eye".
-- **Which controls a species has** is data, not the model: `controls/<Species>.json` in this repo, built into the DLL
-  (an embedded resource), is the mod's default set; the player can turn those off but not delete them. Once the
-  Shape panel changes anything (adds, deletes, turns on / off, renames), the whole set is written to
-  `BepInEx/config/DragonStudio/controls/<Species>.json`. Both are read: the mod's set first, then the working copy
-  on top (each of the mod's controls listed there takes its name, limits and on / off from it; the rest are the
-  player's own). A working copy from before controls could be turned off (no `enabled` in it) turns off the mod's
-  controls it doesn't list. To contribute a set, copy the working copy into `controls/` here. Each entry: `bone` (a
-  transform's name), `name`, `min` / `max` (size limits; 0.5–2 unless set), `enabled` (default true).
-- **Sizes** go in the design file with the bones: `"controls": [ { "control": "Head_Scale", "size": 1.2 } ]`
-  (by bone, so renaming keeps them; a removed control's size is dropped).
-- The Nadder's defaults: Head (`Head_Scale`: 25 bones), Left / Right eye (`Eye_L_Scale` / `Eye_R_Scale`, inside
-  the head: 3 each), Wings (`Wing_Scale`: both wings, 14). The `*_Scale` helpers aren't keyed by the animations.
-
-## Bone shaping (`BoneEditor.cs`)
-
-A bone, in the editor, runs from a joint the mesh is weighted to, to one of its child joints, or is a short stub past
-a joint without any (toes, wing tips, eyes, the tail tip, the head spikes): 67 on the Nadder. Each is drawn over the
-dragon as a tapered kite (Blender style), as wide as its radius, faint while the dragon animates; the whole kite is the
-handle, and where kites meet, the one starting at that joint wins. The lit bone shows a double arrow past its tip
-(length) and arrows to its sides (radius). Each bone has two factors, `length` and `radius`, saved after every change
-to `BepInEx/config/DragonStudio/<Species>.json` and loaded on every build, so hot reloads and restarts keep them. (The
-first version's joint scales, if any, are moved aside to `<Species>.joint-scales.json`.)
-
-**How the shape is made.** Length moves the bone's child joint along the bone, in world space, after the pose (what
-hangs off it keeps its size). The skin goes through the bind poses: each bone's skin is stretched along its axis by
-the length and around it by the radius, about its joint, in the joint's bind space (`S * bindpose`), so no transform
-carries the shape and nothing shears. A joint that starts several bones (Hips_J: both legs and the tail; Head_J: jaw,
-eyes, eyelids, nostrils, spikes) has its skin shared out between them: the body mesh is copied, each extra bone gets
-its own entry in the renderer's bones (the same transform, its own bind pose), and each vertex of that joint goes to
-the bones nearest it (distance to each bone's line), blended where they're about as near (within a fifth of its
-distance from the joint) so the shapes meet without a seam, four weights at most. Sides are paired by name (`_L_` /
-`_R_`); while mirroring, the twin lights up too and gets the same factor.
-
-The animations key every joint's scale, so the pose is rebuilt every frame in the plugin's LateUpdate (after the
-legacy animation, before skinning): a transform value that differs from what we wrote last frame is what the
-animation wrote this frame (the base); one that doesn't is an unanimated transform, whose base stays. The base is
-blended towards the default pose (the prefab's own transforms), then the lengths go on top. Hovering is a ray test
-against the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis).
-Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); no label
-by the mouse (the sidebar shows the selected bone). The wheel zooms only off the bones. Outside Shape mode the editor draws and
-handles nothing, and the design still applies.
-
-**Feet on the ground:** with any bone shaped or control sized, each frame poses the dragon twice, without the design
-(lengths, radii, control sizes) and with it,
-and finds the lowest point of the legs' skin both times (the vertices weighted mostly to a bone named `Leg...` or one
-below it: 520 on the Nadder, skinned by hand from the bone matrices and bind poses). The ground plane moves by the
-difference, so longer legs lower the ground instead of lifting the dragon, and the camera keeps its framing. The dragon
-itself stays where its animation puts it. The difference has two parts: the design's (the same measure in the default
-pose, redone whenever a factor changes, applied at once, so a drag moves the ground with it) and the animation's (what
-each frame adds to that). The animation's part bobs with every step (6 cm on Walk, 20 cm on Run with long legs), so it
-goes through two exponential stages of 0.35 s: 4 and 6 mm are left.
-
-The plugin component has three hooks (`LateUpdateHook`, `GuiHook`, `PostRenderHook`) that every build plugs into
-(`Hooks.Set`), since a hot-reloaded build can't add MonoBehaviours. The hooks themselves only change with a restart.
-The game's own cursor is a UI widget whose manager isn't in the dev scene, so the scene shows the system cursor.
-
-## Textures (for procedural texturing)
-
-`tools/export-textures.cs` writes the Nadder's textures to `extracted/` (gitignored: game assets) from the running dev
-scene: `sod eval < tools/export-textures.cs && sod eval 'TexExport.Run()'`. The raw maps are copied off the GPU; the
-in-game colours are the body mesh laid out flat by its UVs, rendered with the game's own material under flat white
-ambient light and no lights.
-
-The body material (`JS Games/Dragon Bumped Spec`) has no colour texture. Measured against that render (RMS error
-1.7 / 255, factor 1.00 in every region):
-
-    colour = detail * (primary * (1 - r - g - b) + secondary * g + tertiary * b + white * r)
-
-- `_DetailTex` (1024, DXT1): greyscale where the player's colours go, full colour where they don't (tongue, mouth,
-  teeth, eye).
-- `_ColorMask` (1024, DXT1): **black = primary** (the main body), **green = secondary** (belly, throat, wing
-  membranes), **blue = tertiary** (spikes, horns, tail stripes), **red = the detail's own colour**. Edges are soft.
-  (DragonCreator's approximate bake treats the channels differently, which may be why it comes out greyer.)
-- `_BumpMap` (1024, DXT5nm: X in alpha, Y in green; decoded to `nadder-body-normal.png`), strength 0.15; specular
-  colour 0.25, gloss 0.09. Unused slots: `_SpecularMap`, `_EmissiveMap`, `_DecalMap` / `_DecalOpacity` (the splash
-  effect swaps in a shader with `_DecalTex`).
-- The eyes are a separate submesh (`JS Games/VertexLit`, `NadderDetail` 512: the same detail texture, smaller).
-- **The sides share UV space**: 1128 of the 1208 vertices with a mirror twin have the twin's UV, so a texture is
-  mirrored left to right by construction. An asymmetric pattern needs the copied mesh's UVs for one side moved.
-
-## How the dragon is made
-
-The way the store's 3D preview makes one (`KAUIStoreChoose3D.CreatePet`): the pet types come from
-`RS_DATA/PfSanctuaryDataDO.unity3d` (loaded like the profile screen does, when not there yet), a stand-in
-`RaisedPetData` (`CreateCustomizedPetData`: type, stage, the stage's prefab, no colours, never saved), and
-`SanctuaryPetItemData` loads the prefab bundle and the animation bundle through `RsResourceManager`. The game's
-`OnAllDownloaded` needs `SanctuaryManager.pInstance`, which only exists in game levels, so `StudioPetItemData`
-overrides it with the same steps (instantiate, hand over the animation bundles, `SanctuaryPet.Init`). Once the
-pet has loaded (`SanctuaryPet.mPetLoadDone`: the animation set's clips are added then; the prefab's own two, IdleSit
-and PhotoPose, are there before, which is too early with a cold cache), the pet's own behaviours (AI, following the avatar, meters) are switched off and the Animation
-component plays on its own.
-
-## Layout
-
-- `Plugin.cs`: the plugin, the Mods tab switch hooks, `Patches.Install` (idempotent; in the dev scene it rebuilds the
-  scene), `HotReload.Run`.
-- `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
-- `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`; opened
-  by the dev boot or over the game.
-- `GameSession.cs`: the Studio button on the customization screen, opening the studio over the game and closing it.
-- `GameLooks.cs`: the design on the player's Broad Wing Nadders in the game.
-  Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
-- `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
-  design and controls files.
-- `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the sidebar (modes, pages, the help button and window), copies of the game's widgets.
-- `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
-- `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
-- `Painter.cs`: colours, texture maps, the paint file.
-- `FileDialog.cs`: the system's file chooser from inside Wine.
-- `docs/editor-ui-mockup.svg`: the sidebar's mockup.
-- `tools/export-textures.cs`: texture export (see Textures).
-- `PLAN.md`: the project brief.
-- `Directory.Build.props`: game, Unity and BepInEx references (shared settings, copied from the other mods);
-  `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI, physics, IMGUI and image conversion (PNGs); `tools/` is
-  left out of the build (`sod eval` scripts).
+MIT (see `LICENSE`). School of Dragons and its assets belong to their owners; this repository contains none of them.

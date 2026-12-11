@@ -7,9 +7,11 @@ using UnityEngine;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// DragonStudio: a dragon designer inside School of Dragons (paint colours, resize parts, per species).
-/// So far: the development boot (<see cref="DevBoot"/>, <see cref="DevScene"/>) and bone scaling
-/// (<see cref="BoneEditor"/>). See PLAN.md for the milestones.
+/// Dragon Studio: a dragon designer inside School of Dragons, per species (the Broad Wing Deadly Nadder so far): its
+/// shape (<see cref="BoneEditor"/>), parts (<see cref="Parts"/>), colours and maps (<see cref="Painter"/>), in a studio
+/// that opens over the game (<see cref="GameSession"/>) or at launch (<see cref="DevBoot"/>, <see cref="DevScene"/>),
+/// and on the player's own dragons in the game (<see cref="GameLooks"/>). README.md for players, DEVELOPMENT.md for how
+/// it works, PLAN.md for the plan.
 /// </summary>
 [BepInPlugin(Guid, Name, Version)]
 public class Plugin : BaseUnityPlugin
