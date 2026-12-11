@@ -396,6 +396,11 @@ component plays on its own.
 - `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
+- **Releasing**: the version in `DragonStudio.csproj` and `Plugin.cs`, a `## <version>` section in `CHANGELOG.md`
+  (its release notes), then `git tag v<version> && git push origin v<version>`: the Build workflow
+  (`.github/workflows/build.yml`) builds the DLL against the SoDOff client's `DOMain_Data/Managed` and BepInEx
+  5.4.23.6's `core` (downloaded, cached; the same `Assembly-CSharp.dll` as the workspace's) and makes the release with
+  it. It refuses a tag that doesn't match the version. Every push builds it too (the run's artifact).
 - `README.md`: for players (features, install, use, limitations); `docs/*.webp` and `docs/*.jpg` its screenshots
   (the JPGs taken with `ScreenCapture.CaptureScreenshot(path, 2)` in `sod eval`, made JPG with
   `ImageConversion.EncodeToJPG`).

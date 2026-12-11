@@ -1,0 +1,21 @@
+# Changelog
+
+Each version's section is its release notes on the Releases page.
+
+## 0.1.0
+
+The first release: the studio for the Broad Wing (adult) Deadly Nadder.
+
+- **Shape**: bones longer, shorter, thicker or thinner; controls that resize a region (×0.5 to ×2); mirrored by
+  default.
+- **Parts**: spikes from the Nadder's own mesh, placed on the skin, moved, lengthened, sized, mirrored.
+- **Texture**: Skin, Pattern and Details colours; your own Detail, Mask and Normal images, updated live as you save
+  them.
+- **Animations**: every animation by category, looped or once.
+- A **?** button with every mouse move and key.
+- Your Broad Wing Nadders wear the design in the game: beside you, in the journal, while you ride.
+
+**Only you see it**: other players see your dragon as the game made it, and nothing is saved to the server.
+
+Install: BepInEx 5 (x86) in the game's folder, then `DragonStudio.dll` (below) into `BepInEx/plugins/`. Details in
+the README.
