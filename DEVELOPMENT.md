@@ -74,7 +74,11 @@ Broad Wing Nadders in the game.
 A hidden launch option, `-dragonstudio` on the game's command line: the game starts as usual until its config, main
 bundle and startup data are ready (`ProductStartup.pIsReady`), and then, instead of the login screen, opens an empty
 scene with the adult Deadly Nadder (animation set Full, 41 clips, standing idle), three lights, a 1 m checker ground
-and an orbiting camera. Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
+and an orbiting camera. The camera's centre is the middle of the view right of the sidebar (`PlaceCamera`: an
+off-centre projection, `m[0,2]` = minus the sidebar's share of the width, so the pivot stays there as you orbit and
+zoom; picking and gizmos use the same camera, so they follow). F frames the selected part (Parts tab) or bone or
+control (Bones tab) with a little round it, else the whole dragon; framing fits the height and the width right of the
+sidebar (`Fit`). Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
 are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate); no
 physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
 raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
@@ -105,7 +109,7 @@ cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by han
 | Input (every mode) | |
 |---|---|
 | right drag, or left drag off the bones | orbit |
-| middle drag / wheel off the bones / F | pan / zoom / frame the dragon |
+| middle drag / wheel off the bones / F | pan / zoom / focus on the selection (none: the dragon) |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
 
 The mouse over the sidebar never reaches the dragon or the camera (nor does a press that started there).

@@ -81,6 +81,9 @@ internal sealed class StudioUi
     /// <summary>Is this screen point on the sidebar? (The UI is 768 units tall: the sidebar is Margin + Width wide.)</summary>
     public bool Covers(Vector2 screen) => root != null && screen.x <= (Margin + Width) * Screen.height / 768f;
 
+    /// <summary>The sidebar's right edge, in pixels from the screen's left (0 without it): the view is what's right of it.</summary>
+    public float PanelRight => root != null && root.activeInHierarchy ? (Margin + Width) * Screen.height / 768f : 0;
+
     // ------------------------------------------------------------------ loading and building
 
     public IEnumerator Load()
@@ -191,7 +194,7 @@ internal sealed class StudioUi
             ("Right drag", "Orbit"),
             ("Middle drag", "Pan"),
             ("Wheel", "Zoom"),
-            ("F", "Frame the dragon"),
+            ("F", "Focus on the selected bone or part (nothing selected: the dragon)"),
         }),
         ("Shape: Bones", new[]
         {

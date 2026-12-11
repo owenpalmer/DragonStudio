@@ -83,7 +83,8 @@ You need the SoDOff School of Dragons client on Windows (or Linux with Wine).
    in the bottom right explains the mouse and keys.
 4. **Back to game** (top right): your Nadder wears the design.
 
-The camera: right drag orbits, middle drag pans, the wheel zooms, F frames the dragon.
+The camera: right drag orbits, middle drag pans, the wheel zooms, F focuses on the selected bone or part (nothing
+selected: the whole dragon). The camera centres on the space right of the sidebar, not the whole screen.
 
 ## Your files
 

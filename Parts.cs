@@ -147,6 +147,26 @@ internal sealed class Parts
     public string SelectedBone => selected?.T.parent?.name ?? "";
     public bool SelectedHasTwin => selected is { Mirroring: true } && selected.Twin != null;
 
+    /// <summary>Where the selected part is drawn now, for F to frame; none if nothing's selected.</summary>
+    public Bounds? SelectedBounds
+    {
+        get
+        {
+            if (selected?.Go == null)
+                return null;
+            Bounds? all = null;
+            foreach (Renderer r in selected.Go.GetComponentsInChildren<Renderer>())
+                if (all is { } b)
+                {
+                    b.Encapsulate(r.bounds);
+                    all = b;
+                }
+                else
+                    all = r.bounds;
+            return all ?? new Bounds(selected.T.position, Vector3.zero);
+        }
+    }
+
     /// <summary>The selected part is mirrored (see <see cref="Part.Mirroring"/>).</summary>
     public bool SelectedMirroring => selected?.Mirroring ?? false;
 
