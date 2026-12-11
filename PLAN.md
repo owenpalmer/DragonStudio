@@ -185,6 +185,10 @@ One plugin, three layers.
    bones or mesh as above, animations still playing.
 4. **Colour regions**: regions with chosen colours, replacing the three-colour tint.
 5. **In the game**: apply designs where the game builds dragons; save to the pet; open the editor from the stables.
+   Started 2026-12-10: the Broad Wing Nadder only (the user's account got one, "Nadder", made the game's own way, as
+   a dragon ticket does); a **Studio** button on the dragon customization screen opens the studio over the game (a
+   second scene, the game hidden and restored), Back to game closes it (`GameSession.cs`). Next: the design on the
+   dragon in the game (bones, paint, parts), first per species.
 6. More species, one at a time. Later: brush painting, hatching flow, expansion-pack species.
 
 ## Open questions

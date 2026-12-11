@@ -22,7 +22,7 @@ internal static class DevScene
 {
     public const string SceneName = "DragonStudio", RootName = "DragonStudio";
     public const string Species = "DeadlyNadder";
-    private const RaisedPetStage Stage = RaisedPetStage.ADULT;
+    public const RaisedPetStage Stage = RaisedPetStage.ADULT; // the Broad Wing
     private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
 
     /// <summary>The plugin instance BepInEx loaded (the first build), which runs our coroutines.</summary>
@@ -37,6 +37,10 @@ internal static class DevScene
     internal static Parts Parts { get; private set; }
     private static Camera camera;
     private static Transform ground;
+    private static bool closeRequested;
+
+    /// <summary>Where the stage stands: the world's origin in the dev boot, far below the level over the game.</summary>
+    private static Vector3 Origin => GameSession.Active ? GameSession.Origin : Vector3.zero;
 
     /// <summary>Replaces the startup scene with the dev scene. Called once, by the dev boot.</summary>
     public static void Open()
@@ -54,18 +58,46 @@ internal static class DevScene
         Build();
     }
 
+    /// <summary>Opens the studio over the running game (<see cref="GameSession"/> has hidden the game): a second scene,
+    /// the game's level staying loaded underneath.</summary>
+    public static void OpenOverGame(RaisedPetData dragon)
+    {
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        if (!scene.IsValid())
+            scene = SceneManager.CreateScene(SceneName);
+        Build();
+    }
+
+    /// <summary>Back to the game: everything the studio made goes, and its scene.</summary>
+    public static void CloseOverGame()
+    {
+        Teardown();
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        if (scene.IsValid() && scene.isLoaded)
+            SceneManager.UnloadSceneAsync(scene);
+    }
+
+    /// <summary>The Back to game button: closes at the start of the next frame (not inside the sidebar's own click).</summary>
+    public static void RequestClose() => closeRequested = true;
+
     /// <summary>(Re)builds the scene's contents: the boot, and every hot reload.</summary>
     public static string Build()
     {
         Teardown();
         Scene scene = SceneManager.GetSceneByName(SceneName);
         SceneManager.SetActiveScene(scene);
+        closeRequested = false;
         GameObject root = new(RootName);
+        root.transform.position = Origin;
+        pivot = Origin + new Vector3(0, 1.5f, 0);
         camera = BuildStage(root.transform);
         // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
         // lives in the startup and game scenes, not here, so show the system cursor.
         Cursor.visible = true;
-        Lighten();
+        if (GameSession.Active)
+            GameSession.KeepGameHidden();
+        else
+            Lighten(); // the dev boot only: the game's own session needs its physics and frame rate
         Hooks.Set(Tick, null, OnPostRender); // labels and help: the sidebar (NGUI)
         Host.StartCoroutine(LoadDragon(root.transform));
         Ui = new StudioUi();
@@ -121,8 +153,19 @@ internal static class DevScene
     {
         try
         {
+            if (closeRequested)
+            {
+                closeRequested = false;
+                GameSession.Close();
+                return;
+            }
             if (camera == null)
                 return;
+            if (GameSession.Active)
+            {
+                GameSession.KeepGameHidden();
+                Cursor.visible = true; // the game's cursor (a UI widget) is hidden with its windows
+            }
             Ui?.Tick();
             bool uiHasMouse = Ui != null && Ui.HasMouse;
             bool partsTab = Ui != null && Ui.Mode == StudioMode.Shape && Ui.Tab == ShapeTab.Parts;
@@ -232,7 +275,10 @@ internal static class DevScene
         cam.farClipPlane = 500;
         cam.allowHDR = false;
         cam.allowMSAA = false;
-        cameraObject.AddComponent<AudioListener>();
+        // Not the UI layers (the game's 2D and 3D NGUI, its loading screen, the sidebar's).
+        cam.cullingMask = ~((1 << StudioUi.Layer) | (1 << 29) | (1 << 30) | (1 << 31));
+        if (!GameSession.Active) // over the game, its own listener (the level's camera's) keeps working
+            cameraObject.AddComponent<AudioListener>();
         lastMouse = Input.mousePosition;
         PlaceCamera(cam);
         return cam;
@@ -304,7 +350,7 @@ internal static class DevScene
         data.pNoSave = true;
         data.Name = type._Name;
 
-        StudioPetItemData item = new(data, AnimSet);
+        StudioPetItemData item = new(data, AnimSet, Origin);
         item.LoadResource();
         while (item.Pet == null && !item.Failed)
             yield return null;
@@ -341,7 +387,9 @@ internal static class DevScene
     {
         pet.name = "Dragon";
         pet.transform.SetParent(root, true);
-        pet.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        pet.transform.SetPositionAndRotation(root.position, Quaternion.identity);
+        foreach (Rigidbody body in pet.GetComponentsInChildren<Rigidbody>()) // over the game, physics runs
+            body.isKinematic = true;
         pet._IdleAnimName = pet._AnimNameIdle;
         foreach (AIBehavior_PrefabRef ai in pet.GetComponentsInChildren<AIBehavior_PrefabRef>())
             ai.gameObject.SetActive(false);
@@ -487,8 +535,8 @@ internal sealed class StudioPetItemData : SanctuaryPetItemData
     public SanctuaryPet Pet;
     public bool Failed;
 
-    public StudioPetItemData(RaisedPetData data, string animSet)
-        : base(UserInfo.pInstance?.UserID ?? "", data, Vector3.zero, Quaternion.identity, null, animSet, applyCustomSkin: false)
+    public StudioPetItemData(RaisedPetData data, string animSet, Vector3 at)
+        : base(UserInfo.pInstance?.UserID ?? "", data, at, Quaternion.identity, null, animSet, applyCustomSkin: false)
     {
     }
 

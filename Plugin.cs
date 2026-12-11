@@ -88,6 +88,7 @@ public static class Patches
     public static string Install()
     {
         Uninstall();
+        GameSession.RemoveButtons(); // an earlier build's (their clicks would run its code)
         Plugin.Harmony.PatchAll(typeof(Patches).Assembly);
         DevBoot.Install(Plugin.Harmony);
         string result = "installed";

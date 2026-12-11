@@ -67,6 +67,9 @@ internal sealed class StudioUi
     private readonly Dictionary<StudioMode, KAButton> modeButtons = new();
     private readonly Queue<Action> pending = new();
     private int layer;
+
+    /// <summary>The sidebar's layer over the game (unused by the game): the game's UI camera draws only this then.</summary>
+    public const int Layer = 20;
     private bool pressStartedHere;
 
     public StudioMode Mode { get; private set; } = StudioMode.Shape;
@@ -121,7 +124,9 @@ internal sealed class StudioUi
 
     private void Build()
     {
-        layer = custom.layer; // the UI camera's layer
+        // Over the game, a layer of its own (the game's UI camera draws only that one then); in the dev boot, the UI
+        // camera's own layer.
+        layer = GameSession.Active ? Layer : custom.layer;
         root = new GameObject("DragonStudio UI") { layer = layer };
         root.AddComponent<UIPanel>().depth = 20;
         holder = Child(root.transform, "_building");
@@ -150,7 +155,19 @@ internal sealed class StudioUi
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
         BuildOverlay();
+        if (GameSession.Active)
+            BuildBackButton();
         SetMode(Mode);
+    }
+
+    /// <summary>Over the game: Back to game, top right.</summary>
+    private void BuildBackButton()
+    {
+        GameObject corner = Child(root.transform, "Anchor-TopRight");
+        UIAnchor a = corner.AddComponent<UIAnchor>();
+        a.side = UIAnchor.Side.TopRight;
+        a.runOnlyOnce = false;
+        Button(corner.transform, "BackToGame", -120, -40, 200, 54, "Back to game", 22, DevScene.RequestClose);
     }
 
     // ------------------------------------------------------------------ the bone label and the help line

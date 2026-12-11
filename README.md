@@ -5,8 +5,31 @@ the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app
 
 Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images) and
 **animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
-architecture, what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game
+architecture, what's known about the game's dragons, and the build order). The studio also opens from inside the
+game (the **Studio** button on the dragon customization screen, see below). Nothing is applied to dragons in the game
 yet.
+
+## In the game (`GameSession.cs`)
+
+- **The Studio button**: the dragon customization screen (the journal's dragon page, `UiDragonCustomization`,
+  `PfUiDragonCustomization`) gets a copy of its own Stats button, labelled Studio, 150 to the left of Stats. Shown for
+  a **Broad Wing** (`RaisedPetStage.ADULT`, the game's name for the stage) Deadly Nadder, the one dragon the studio
+  knows, while Stats is shown and Make Active (which stands there for a dragon that isn't the active one) isn't. Added
+  and kept up by a postfix on the window's `Update`; a hot reload removes the old build's buttons first.
+- **Over the game**: the button opens the same studio as the dev boot, as a second scene (`DragonStudio`) next to the
+  level, its stage 5000 below the level's origin (its camera reaches 500, so nothing of the level is in view), the
+  level still loaded and running underneath. While it's open: every camera of the game is off (checked every frame:
+  the customization window's preview camera comes back on otherwise) along with their `UICamera`s and every light of
+  the level (they'd light the studio's dragon); the game's UI camera (`PfKAUIManager`, which the sidebar shares) draws
+  and sends clicks to only the sidebar's own layer (`StudioUi.Layer`, 20, unused by the game), so the game's windows
+  are hidden and inert without being touched; the system cursor is shown. Not done over the game: the dev boot's
+  lighter settings (no physics, 30 fps) and its audio listener (the level's camera's stays). The studio's dragon is
+  made kinematic (physics runs). **Back to game** (top right, a copy of the Settings window's button) closes it at the
+  start of the next frame: the studio's objects and scene go and everything switched off comes back on. That list
+  (Unity objects and plain values) is kept in AppDomain data, so a build hot-reloaded while the studio is open can
+  still close it.
+- The studio edits the species' design (the same files as the dev boot); which Broad Wing Nadder it was opened from
+  doesn't change anything yet.
 
 ## Dev boot
 
@@ -303,7 +326,9 @@ component plays on its own.
 - `Plugin.cs`: the plugin, the Mods tab switch hooks, `Patches.Install` (idempotent; in the dev scene it rebuilds the
   scene), `HotReload.Run`.
 - `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
-- `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
+- `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`; opened
+  by the dev boot or over the game.
+- `GameSession.cs`: the Studio button on the customization screen, opening the studio over the game and closing it.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
