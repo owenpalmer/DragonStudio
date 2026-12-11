@@ -52,6 +52,23 @@ internal sealed class BoneEditor
 
     private readonly List<Bone> bones = new(), joints = new();
     private readonly SkinnedMeshRenderer[] skins;
+
+    // The legs' skin, for keeping the feet on the ground (see GroundShift): vertices weighted mostly to a leg bone,
+    // with their weights pointing into footBones (indices into the body's bones; footMatrices: their skinning matrices).
+    private struct FootVertex
+    {
+        public Vector3 P;
+        public int S0, S1, S2, S3;
+        public float W0, W1, W2, W3;
+    }
+    private FootVertex[] feet = new FootVertex[0];
+    private int[] footBones = new int[0];
+    private Matrix4x4[] footMatrices = new Matrix4x4[0], bindposes;
+    private Transform[] skinBones;
+
+    /// <summary>How far the ground has to move (negative: down) so the feet stand on it as they would unscaled:
+    /// longer legs lower the ground instead of lifting the dragon, so the camera keeps its framing.</summary>
+    public float GroundShift { get; private set; }
     private readonly int[][] triangles;
     private readonly Mesh baked = new();
     private readonly string species, designPath;
@@ -79,6 +96,7 @@ internal sealed class BoneEditor
         Transform top = Find(pet.transform, "Main_Root") ?? body.rootBone?.parent ?? pet.transform;
         Transform prefabTop = prefab == null ? null : Find(prefab, top.name);
         Collect(top, prefabTop, null, null, weighted);
+        FindFeet(body, top);
         foreach (Bone b in joints)
             b.JointParent?.JointChildren.Add(b);
         Dictionary<string, Bone> byName = joints.GroupBy(b => b.Name).ToDictionary(g => g.Key, g => g.First());
@@ -130,6 +148,78 @@ internal sealed class BoneEditor
         return set;
     }
 
+    /// <summary>The legs' skin: vertices weighted mostly to a bone named Leg... or one below it.</summary>
+    private void FindFeet(SkinnedMeshRenderer body, Transform top)
+    {
+        Mesh mesh = body.sharedMesh;
+        if (!mesh.isReadable)
+            return;
+        skinBones = body.bones;
+        bindposes = mesh.bindposes;
+        bool[] inLeg = new bool[skinBones.Length];
+        for (int i = 0; i < skinBones.Length; i++)
+            for (Transform t = skinBones[i]; t != null && t != top; t = t.parent)
+                if (t.name.IndexOf("Leg", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    inLeg[i] = true;
+                    break;
+                }
+        Vector3[] vertices = mesh.vertices;
+        BoneWeight[] weights = mesh.boneWeights;
+        Dictionary<int, int> slots = new();
+        int Slot(int bone)
+        {
+            if (!slots.TryGetValue(bone, out int slot))
+                slots[bone] = slot = slots.Count;
+            return slot;
+        }
+        List<FootVertex> list = new();
+        for (int v = 0; v < vertices.Length; v++)
+        {
+            BoneWeight w = weights[v];
+            int dominant = w.boneIndex0;
+            float most = w.weight0;
+            if (w.weight1 > most) { dominant = w.boneIndex1; most = w.weight1; }
+            if (w.weight2 > most) { dominant = w.boneIndex2; most = w.weight2; }
+            if (w.weight3 > most) { dominant = w.boneIndex3; }
+            if (!inLeg[dominant])
+                continue;
+            list.Add(new FootVertex
+            {
+                P = vertices[v],
+                S0 = w.weight0 > 0 ? Slot(w.boneIndex0) : 0, W0 = w.weight0,
+                S1 = w.weight1 > 0 ? Slot(w.boneIndex1) : 0, W1 = w.weight1,
+                S2 = w.weight2 > 0 ? Slot(w.boneIndex2) : 0, W2 = w.weight2,
+                S3 = w.weight3 > 0 ? Slot(w.boneIndex3) : 0, W3 = w.weight3,
+            });
+        }
+        feet = list.ToArray();
+        footBones = new int[slots.Count];
+        foreach (KeyValuePair<int, int> kv in slots)
+            footBones[kv.Value] = kv.Key;
+        footMatrices = new Matrix4x4[footBones.Length];
+    }
+
+    /// <summary>The lowest point of the legs' skin as posed now (world height), skinned by hand.</summary>
+    private float LowestFoot()
+    {
+        for (int i = 0; i < footBones.Length; i++)
+            footMatrices[i] = skinBones[footBones[i]].localToWorldMatrix * bindposes[footBones[i]];
+        float lowest = float.MaxValue;
+        foreach (FootVertex v in feet)
+        {
+            float y = v.W0 * Height(footMatrices[v.S0], v.P);
+            if (v.W1 > 0) y += v.W1 * Height(footMatrices[v.S1], v.P);
+            if (v.W2 > 0) y += v.W2 * Height(footMatrices[v.S2], v.P);
+            if (v.W3 > 0) y += v.W3 * Height(footMatrices[v.S3], v.P);
+            if (y < lowest)
+                lowest = y;
+        }
+        return lowest;
+    }
+
+    private static float Height(Matrix4x4 m, Vector3 p) => m.m10 * p.x + m.m11 * p.y + m.m12 * p.z + m.m13;
+
     /// <summary>The name of the same bone on the other side: the rig marks sides with _L_ / _R_ (Eye_L_Scale,
     /// Toe01_R_J).</summary>
     private static string OtherSide(string name)
@@ -161,7 +251,8 @@ internal sealed class BoneEditor
         HandleMouse(camera);
     }
 
-    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → scales.</summary>
+    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → scales. With
+    /// scales, the pose is written once without them first, to see where the feet would be.</summary>
     private void ApplyPose()
     {
         float k = Mathf.SmoothStep(0, 1, pose);
@@ -177,12 +268,31 @@ internal sealed class BoneEditor
             if (!b.Wrote || s != b.WroteScale)
                 b.BaseScale = s;
         }
+        bool edited = false;
+        foreach (Bone b in joints)
+            edited |= b.Edited;
+        if (edited && feet.Length > 0)
+        {
+            Write(k, scaled: false);
+            float natural = LowestFoot();
+            Write(k, scaled: true);
+            GroundShift = LowestFoot() - natural;
+        }
+        else
+        {
+            Write(k, scaled: true);
+            GroundShift = 0;
+        }
+    }
+
+    private void Write(float k, bool scaled)
+    {
         foreach (Bone b in bones)
         {
-            float parentOwn = b.Parent?.Own ?? 1f;
+            float parentOwn = scaled ? b.Parent?.Own ?? 1f : 1f, factor = scaled ? b.Scale * b.Own / parentOwn : 1f;
             b.WrotePos = Vector3.Lerp(b.BasePos, b.RestPos, k) / parentOwn;
             b.WroteRot = Quaternion.Slerp(b.BaseRot, b.RestRot, k);
-            b.WroteScale = Vector3.Lerp(b.BaseScale, b.RestScale, k) * (b.Scale * b.Own / parentOwn);
+            b.WroteScale = Vector3.Lerp(b.BaseScale, b.RestScale, k) * factor;
             b.T.localPosition = b.WrotePos;
             b.T.localRotation = b.WroteRot;
             b.T.localScale = b.WroteScale;
@@ -572,7 +682,7 @@ internal sealed class BoneEditor
                 b.Own = Mathf.Clamp(float.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
                 n++;
             }
-            Plugin.Log.LogInfo($"bone editor: {n} scaled bones from {designPath}");
+            Plugin.Log.LogInfo($"bone editor: {n} scaled bones from {designPath}; {feet.Length} leg vertices keep the feet grounded");
         }
         catch (Exception e)
         {

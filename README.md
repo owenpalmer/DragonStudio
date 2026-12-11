@@ -50,7 +50,15 @@ tapered kite from its joint to each child joint (Blender style), or as a short s
 none (toes, wing tips, eyes, the tail tip). The whole kite is the handle; where kites meet, the one starting at that
 joint wins. The lit bone shows a ring as big as its scale and up / down arrows. Sides are paired by name (`_L_` /
 `_R_`: 17 pairs on the Nadder, from the eyelids to the toes); while mirroring, the twin lights up too and gets the
-same factor as the bone being dragged. The design
+same factor as the bone being dragged.
+
+**Feet on the ground:** with any bone scaled, each frame poses the dragon twice, without the scales and with them,
+and finds the lowest point of the legs' skin both times (the vertices weighted mostly to a bone named `Leg...` or one
+below it: 520 on the Nadder, skinned by hand from the bone matrices and bind poses). The ground plane moves by the
+difference, so longer legs lower the ground instead of lifting the dragon, and the camera keeps its framing. The dragon
+itself stays where its animation puts it.
+
+The design
 is two factors per bone, `scale` (the bone and its subtree, like the game's growth-stage bones) and `own` (its children
 get the inverse, uniform scale and position, so only the bone's own skin changes), saved after every change to
 `BepInEx/config/DragonStudio/<Species>.json` and loaded on every build, so hot reloads and restarts keep it.

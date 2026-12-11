@@ -33,6 +33,7 @@ internal static class DevScene
     public static SanctuaryPet Pet { get; private set; }
     public static BoneEditor Editor { get; private set; }
     private static Camera camera;
+    private static Transform ground;
 
     /// <summary>Replaces the startup scene with the dev scene. Called once, by the dev boot.</summary>
     public static void Open()
@@ -92,6 +93,8 @@ internal static class DevScene
             if (camera == null)
                 return;
             Editor?.Tick(camera);
+            if (ground != null) // the feet stay on the ground: it moves to meet them
+                ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
             if (Input.GetKeyDown(KeyCode.F))
                 Frame();
             if (Input.GetKeyDown(KeyCode.Space))
@@ -160,6 +163,7 @@ internal static class DevScene
         ground.name = "Ground";
         ground.transform.SetParent(root, false);
         ground.transform.localScale = new Vector3(6, 1, 6);
+        DevScene.ground = ground.transform;
         Renderer groundRenderer = ground.GetComponent<Renderer>();
         Shader shader = FindShader("Standard", "Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Unlit/Texture");
         if (shader != null)
