@@ -68,7 +68,9 @@ settled their own state. The help line along the bottom is the same game text on
     keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
   - **Controls**: a row per control, nested ones indented under the control they're in: a tick box (on / off), its
     name (click: selects it, going inside the control above it if it's nested; light while selected), and for the
-    player's own a close button (the hotkeys popup's) that deletes it. The header says how many are on / off.
+    player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own control only, mirroring
+    or not (the Selected section's button, like edits on the dragon, does both sides while mirroring). The header
+    says how many are on / off.
   - **View**: Mirror left / right, Show bones.
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file

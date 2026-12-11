@@ -1209,21 +1209,33 @@ internal sealed class BoneEditor : IDisposable
         selectedC = c;
     }
 
-    /// <summary>On or off (and its other side, while mirroring). Off, it's as if it weren't there; it keeps its size.</summary>
+    /// <summary>A control on or off (the sidebar's list: that one only, mirroring or not). Off, it's as if it weren't
+    /// there; it keeps its size.</summary>
     public void SetControlOn(int i, bool on)
     {
-        foreach (Control c in Mirrored(controls[i]).ToList())
-            c.Enabled = on;
+        controls[i].Enabled = on;
         Recontrol();
         SaveControls();
         Save();
     }
 
-    /// <summary>Deletes one of the player's own controls (and its other side, while mirroring); the mod's are only
+    /// <summary>Deletes one of the player's own controls (the sidebar's list: that one only); the mod's are only
     /// switched off.</summary>
-    public void DeleteControl(int i)
+    public void DeleteControl(int i) => Drop(new[] { controls[i] });
+
+    /// <summary>The selected control goes (and its other side, while mirroring, as with every edit on the dragon):
+    /// deleted if it's the player's own, switched off if it's the mod's.</summary>
+    public void RemoveControl()
     {
-        foreach (Control c in Mirrored(controls[i]).ToList())
+        if (selectedC == null)
+            return;
+        Drop(Mirrored(selectedC).ToList());
+        selectedC = null;
+    }
+
+    private void Drop(IEnumerable<Control> gone)
+    {
+        foreach (Control c in gone)
             if (c.IsDefault)
                 c.Enabled = false;
             else
@@ -1231,15 +1243,6 @@ internal sealed class BoneEditor : IDisposable
         Recontrol();
         SaveControls();
         Save();
-    }
-
-    /// <summary>The selected control goes: deleted if it's the player's own, switched off if it's the mod's.</summary>
-    public void RemoveControl()
-    {
-        if (selectedC == null)
-            return;
-        DeleteControl(controls.IndexOf(selectedC));
-        selectedC = null;
     }
 
     public void RenameControl(string name)
