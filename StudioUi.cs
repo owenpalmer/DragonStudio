@@ -356,9 +356,9 @@ internal sealed class StudioUi
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
         AddScrollBar(page);
 
-        AddSection(content.transform, "Colours", 226, BuildColours);
+        AddSection(content.transform, "Colours", 208, BuildColours);
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(content.transform, m.ToString(), 156, s => BuildMap(s, m));
+            AddSection(content.transform, m.ToString(), 186, s => BuildMap(s, m));
         LayoutSections();
         scroll.ResetPosition();
     }
@@ -474,7 +474,7 @@ internal sealed class StudioUi
         Transform body = section.Body;
         // The customisation window's colour picker, as it is there, smaller (385 × 262 at full size).
         Transform colours = Child(body, "Colours").transform;
-        colours.localPosition = new Vector3(0, -96, 0);
+        colours.localPosition = new Vector3(0, -78, 0); // its frame from 6 below the header to 206
         colours.localScale = Vector3.one * 0.72f;
         GameObject picker = Copy(custom, PickerPath, colours, "Palette", 0, 0);
         palette = picker.transform.Find("Background").GetComponent<UITexture>();
@@ -517,14 +517,15 @@ internal sealed class StudioUi
     {
         Transform body = s.Body;
         s.Map = m;
-        s.Thumb = Thumb(body, "Thumb", -98, -48);
-        Button(body, "Change", 40, -22, 170, 38, "Change…", 19, () => Change(s, m)); // the ovals' rims stand out past
-        s.Original = Button(body, "Original", 40, -74, 170, 38, "Use default", 19, () => // their height: 52 apart
+        // A 36 high button draws 62 high (the oval's rim): drawn from 2 below the header to 64, and 70 to 132.
+        s.Thumb = Thumb(body, "Thumb", -98, -67);
+        Button(body, "Change", 40, -33, 170, 36, "Change…", 19, () => Change(s, m));
+        s.Original = Button(body, "Original", 40, -101, 170, 36, "Use default", 19, () =>
         {
             DevScene.Painter?.Restore(m);
             s.Note = null;
         });
-        s.Path = Label(body, "Path", 0, -128, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
+        s.Path = Label(body, "Path", 0, -158, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
     }
 
     /// <summary>Picks an image file for a map in the system's file chooser (starting in the Textures folder).</summary>
