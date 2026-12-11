@@ -101,7 +101,7 @@ One plugin, three layers.
   asset server (:5001, from `server/api/assets/DWADragonsUnity/WIN/3.31.0/Mid/`). A busy machine doubles all of
   it.
 - **Dev boot** (step 1, done): takes over at `LoadFirstScene`; the Nadder animates 15 s after the process starts
-  (17 s after `play-dev.sh`), 1.3 s of it the dev scene's own loading. Details in README.md.
+  (17 s after `play-dev.sh`), 1.3 s of it the dev scene's own loading. Details in DEVELOPMENT.md.
 - **Making a dragon outside the game levels** (how the dev scene does it): the store's 3D preview recipe
   (`KAUIStoreChoose3D.CreatePet` / `SetPet`): `RaisedPetData.CreateCustomizedPetData(type, stage, the stage's
   `_PetResList[0]._Prefab`, …)` plus `SanctuaryManager.CreatePet(data, pos, rot, msgObj, animSet)`, which uses
@@ -158,7 +158,7 @@ One plugin, three layers.
    joints' skin split between their bones), left and right mirrored (M toggles), the ground moving to meet the feet,
    saved per species. Next: decide limits and which bones a player sees.
 2b. **Editor UI** (2026-12-10, `StudioUi.cs`, `Painter.cs`): a sidebar of the game's own widgets with Shape / Paint /
-   Play modes: the selected bone; Paint as a scrolling panel of collapsible sections (the game's colour picker for the
+   Play modes (shown as Shape / Texture / Animations since 2026-12-11): the selected bone; Paint as a scrolling panel of collapsible sections (the game's colour picker for the
    three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
    the file changes, or back to the default; copies of the defaults written to the Textures folder); the clips by category with loop or play once.
    Bone length / radius sliders: not yet (dragging and scrolling do it).
@@ -189,7 +189,11 @@ One plugin, three layers.
    a dragon ticket does); a **Studio** button on the dragon customization screen opens the studio over the game (a
    second scene, the game hidden and restored), Back to game closes it (`GameSession.cs`). 2026-12-11: the species'
    design (shape, paint, parts) on the player's own Broad Wing Nadders wherever the game shows them, from the files,
-   local only (`GameLooks.cs`). Next: per-dragon designs saved to the pet, other players, the stables.
+   local only (`GameLooks.cs`); ridden too (lifted to keep longer legs' feet on the ground, the rider re-seated).
+   2026-12-11, the MVP: parts picked by their mesh, the wheel sizing only the selected part, the modes named Shape /
+   Texture / Animations, a **?** help window instead of the help line, Windows' own file chooser, and a README for
+   players; the repo readied for publishing (private for now). Next: per-dragon designs saved to the pet, other
+   players, the stables.
 6. More species, one at a time. Later: brush painting, hatching flow, expansion-pack species.
 
 ## Open questions
