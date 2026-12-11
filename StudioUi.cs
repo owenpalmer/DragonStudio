@@ -135,8 +135,6 @@ internal sealed class StudioUi
         StudioMode[] modes = { StudioMode.Shape, StudioMode.Paint, StudioMode.Play };
         foreach (StudioMode mode in modes)
             pages[mode] = Child(side, mode + "Page");
-        // Shape's page was laid out under the old row of tabs, 50 lower.
-        pages[StudioMode.Shape].transform.localPosition = new Vector3(0, InsetTop - 308, 0);
         BuildModeBar(modes);
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
@@ -279,17 +277,33 @@ internal sealed class StudioUi
     private KAToggleButton mirrorToggle;
     private KAButton resetBone, controlButton;
     private object nameFor;      // the control whose name the field holds
+    private Panel shapePanel;
+    private Section controlsSection;
 
     private void BuildShape(Transform page)
     {
+        Panel panel = shapePanel = BuildPanel(page);
+        AddSection(panel, "Selected", 208, BuildSelected);
+        controlsSection = AddSection(panel, "Controls", 52, _ => { });
+        AddSection(panel, "View", 114, BuildView);
+        LayoutSections(panel);
+        panel.Scroll.ResetPosition();
+    }
+
+    private const int SectionWidth = ScrollWidth - 12;
+
+    private void BuildSelected(Section section)
+    {
+        Transform body = section.Body;
+        const int w = SectionWidth;
         // The box: the selected bone (or control, whose name can be typed over), or where you are.
-        Box(page, "BoneBox", 0, 232, Width - 64, 112);
-        boneTitle = Label(page, "BoneName", 0, 254, Width - 84, 40, 26, "");
-        controlName = NameField(page, "ControlName", 0, 257, Width - 96);
+        Box(body, "BoneBox", 0, -56, w, 100);
+        boneTitle = Label(body, "BoneName", 0, -32, w - 20, 40, 24, "");
+        controlName = NameField(body, "ControlName", 0, -30, w - 32);
         controlName.gameObject.SetActive(false);
-        boneInfo = Label(page, "BoneInfo", 0, 207, Width - 84, 50, 19, "", Faint);
-        // Scaled ovals draw 44 high: 124 to 168, under the box (176).
-        controlButton = Button(page, "Control", 0, 146, Width - 84, 40, "Add control", 18, () =>
+        boneInfo = Label(body, "BoneInfo", 0, -79, w - 20, 46, 18, "", Faint);
+        // Scaled ovals draw 44 high for 40.
+        controlButton = Button(body, "Control", 0, -132, w - 20, 40, "Add control", 18, () =>
         {
             if (DevScene.Editor is not { } editor)
                 return;
@@ -299,14 +313,145 @@ internal sealed class StudioUi
                 editor.AddControl();
         }, scale: 0.72f);
         controlButtonText = controlButton.GetComponentInChildren<UILabel>(true);
-        mirrorToggle = Toggle(page, "Mirror", 0, 88, Width - 64, 54, "Mirror left / right", true,
+        resetBone = Button(body, "ResetBone", -68, -182, 124, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
+        Button(body, "ResetAll", 68, -182, 124, 40, "Reset all", 18, () => DevScene.Editor?.ResetAll(), scale: 0.72f);
+    }
+
+    private void BuildView(Section section)
+    {
+        mirrorToggle = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
             on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; });
-        Toggle(page, "ShowBones", 0, 28, Width - 64, 54, "Show bones", ShowBones, on => ShowBones = on);
-        resetBone = Button(page, "ResetBone", -74, -48, 140, 50, "Reset", 22, () => DevScene.Editor?.ResetSelected());
-        Button(page, "ResetAll", 74, -48, 140, 50, "Reset all", 22, () => DevScene.Editor?.ResetAll());
-        Label(page, "Hints", 0, -196, Width - 84, 150, 18,
-            "Drag along a bone: its length\nScroll on a bone: its radius\nDrag a control in or out: its size\n" +
-            "Double-click a control: its bones\nR: reset   M: mirror   Esc: back", Faint);
+        Toggle(section.Body, "ShowBones", 0, -84, SectionWidth, 50, "Show bones", ShowBones, on => ShowBones = on);
+    }
+
+    // ------------------------------------------------------------------ Shape: the list of controls
+
+    private const int RowHeight = 40, RowGap = 4;
+    private const string CloseButtonPath = "PfUiHotKeysPopUp/Anchor-Center/BtnClose"; // Settings: the hotkeys popup's
+    private readonly List<GameObject> controlRows = new();
+    private readonly List<KAToggleButton> rowNames = new();
+    private BoneEditor rowsFor;
+    private int rowsVersion;
+
+    /// <summary>A row per control, nested ones indented: a tick (on / off), its name (click: select it), and for the
+    /// player's own a close button (delete). The mod's own can only be switched off. Made again whenever the controls
+    /// change.</summary>
+    private void BuildControlRows(BoneEditor editor)
+    {
+        foreach (GameObject old in controlRows)
+        {
+            foreach (KAToggleButton t in old.GetComponentsInChildren<KAToggleButton>(true))
+                ticks.Remove(t);
+            Object.Destroy(old);
+        }
+        controlRows.Clear();
+        rowNames.Clear();
+        Transform body = controlsSection.Body;
+        int version = editor.ControlsVersion, n = editor.ControlCount, on = 0;
+        void Act(Action<BoneEditor> a) // only on the controls the row was made for
+        {
+            if (DevScene.Editor == editor && editor.ControlsVersion == version)
+                a(editor);
+        }
+        const float left = -SectionWidth / 2f;
+        for (int i = 0; i < n; i++)
+        {
+            int index = i;
+            bool mine = !editor.ControlIsDefaultAt(i), isOn = editor.ControlOnAt(i);
+            if (isOn)
+                on++;
+            GameObject row = Child(body, "Control" + i);
+            row.transform.localPosition = new Vector3(0, -4 - RowHeight / 2f - i * (RowHeight + RowGap), 0);
+            controlRows.Add(row);
+            TickBox(row.transform, left + RowHeight / 2f, isOn, value => Act(e => e.SetControlOn(index, value)));
+            float from = left + RowHeight + 4, to = SectionWidth / 2f - (mine ? RowHeight : 0);
+            KAToggleButton name = NameRow(row.transform, (from + to) / 2, Mathf.RoundToInt(to - from), editor.ControlNameAt(i),
+                editor.ControlDepthAt(i), isOn, () => Act(e => e.SelectControlAt(index)));
+            rowNames.Add(name);
+            if (mine)
+                CloseButton(row.transform, to + RowHeight / 2f, () => Act(e => e.DeleteControl(index)));
+        }
+        if (n == 0)
+        {
+            GameObject row = Child(body, "None");
+            controlRows.Add(row);
+            Label(row.transform, "Text", 0, -26, SectionWidth - 20, 44, 17, "None yet: pick a bone, then Add control", Faint);
+        }
+        controlsSection.BodyHeight = n == 0 ? 52 : 4 + n * (RowHeight + RowGap);
+        Show(controlsSection.Summary, n == 0 ? "" : n - on == 0 ? $"{n}" : $"{on} on, {n - on} off");
+        LayoutSections(shapePanel);
+    }
+
+    /// <summary>A square tick box (Settings' toggle row, without its label).</summary>
+    private void TickBox(Transform parent, float x, bool on, Action<bool> changed)
+    {
+        GameObject go = Copy(options, TogglePath, parent, "On", x, 0, g =>
+        {
+            g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
+            g.GetComponentInChildren<UILabel>(true).gameObject.SetActive(false);
+            UIWidget bg = g.transform.Find("Background").GetComponent<UIWidget>();
+            bg.width = bg.height = RowHeight;
+            Transform tick = g.transform.Find("IcoCheckmark");
+            tick.localPosition = new Vector3(0, 0, tick.localPosition.z);
+            BoxCollider box = g.GetComponent<BoxCollider>();
+            box.size = new Vector3(RowHeight, RowHeight, box.size.z);
+            box.center = Vector3.zero;
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        KAToggleButton t = go.GetComponent<KAToggleButton>();
+        t._Grouped = false;
+        t.SetChecked(on);
+        ticks[t] = go.transform.Find("IcoCheckmark").GetComponent<UISprite>();
+        OnClick(go, () => changed(t.IsChecked()));
+    }
+
+    /// <summary>A control's name on a row like a section header's (light: selected).</summary>
+    private KAToggleButton NameRow(Transform parent, float x, int w, string text, int depth, bool on, Action clicked)
+    {
+        GameObject go = Copy(options, TogglePath, parent, "Name", x, 0, g =>
+        {
+            g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
+            g.transform.Find("IcoCheckmark")?.gameObject.SetActive(false);
+            UIWidget bg = g.transform.Find("Background").GetComponent<UIWidget>();
+            bg.width = w;
+            bg.height = RowHeight;
+            UILabel label = g.GetComponentInChildren<UILabel>(true);
+            label.pivot = UIWidget.Pivot.Left;
+            label.alignment = NGUIText.Alignment.Left;
+            float indent = 12 + 18 * depth;
+            label.transform.localPosition = new Vector3(-w / 2f + indent, 0, label.transform.localPosition.z);
+            label.width = Mathf.RoundToInt(w - indent - 8);
+            label.height = RowHeight - 8;
+            label.fontSize = 20;
+            label.overflowMethod = UILabel.Overflow.ShrinkContent;
+            BoxCollider box = g.GetComponent<BoxCollider>();
+            box.size = new Vector3(w, RowHeight, box.size.z);
+            box.center = Vector3.zero;
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        KAToggleButton t = go.GetComponent<KAToggleButton>();
+        t._Grouped = false;
+        t.SetText(text);
+        t.SetChecked(true);
+        if (!on)
+            go.GetComponentInChildren<UILabel>(true).alpha = 0.45f;
+        OnClick(go, clicked);
+        return t;
+    }
+
+    /// <summary>The hotkeys popup's round close button, smaller.</summary>
+    private void CloseButton(Transform parent, float x, Action clicked)
+    {
+        GameObject go = Copy(options, CloseButtonPath, parent, "Delete", x, 0, g =>
+        {
+            g.transform.localScale = Vector3.one * 0.78f;
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        go.transform.localScale = Vector3.one * 0.78f;
+        OnClick(go, clicked);
     }
 
     /// <summary>A text field: the customisation window's dragon name box, without its window's script (NGUI's UIInput
@@ -349,6 +494,21 @@ internal sealed class StudioUi
         if (editor == null)
             return;
         bool control = editor.SelectedIsControl;
+        if (rowsFor != editor || rowsVersion != editor.ControlsVersion)
+        {
+            rowsFor = editor;
+            rowsVersion = editor.ControlsVersion;
+            BuildControlRows(editor);
+        }
+        for (int i = 0; i < rowNames.Count; i++)
+        {
+            bool lit = editor.ControlSelectedAt(i);
+            if (rowNames[i].IsChecked() == lit) // the row's own look: light when unchecked
+                rowNames[i].SetChecked(!lit);
+        }
+        float wheel = Input.mouseScrollDelta.y;
+        if (HasMouse && wheel != 0)
+            shapePanel.Scroll.Scroll(wheel * 0.1f);
         // The name field: while it's typed into, it's left alone. Once it isn't (Enter, a click elsewhere), what it
         // holds names the control it was filled for: still the selected one, as the editor handles a click on another
         // control after this, in the same frame. Then it follows the selection.
@@ -403,7 +563,7 @@ internal sealed class StudioUi
             if (controlName.gameObject.activeSelf != control)
                 controlName.gameObject.SetActive(control);
             resetBone.SetDisabled(!editor.HasAnySelection);
-            SetText(controlButtonText, control ? "Remove control" : "Add control");
+            SetText(controlButtonText, !control ? "Add control" : editor.SelectedControlIsDefault ? "Turn control off" : "Delete control");
             controlButton.SetDisabled(!control && !editor.CanAddControl);
         }
         if (mirrorToggle.IsChecked() != editor.Mirror) // M on the keyboard
@@ -438,37 +598,49 @@ internal sealed class StudioUi
         public string Note;
     }
 
-    private readonly List<Section> sections = new();
-    private UIScrollView scroll;
+    /// <summary>A page's scrolling panel and its sections.</summary>
+    private sealed class Panel
+    {
+        public Transform Content;
+        public UIScrollView Scroll;
+        public readonly List<Section> Sections = new();
+    }
+
+    private Panel paintPanel;
 
     private void BuildPaint(Transform page)
     {
-        // A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the palette
-        // takes drags).
+        Panel panel = paintPanel = BuildPanel(page);
+        AddSection(panel, "Colours", 208, BuildColours);
+        foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
+            AddSection(panel, m.ToString(), 154, s => BuildMap(s, m));
+        LayoutSections(panel);
+        panel.Scroll.ResetPosition();
+    }
+
+    /// <summary>A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the
+    /// palette takes drags).</summary>
+    private Panel BuildPanel(Transform page)
+    {
         GameObject content = Child(page, "Scroll");
-        UIPanel panel = content.AddComponent<UIPanel>();
-        panel.depth = 21;
-        panel.clipping = UIDrawCall.Clipping.SoftClip;
-        panel.baseClipRegion = new Vector4(ScrollX, (ClipTop + ClipBottom) / 2, ScrollWidth, ClipTop - ClipBottom);
-        panel.clipSoftness = new Vector2(0, 6);
-        scroll = content.AddComponent<UIScrollView>();
+        UIPanel clip = content.AddComponent<UIPanel>();
+        clip.depth = 21;
+        clip.clipping = UIDrawCall.Clipping.SoftClip;
+        clip.baseClipRegion = new Vector4(ScrollX, (ClipTop + ClipBottom) / 2, ScrollWidth, ClipTop - ClipBottom);
+        clip.clipSoftness = new Vector2(0, 6);
+        UIScrollView scroll = content.AddComponent<UIScrollView>();
         scroll.movement = UIScrollView.Movement.Vertical;
         scroll.dragEffect = UIScrollView.DragEffect.MomentumAndSpring;
         scroll.restrictWithinPanel = true;
         scroll.disableDragIfFits = true;
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale (ModSettings)
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
-        AddScrollBar(page);
-
-        AddSection(content.transform, "Colours", 208, BuildColours);
-        foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(content.transform, m.ToString(), 154, s => BuildMap(s, m));
-        LayoutSections();
-        scroll.ResetPosition();
+        AddScrollBar(page, scroll);
+        return new Panel { Content = content.transform, Scroll = scroll };
     }
 
     /// <summary>The Graphics settings' scrollbar, right of the panel (in the sidebar's panel, which isn't clipped).</summary>
-    private void AddScrollBar(Transform page)
+    private void AddScrollBar(Transform page, UIScrollView scroll)
     {
         const float inset = 26; // room for the arrows at either end
         float height = ClipTop - ClipBottom - 2 * inset;
@@ -489,8 +661,9 @@ internal sealed class StudioUi
     }
 
     /// <summary>A section: a header row (arrow, title, a summary on the right) that opens and closes its body.</summary>
-    private Section AddSection(Transform content, string title, float bodyHeight, Action<Section> build)
+    private Section AddSection(Panel panel, string title, float bodyHeight, Action<Section> build)
     {
+        Transform content = panel.Content;
         Section s = new() { BodyHeight = bodyHeight };
         int w = ScrollWidth - 4;
         GameObject header = Copy(options, TogglePath, content, "Header" + title, ScrollX, 0, g =>
@@ -529,20 +702,20 @@ internal sealed class StudioUi
         OnClick(header, () =>
         {
             s.Open = !s.Open;
-            LayoutSections();
+            LayoutSections(panel);
         });
 
         s.Body = Child(content, title + "Body").transform;
-        sections.Add(s);
+        panel.Sections.Add(s);
         build(s);
         return s;
     }
 
     /// <summary>Stacks the headers and the open sections' bodies from the top, then lets the scroll view re-measure.</summary>
-    private void LayoutSections()
+    private void LayoutSections(Panel panel)
     {
         float y = ClipTop - 4;
-        foreach (Section s in sections)
+        foreach (Section s in panel.Sections)
         {
             s.Header.localPosition = new Vector3(ScrollX, y - HeaderHeight / 2f, 0);
             s.Arrow.localRotation = Quaternion.Euler(0, 0, s.Open ? 0 : 90); // down when open, right when closed
@@ -557,9 +730,9 @@ internal sealed class StudioUi
             }
             y -= 6;
         }
-        scroll.InvalidateBounds();
-        scroll.RestrictWithinBounds(true);
-        scroll.UpdateScrollbars(true);
+        panel.Scroll.InvalidateBounds();
+        panel.Scroll.RestrictWithinBounds(true);
+        panel.Scroll.UpdateScrollbars(true);
     }
 
     // ------------------------------------------------------------------ Paint: Colours
@@ -712,12 +885,12 @@ internal sealed class StudioUi
             return;
         float wheel = Input.mouseScrollDelta.y;
         if (HasMouse && wheel != 0 && !picking)
-            scroll.Scroll(wheel * 0.1f); // as NGUI's own wheel delta: a tenth per notch
+            paintPanel.Scroll.Scroll(wheel * 0.1f); // as NGUI's own wheel delta: a tenth per notch
 
         for (int i = 0; i < 3; i++)
             if (swatches[i].color != painter.GetColor(i))
                 swatches[i].color = painter.GetColor(i);
-        foreach (Section s in sections)
+        foreach (Section s in paintPanel.Sections)
         {
             if (s.Map is not { } m)
                 continue;

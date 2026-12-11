@@ -168,6 +168,9 @@ One plugin, three layers.
    control to edit its own bones (the user: the defaults will get better, but the bones under a control stay editable
    this way), Esc or a double-click off them comes back out. Default sets ship in the DLL from `controls/<Species>.json`;
    edits go to a working copy in config; sizes in the design file. The Nadder's first set: head, eyes, wings.
+   Then (same day): a control is drawn as one bone of its own (its branch's bones hidden, the point being a cleaner
+   view); the Shape page became sections like Paint's (Selected, Controls, View), the Controls section listing every
+   control (tick: on / off; click: select; the player's own can be deleted, the mod's only turned off).
    Next: the set the user picks, limits per control.
 2d. **Region controls**: spine length, eye position, horn length, teeth, nostrils, as added bones (weights over
    vertices the user selects, see 3) or shape keys. Species by species.

@@ -60,11 +60,16 @@ item cells and their highlight). The windows' scripts don't come along (they wan
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
 settled their own state. The help line along the bottom is the same game text on the inset sprite.
 
-- **Shape**: bones drawn, editing as in the table above. The page shows the selected bone (name, length, radius,
-  "and the other side" while mirroring) or control (its name in a text field to type over: the customisation
-  window's dragon name box, without its window's script; its size and bones), or "Inside: <control>"; **Add control**
-  on the selected bone / **Remove control**; Mirror left / right, Show bones, Reset, Reset all. While the name field
-  has the keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
+- **Shape**: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
+  - **Selected**: the selected bone (name, length, radius, "and the other side" while mirroring) or control (its
+    name in a text field to type over: the customisation window's dragon name box, without its window's script; its
+    size and bones), or "Inside: <control>"; **Add control** on the selected bone, or for a control **Delete
+    control** (the player's own) / **Turn control off** (the mod's); Reset, Reset all. While the name field has the
+    keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
+  - **Controls**: a row per control, nested ones indented under the control they're in: a tick box (on / off), its
+    name (click: selects it, going inside the control above it if it's nested; light while selected), and for the
+    player's own a close button (the hotkeys popup's) that deletes it. The header says how many are on / off.
+  - **View**: Mirror left / right, Show bones.
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -120,10 +125,15 @@ the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 
 
 Many bones only serve the animations (the Nadder's head has 18: jaw, tongue, cheeks, nostrils, eyelids, spikes), and
 resizing them one by one isn't what a designer wants. A **control** stands for a bone and everything under it, down
-to the next control: its bones are drawn in its colour (lavender, deeper once changed) and light up together, a ring
-marks its pivot, and it has one value, **size**, which scales the whole branch about the pivot, on top of the
+to the next control. Its bones are hidden: it's drawn as one bone of its own (a wider kite, lavender, deeper once
+changed), from its pivot (a ring) towards the far end of its branch (the middle of the joints at least 85% as far as
+the farthest: the head points along its tongue, an arm to the wing tip), or two when it holds both sides and nothing
+in the middle (a both-wings control); a branch bunched round its pivot (an eye and its lids) gets a stub pointing
+away from the joint above. It has one value, **size**, which scales the whole branch about the pivot, on top of the
 animation every frame (like the lengths). Controls nest: a control inside another's branch multiplies on top of it
-(the eyes inside the head). A double-click goes inside a control to its own bones, as in a drawing program's groups.
+(the eyes inside the head). A double-click goes inside a control to its own bones and the controls directly in it
+(what's one level up stays, dimmed), as in a drawing program's groups. A control that's off is as if it weren't
+there: its bones show and its size isn't applied (it keeps it).
 
 - **Add control** puts one on the selected bone's joint, or on the unskinned helper right above it (`Head_Scale` above
   `Head_J`, `Eye_L_Scale` above the eye and its eyelids) when everything that helper holds is on the same side; so the
@@ -131,10 +141,13 @@ animation every frame (like the lengths). Controls nest: a control inside anothe
   other side gets one too (sides by name, `_L_` / `_R_`), and their sizes go together. Default names come from the
   bone: `Eye_L_Scale` → "Left eye".
 - **Which controls a species has** is data, not the model: `controls/<Species>.json` in this repo, built into the DLL
-  (an embedded resource), is the mod's default set. Once the Shape panel adds, removes or renames one, the whole set
-  is written to `BepInEx/config/DragonStudio/controls/<Species>.json`, which is read from then on; to contribute it,
-  copy it into `controls/` here. Each entry: `bone` (a transform's name), `name`, `min` / `max` (size limits; 0.5–2
-  unless set).
+  (an embedded resource), is the mod's default set; the player can turn those off but not delete them. Once the
+  Shape panel changes anything (adds, deletes, turns on / off, renames), the whole set is written to
+  `BepInEx/config/DragonStudio/controls/<Species>.json`. Both are read: the mod's set first, then the working copy
+  on top (each of the mod's controls listed there takes its name, limits and on / off from it; the rest are the
+  player's own). A working copy from before controls could be turned off (no `enabled` in it) turns off the mod's
+  controls it doesn't list. To contribute a set, copy the working copy into `controls/` here. Each entry: `bone` (a
+  transform's name), `name`, `min` / `max` (size limits; 0.5–2 unless set), `enabled` (default true).
 - **Sizes** go in the design file with the bones: `"controls": [ { "control": "Head_Scale", "size": 1.2 } ]`
   (by bone, so renaming keeps them; a removed control's size is dropped).
 - The Nadder's defaults: Head (`Head_Scale`: 25 bones), Left / Right eye (`Eye_L_Scale` / `Eye_R_Scale`, inside
