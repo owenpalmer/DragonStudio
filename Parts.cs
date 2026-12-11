@@ -73,6 +73,10 @@ internal sealed class Parts
         /// moved it there (<see cref="Blend"/>), not only the bone it's on. Moved, it's on its bone like any part.</summary>
         public bool InPlace;
         public (Transform Bone, float Weight, Vector3 Pos, Quaternion Rot)[] Blend;
+        /// <summary>Mirrored: it has a twin on the other side (or gets one when it's moved off the middle line), and
+        /// moving, sizing and removing one does the same to the other. Off: edited on its own (a twin it has stays,
+        /// edited apart). On for parts dragged in from the shapes, off for the dragon's own spikes.</summary>
+        public bool Mirroring;
         public Transform T => Go.transform;
     }
 
@@ -116,10 +120,6 @@ internal sealed class Parts
     private bool stretching;
     private float stretchFrom, stretchHeight, stretchLength;
 
-    /// <summary>Mirroring (the bone editor's, M): a part off the centre line has a twin on the other side, reflected
-    /// across the dragon's middle; moving, sizing or removing one does the same to the other.</summary>
-    public bool Mirror { get; set; } = true;
-
     /// <summary>The Parts tab is showing: parts can be picked, moved, sized and removed.</summary>
     public bool Active { get; set; }
 
@@ -136,7 +136,7 @@ internal sealed class Parts
     public bool OwnsWheel => drag != null || SizedByWheel != null;
     /// <summary>The part the wheel sizes: one being dragged in, or the selected one (or its twin) under the mouse; the
     /// wheel on any other part zooms.</summary>
-    private Part SizedByWheel => hover != null && (hover == selected || Mirror && selected?.Twin == hover) ? hover : null;
+    private Part SizedByWheel => hover != null && (hover == selected || selected is { Mirroring: true } && selected.Twin == hover) ? hover : null;
     /// <summary>On a part or a handle (as of the last frame: the bone editor, which runs first, leaves the mouse alone).</summary>
     public bool HasMouse => drag != null || grabbed != null || hover != null || stretching || handleHover != PartGizmo.None;
     public int Count => parts.Count;
@@ -145,7 +145,24 @@ internal sealed class Parts
     public object SelectedKey => selected;
     public string SelectedName => selected == null ? "" : selected.Kind.Title ?? Title(selected.Shape);
     public string SelectedBone => selected?.T.parent?.name ?? "";
-    public bool SelectedHasTwin => Mirror && selected?.Twin != null;
+    public bool SelectedHasTwin => selected is { Mirroring: true } && selected.Twin != null;
+
+    /// <summary>The selected part is mirrored (see <see cref="Part.Mirroring"/>).</summary>
+    public bool SelectedMirroring => selected?.Mirroring ?? false;
+
+    /// <summary>Mirroring on or off for the selected part (and its twin). On, a part off the middle line with no twin
+    /// gets one at once, its mirror image across the dragon (worked out at rest: the same in any pose).</summary>
+    public void SetMirroring(bool on)
+    {
+        if (selected == null || selected.Mirroring == on)
+            return;
+        selected.Mirroring = on;
+        if (selected.Twin != null)
+            selected.Twin.Mirroring = on;
+        else if (on)
+            MirrorAtRest(selected);
+        Save();
+    }
     /// <summary>The selected part's size as seen, against a new one's (×1).</summary>
     public float SelectedSize => selected == null ? 0 : WorldSize(selected) / selected.Kind.NewSize;
 
@@ -161,7 +178,7 @@ internal sealed class Parts
         if (selected == null || selected.OtherSide == other)
             return;
         SetOtherSide(selected, other);
-        if (Mirror && selected.Twin != null)
+        if (selected.Mirroring && selected.Twin != null)
             SetOtherSide(selected.Twin, other);
         Save();
     }
@@ -183,7 +200,7 @@ internal sealed class Parts
         if (selected == null || selected.KeepsAngle == keep)
             return;
         Turn(selected, keep);
-        if (Mirror && selected.Twin != null)
+        if (selected.Mirroring && selected.Twin != null)
             Turn(selected.Twin, keep); // each on its own: the dragon may be mid-animation, not symmetric
         Save();
     }
@@ -494,7 +511,7 @@ internal sealed class Parts
             return;
         float height = Mathf.Max(stretchHeight * 0.01f, stretchHeight + at - stretchFrom);
         SetLength(selected, stretchLength * height / stretchHeight);
-        if (Mirror && selected.Twin != null)
+        if (selected.Mirroring && selected.Twin != null)
             SetLength(selected.Twin, selected.Length);
     }
 
@@ -537,10 +554,11 @@ internal sealed class Parts
         if (selected == null)
             return;
         Part twin = selected.Twin;
+        bool together = selected.Mirroring;
         Remove(selected);
         if (twin != null)
         {
-            if (Mirror)
+            if (together)
                 Remove(twin);
             else
                 twin.Twin = null;
@@ -560,7 +578,7 @@ internal sealed class Parts
     private void ResizePair(Part p, float factor)
     {
         Resize(p, factor);
-        if (Mirror && p.Twin != null)
+        if (p.Mirroring && p.Twin != null)
             Resize(p.Twin, factor);
     }
 
@@ -636,7 +654,7 @@ internal sealed class Parts
         float size = WorldSize(drag);
         if (!OverUi && HitSkin(ray, out Vector3 point, out Vector3 normal, out Transform bone))
         {
-            bool middle = Mirror && SnapToMiddle(camera, ref point, ref normal, ref bone);
+            bool middle = drag.Mirroring && SnapToMiddle(camera, ref point, ref normal, ref bone);
             if (SideFor(drag.Kind, point) is { } side && side != drag.Kind)
             {
                 Rebuild(drag, side); // a left wing dragged to the right: the right one
@@ -652,7 +670,7 @@ internal sealed class Parts
         }
         else
         {
-            if (Mirror && drag.Twin != null)
+            if (drag.Mirroring && drag.Twin != null)
                 drag.Twin.Go.SetActive(false);
             if (t.parent != loose)
                 t.SetParent(loose, true);
@@ -705,7 +723,7 @@ internal sealed class Parts
     /// hidden (dropped there, it's removed: a part in the middle has no twin).</summary>
     private void PlaceTwin(Part p, Transform bone, bool middle)
     {
-        if (!Mirror)
+        if (!p.Mirroring)
             return;
         if (middle)
         {
@@ -717,6 +735,7 @@ internal sealed class Parts
         if (p.Twin == null)
         {
             Part made = Make(p.Shape, twinKind);
+            made.Mirroring = true;
             (p.Twin, made.Twin) = (made, p);
             twinMade = true;
         }
@@ -735,6 +754,49 @@ internal sealed class Parts
         twin.OnDragon = true;
         if (!twin.Go.activeSelf)
             twin.Go.SetActive(true);
+    }
+
+    /// <summary>A twin for a part that has none: its mirror image across the dragon's middle, on the other side's
+    /// bone, worked out at rest (each bone where the prefab has it), so it comes out right in any pose. None on the
+    /// middle line (nearer it than the part's base reaches out): it gets one when it's moved off.</summary>
+    private void MirrorAtRest(Part p)
+    {
+        Transform bone = p.T.parent;
+        if (bone == null || bone == loose)
+            return;
+        Transform other = TwinBone(bone);
+        Matrix4x4 inRoot = RestMatrix(bone) * Matrix4x4.TRS(p.T.localPosition, p.T.localRotation, Vector3.one);
+        Vector3 at = inRoot.GetColumn(3);
+        if (Mathf.Abs(at.x) * pet.lossyScale.x < Reach(p))
+            return;
+        static Vector3 Flip(Vector3 v) => new(-v.x, v.y, v.z);
+        Matrix4x4 mirrored = Matrix4x4.TRS(Flip(at), Quaternion.LookRotation(Flip(inRoot.GetColumn(2)), Flip(inRoot.GetColumn(1))), Vector3.one);
+        Matrix4x4 local = RestMatrix(other).inverse * mirrored;
+        Part twin = Make(p.Shape, p.Kind.Mirror ?? p.Kind);
+        twin.T.SetParent(other, false);
+        twin.T.localPosition = local.GetColumn(3);
+        twin.T.localRotation = local.rotation;
+        twin.Length = p.Length;
+        SetLocalSize(twin, p.T.localScale.x);
+        twin.KeepsAngle = p.KeepsAngle;
+        SetOtherSide(twin, p.OtherSide);
+        twin.Mirroring = true;
+        (p.Twin, twin.Twin) = (twin, p);
+        parts.Add(twin);
+    }
+
+    private readonly Dictionary<Transform, Matrix4x4> restMatrixOf = new();
+
+    /// <summary>A bone's place in the dragon's root space at rest (the prefab's); the live one's now if the prefab
+    /// hasn't it.</summary>
+    private Matrix4x4 RestMatrix(Transform bone)
+    {
+        if (restMatrixOf.TryGetValue(bone, out Matrix4x4 m))
+            return m;
+        Transform atRest = prefab != null ? BoneShape.Find(prefab, bone.name) : null;
+        return restMatrixOf[bone] = atRest != null
+            ? prefab.worldToLocalMatrix * atRest.localToWorldMatrix
+            : pet.worldToLocalMatrix * bone.localToWorldMatrix;
     }
 
     private Vector3 Reflect(Vector3 point) => point - 2 * Vector3.Dot(point - pet.position, pet.right) * pet.right;
@@ -804,7 +866,8 @@ internal sealed class Parts
 
     private void Tint()
     {
-        Part lit = drag ?? grabbed ?? hover, litTwin = Mirror ? lit?.Twin : null, selectedTwin = Mirror ? selected?.Twin : null;
+        Part lit = drag ?? grabbed ?? hover;
+        Part litTwin = lit is { Mirroring: true } ? lit.Twin : null, selectedTwin = selected is { Mirroring: true } ? selected.Twin : null;
         foreach (Part p in parts)
             Tint(p, lit, litTwin, selectedTwin);
         if (drag != null && dragIsNew)
@@ -838,7 +901,11 @@ internal sealed class Parts
     private Part Make(string shape, PartShape kind)
     {
         // Parts from the dragon keep their angle: a leg hangs down anywhere, a tail spike keeps its rake.
-        Part p = new() { Shape = shape, OnDragon = true, KeepsAngle = kind.Bone != null || kind.Island != null };
+        Part p = new()
+        {
+            Shape = shape, OnDragon = true, KeepsAngle = kind.Bone != null || kind.Island != null,
+            Mirroring = kind.Island == null, // dragged in from the shapes: mirrored; the dragon's own spikes: not
+        };
         Fill(p, kind);
         return p;
     }
@@ -1441,7 +1508,9 @@ internal sealed class Parts
                 if (p.OtherSide)
                     sb.Append(", \"otherSide\": true");
                 if (p.InPlace)
-                    sb.Append(", \"inPlace\": true"); // where the skin had it: placed from the skin again when loaded
+                    sb.Append(", \"inPlace\": true");
+                if (p.Mirroring != (p.Kind.Island == null))
+                    sb.Append(", \"mirroring\": ").Append(p.Mirroring ? "true" : "false"); // where the skin had it: placed from the skin again when loaded
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -1499,6 +1568,9 @@ internal sealed class Parts
                 // Without it: pointing along the skin (parts saved before there was a choice were placed that way).
                 p.KeepsAngle = Regex.IsMatch(o, "\"keepsAngle\"\\s*:\\s*true");
                 SetOtherSide(p, Regex.IsMatch(o, "\"otherSide\"\\s*:\\s*true"));
+                Match mirroring = Regex.Match(o, "\"mirroring\"\\s*:\\s*(true|false)");
+                if (mirroring.Success)
+                    p.Mirroring = mirroring.Groups[1].Value == "true";
                 Transform t = p.T;
                 t.SetParent(bone, false);
                 if (pos.Length == 3)

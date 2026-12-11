@@ -224,7 +224,7 @@ internal sealed class StudioUi
             ("Drag the tip arrow", "Longer or shorter"),
             ("Wheel, selected part", "Its size"),
             ("Delete", "Remove the selected part"),
-            ("M", "Mirror: a twin on the other side"),
+            ("M / Mirror left / right", "The selected part's twin on or off"),
         }),
         ("Shape: Parts > Add new part", new[]
         {
@@ -763,7 +763,6 @@ internal sealed class StudioUi
     private Section shapesSection;
     private UILabel partTitle, partInfo;
     private KAButton removePart;
-    private KAToggleButton partsMirror;
     private readonly List<Texture2D> icons = new();
     private readonly Dictionary<string, Texture2D> iconOf = new(); // by shape key and mesh (made once per cut)
     private readonly List<GameObject> shapeTiles = new();
@@ -774,10 +773,7 @@ internal sealed class StudioUi
     {
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
         shapesSection = AddSection(panel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
-        AddSection(panel, "Selected part", 306, BuildSelectedPart);
-        AddSection(panel, "View", 58, section =>
-            partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
-                on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; }));
+        AddSection(panel, "Selected part", 356, BuildSelectedPart);
         LayoutSections(panel);
         panel.Scroll.ResetPosition();
     }
@@ -855,17 +851,20 @@ internal sealed class StudioUi
         Box(body, "PartBox", 0, -50, w, 88);
         partTitle = Label(body, "PartName", 0, -30, w - 20, 36, 24, "");
         partInfo = Label(body, "PartInfo", 0, -72, w - 20, 40, 18, "", Faint);
+        // Mirrored (a twin on the other side, edited with it), M too.
+        mirrorPart = Toggle(body, "Mirror", 0, -126, w, 48, "Mirror left / right", false,
+            on => pending.Enqueue(() => DevScene.Parts?.SetMirroring(on)));
         // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own angle.
-        alongSkin = Toggle(body, "AlongSkin", 0, -126, w, 48, "Points along the skin", false,
+        alongSkin = Toggle(body, "AlongSkin", 0, -176, w, 48, "Points along the skin", false,
             _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(false)));
-        keepsAngle = Toggle(body, "KeepsAngle", 0, -176, w, 48, "Keeps its angle", false,
+        keepsAngle = Toggle(body, "KeepsAngle", 0, -226, w, 48, "Keeps its angle", false,
             _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(true)));
-        otherSide = Toggle(body, "OtherSide", 0, -226, w, 48, "Moves with the other side", false,
+        otherSide = Toggle(body, "OtherSide", 0, -276, w, 48, "Moves with the other side", false,
             on => pending.Enqueue(() => DevScene.Parts?.SetOtherSide(on)));
-        removePart = Button(body, "Remove", 0, -280, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
+        removePart = Button(body, "Remove", 0, -330, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
     }
 
-    private KAToggleButton alongSkin, keepsAngle, otherSide;
+    private KAToggleButton mirrorPart, alongSkin, keepsAngle, otherSide;
     private (bool, object, string, float, float, int, bool, bool) shownPart;
     private bool partShown;
 
@@ -878,8 +877,6 @@ internal sealed class StudioUi
         float wheel = Input.mouseScrollDelta.y;
         if (HasMouse && wheel != 0)
             partsPanel.Scroll.Scroll(wheel * 0.1f);
-        if (DevScene.Editor is { } editor && partsMirror.IsChecked() != editor.Mirror) // M on the keyboard
-            partsMirror.SetChecked(editor.Mirror);
         var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3),
                    (float)Math.Round(parts.SelectedLength, 3), parts.Count, parts.SelectedHasTwin, parts.SelectedKeepsAngle);
         // A click on a ticked one unticks it: the part's own setting decides, every frame.
@@ -890,6 +887,8 @@ internal sealed class StudioUi
             keepsAngle.SetChecked(any && keeps);
         if (otherSide.IsChecked() != (any && parts.SelectedOtherSide))
             otherSide.SetChecked(any && parts.SelectedOtherSide);
+        if (mirrorPart.IsChecked() != (any && parts.SelectedMirroring))
+            mirrorPart.SetChecked(any && parts.SelectedMirroring);
         if (partShown && shownPart.Equals(now))
             return;
         partShown = true;
@@ -907,6 +906,7 @@ internal sealed class StudioUi
             SetText(partInfo, parts.Count == 0 ? "" : parts.Count == 1 ? "1 part on the dragon" : $"{parts.Count} parts on the dragon");
         }
         removePart.SetDisabled(!parts.HasSelection);
+        mirrorPart.SetDisabled(!parts.HasSelection);
         alongSkin.SetDisabled(!parts.HasSelection);
         keepsAngle.SetDisabled(!parts.HasSelection);
         otherSide.SetDisabled(!parts.HasSelection || !parts.SelectedHasSides);

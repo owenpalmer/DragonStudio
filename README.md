@@ -18,7 +18,8 @@ your dragon as it always was, and nothing is sent to the server.
   controls, switch them on and off, reset one or all. Mirror (on by default) does the same to the other side.
 - **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
   over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
-  delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+  delete them. **Mirror left / right** (or M) gives the selected one a twin on the other side, edited with it: on for
+  parts you drag in, off for the dragon's own spikes. Parts follow the animation.
 - **The dragon's own tail spikes are parts too**: click one to select it, then move it, size it, lengthen it or
   delete it like a spike you added. Left and right spikes that match are twins.
 - **Make your own parts**: **Add new part** on the Parts tab, point at the dragon (what the bone under the mouse moves
