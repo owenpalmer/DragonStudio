@@ -252,22 +252,28 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   (only where the skin or the part is in front: the base arrows sit half in the skin).
 - **Length** is a stretch along the part's own y on top of its size (scale = size, size × length, size); the sidebar
   shows it when it isn't ×1.
-- **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
+- **Mirroring**, per part (`Part.Mirroring`; Selected part's **Mirror left / right**, or M): on for parts dragged in
+  from the shapes, off for the dragon's own spikes (moving one made a twin at once, when it was the bone editor's
+  Mirror for every part). Switched on, a part off the centre line with no twin gets one at once, worked out at rest
+  (`MirrorAtRest`: each bone where the prefab has it, so the same in any pose); a pair it already has (a left and
+  right spike of the dragon's) is edited together from then on. Saved as `"mirroring"` when it isn't the default.
+  A mirrored part off the centre line has a **twin**, its mirror image
   across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
   other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
   centre line. Near the centre line (closer than its base reaches out, a spike's base radius, where it would overlap its twin, or 12 px on screen if that's more) a carried part **snaps onto it**:
   the point goes onto the centre plane, onto the skin there (a ray down the middle along the surface's normal), its
   up upright in the plane, so it's symmetric; it has no twin there (its twin hides, and dropped there, is removed).
   Moving, sizing and removing one does the same to its twin; with mirroring off they're
-  edited apart, still paired (removing one then leaves the other on its own). A twin's rotation is the reflection's
+  edited apart, still paired (removing one then leaves the other on its own), and nothing snaps to the middle. A twin's rotation is the reflection's
   (forward and up reflected): fine for a spike; a shape with a handedness will need its mesh flipped too.
 - **Size**: a new part is its shape's own size (a spike: as tall as the one it was cut from). The skin renderer's
   bounds are no use for sizing (twice the dragon).
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "length", "mirrored", "keepsAngle", "otherSide", "inPlace", "twin" }` per part, relative to
-  the bone (`length` only when it isn't 1, `mirrored`, `keepsAngle`, `otherSide` and `inPlace` only when true: a file from before there was a choice loads its parts
+  "rotation", "size", "length", "mirrored", "keepsAngle", "otherSide", "inPlace", "mirroring", "twin" }` per part,
+  relative to the bone (`length` only when it isn't 1, `mirroring` when it isn't the default, `mirrored`,
+  `keepsAngle`, `otherSide` and `inPlace` only when true: a file from before there was a choice loads its parts
   pointing along the skin, as they were placed); `twin` is the other's index in the list (written after every
   change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
