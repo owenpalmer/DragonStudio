@@ -76,8 +76,17 @@ internal sealed class Painter
         ApplyMaps();
     }
 
+    /// <summary>Gives the dragon back its own colours and maps, then the replacements go.</summary>
     public void Dispose()
     {
+        SetColors(original);
+        if (body != null)
+        {
+            body.SetTexture("_DetailTex", originals[(int)Map.Detail]);
+            body.SetTexture("_ColorMask", originals[(int)Map.Mask]);
+            if (originals[(int)Map.Normal] != null)
+                body.SetTexture("_BumpMap", originals[(int)Map.Normal]);
+        }
         foreach (Texture2D t in replaced.Concat(new[] { normalPreview }))
             if (t != null)
                 Object.Destroy(t);
@@ -121,12 +130,31 @@ internal sealed class Painter
         Save();
     }
 
-    private void ApplyColors()
+    /// <summary>A dragon in the game, before the game sets its colours (SanctuaryPet.UpdateShaders): its own go back
+    /// on first, so where the game reads them from the materials (a dragon with no saved colours, which then saves
+    /// what it read) it reads, and saves, its own.</summary>
+    public void YieldColors() => SetColors(original);
+
+    /// <summary>After the game has set them: they're the dragon's own now (what <see cref="Dispose"/> gives back), and
+    /// the paint goes on again.</summary>
+    public void ReclaimColors()
+    {
+        if (materials.Count == 0)
+            return;
+        for (int i = 0; i < 3; i++)
+            original[i] = materials[0].GetColor(ColorProps[i]);
+        ApplyColors();
+    }
+
+    private void ApplyColors() => SetColors(colors);
+
+    private void SetColors(Color[] slots)
     {
         foreach (Material m in materials)
-            for (int i = 0; i < 3; i++)
-                if (m.HasProperty(ColorProps[i]))
-                    m.SetColor(ColorProps[i], colors[i]);
+            if (m != null)
+                for (int i = 0; i < 3; i++)
+                    if (m.HasProperty(ColorProps[i]))
+                        m.SetColor(ColorProps[i], slots[i]);
     }
 
     // ------------------------------------------------------------------ maps

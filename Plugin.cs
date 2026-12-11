@@ -17,6 +17,7 @@ public class Plugin : BaseUnityPlugin
     public const string Guid = "sodmods.dragonstudio", Name = "Dragon Studio", Version = "0.1.0";
     internal static readonly Harmony Harmony = new(Guid);
     private static ManualLogSource log;
+    internal static Plugin Instance; // the installed build's, from Awake (BepInEx registers it only after Awake)
 
     /// <summary>The plugin's log; a hot-reloaded build (whose statics start empty) gets its own source.</summary>
     internal static ManualLogSource Log => log ??= BepInEx.Logging.Logger.CreateLogSource(Name);
@@ -28,6 +29,7 @@ public class Plugin : BaseUnityPlugin
 
     private void Awake()
     {
+        Instance = this;
         log = Logger;
         if (DevBoot.Requested)
             DevScene.Timeline.Mark("plugin loaded");
@@ -59,21 +61,45 @@ public class Plugin : BaseUnityPlugin
     }
 }
 
-/// <summary>Sets the installed build's hooks (<see cref="Plugin.LateUpdateHook"/> ...) from any build.</summary>
+/// <summary>Sets the installed build's hooks (<see cref="Plugin.LateUpdateHook"/> ...) from any build. The late-update
+/// slot is always this build's <see cref="LateUpdate"/>: the studio's per-frame work while it's open, then the
+/// design on the dragons in the game (<see cref="GameLooks"/>).</summary>
 internal static class Hooks
 {
+    private static Action studioLateUpdate;
+
+    /// <summary>The studio's hooks (null: the studio is closed).</summary>
     public static void Set(Action lateUpdate, Action gui, Action<Camera> postRender)
     {
-        Set(nameof(Plugin.LateUpdateHook), lateUpdate);
+        studioLateUpdate = lateUpdate;
+        Set(nameof(Plugin.LateUpdateHook), (Action)LateUpdate);
         Set(nameof(Plugin.GuiHook), gui);
         Set(nameof(Plugin.PostRenderHook), postRender);
     }
 
     public static void Clear() => Set(null, null, null);
 
+    private static void LateUpdate()
+    {
+        try
+        {
+            studioLateUpdate?.Invoke();
+        }
+        finally
+        {
+            GameLooks.LateUpdate();
+        }
+    }
+
     private static void Set(string name, object value)
     {
-        MonoBehaviour host = BepInEx.Bootstrap.Chainloader.PluginInfos[Plugin.Guid].Instance;
+        // The installed build's plugin: BepInEx's record of it (a hot-reloaded build's own Plugin was never made), or,
+        // while it's still starting up (Awake, before BepInEx records it), itself.
+        MonoBehaviour host = BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(Plugin.Guid, out var info) && info.Instance != null
+            ? info.Instance
+            : Plugin.Instance;
+        if (host == null)
+            return;
         var field = host.GetType().GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
         if (field != null)
             field.SetValue(null, value);
@@ -92,13 +118,18 @@ public static class Patches
         Plugin.Harmony.PatchAll(typeof(Patches).Assembly);
         DevBoot.Install(Plugin.Harmony);
         string result = "installed";
+        Hooks.Clear(); // the game looks' per-frame hook
         if (DevScene.IsOpen)
             result += "; " + DevScene.Build(); // a hot reload in the dev scene rebuilds it with the new code
         Plugin.Log.LogInfo($"{Plugin.Name} {Plugin.Version} {result}{(DevBoot.Requested ? " (dev boot)" : "")}");
         return result;
     }
 
-    public static void Uninstall() => Plugin.Harmony.UnpatchSelf();
+    public static void Uninstall()
+    {
+        Plugin.Harmony.UnpatchSelf();
+        GameLooks.RefreshAll(); // the dragons in the game get their own looks back (the mod switched off)
+    }
 }
 
 /// <summary>`sod reload DragonStudio`: undo the previous build, install this one.</summary>

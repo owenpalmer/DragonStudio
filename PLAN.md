@@ -187,8 +187,9 @@ One plugin, three layers.
 5. **In the game**: apply designs where the game builds dragons; save to the pet; open the editor from the stables.
    Started 2026-12-10: the Broad Wing Nadder only (the user's account got one, "Nadder", made the game's own way, as
    a dragon ticket does); a **Studio** button on the dragon customization screen opens the studio over the game (a
-   second scene, the game hidden and restored), Back to game closes it (`GameSession.cs`). Next: the design on the
-   dragon in the game (bones, paint, parts), first per species.
+   second scene, the game hidden and restored), Back to game closes it (`GameSession.cs`). 2026-12-11: the species'
+   design (shape, paint, parts) on the player's own Broad Wing Nadders wherever the game shows them, from the files,
+   local only (`GameLooks.cs`). Next: per-dragon designs saved to the pet, other players, the stables.
 6. More species, one at a time. Later: brush painting, hatching flow, expansion-pack species.
 
 ## Open questions

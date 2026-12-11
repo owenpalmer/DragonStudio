@@ -6,10 +6,10 @@ the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app
 Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images) and
 **animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
 architecture, what's known about the game's dragons, and the build order). The studio also opens from inside the
-game (the **Studio** button on the dragon customization screen, see below). Nothing is applied to dragons in the game
-yet.
+game (the **Studio** button on the dragon customization screen, see below), and the design shows on your own Broad
+Wing Nadders in the game.
 
-## In the game (`GameSession.cs`)
+## In the game (`GameSession.cs`, `GameLooks.cs`)
 
 - **The Studio button**: the dragon customization screen (the journal's dragon page, `UiDragonCustomization`,
   `PfUiDragonCustomization`) gets a copy of its own Stats button, labelled Studio, 150 to the left of Stats. Shown for
@@ -33,8 +33,37 @@ yet.
   start of the next frame: the studio's objects and scene go and everything switched off comes back on. That list
   (Unity objects and plain values) is kept in AppDomain data, so a build hot-reloaded while the studio is open can
   still close it.
+- **The game's current dragon and the studio's scene**: the studio's scene is the active one while it's open (its
+  lighting is the active scene's), and the game's current dragon destroys itself when the active scene changes
+  (`SanctuaryManager` hooks `SanctuaryPet.OnSceneChanged` to `SceneManager.activeSceneChanged`, for level changes).
+  So it's unhooked while the studio is open and hooked again after (without this, your dragon was gone from the hub
+  after every visit to the studio). Anything else the game creates while the studio is open lands in the studio's
+  scene and goes with it.
 - The studio edits the species' design (the same files as the dev boot); which Broad Wing Nadder it was opened from
-  doesn't change anything yet.
+  doesn't matter.
+- **The design on the dragons in the game** (`GameLooks.cs`): every one of the player's own Broad Wing Nadders the
+  game shows (the one beside you, the customization screen's own preview copy, the HUD portrait's) wears the design
+  from the species' files: shape (control sizes, bone lengths and radii), paint (colours, replaced maps) and parts.
+  Each gets a `GameLook`: the studio's own `BoneEditor` (inactive: no default pose, no mouse, nothing drawn),
+  `Painter` and `Parts`, built on the game's pet once it has loaded. Other players' dragons, other species and stages,
+  and the studio's own dragon are left alone. Not saved to the pet or the server: it's local, from the files.
+  - When: after the animation, every frame. A pet whose component runs gets it in a postfix on its own `LateUpdate`
+    (after the bones the pet moves itself, e.g. `Main_Root` while ridden); the journal turns the preview's component
+    off, so pets whose component is off get it from the plugin's late update, which also finds new pets twice a second.
+    The plugin's late-update hook is a dispatcher (`Hooks.LateUpdate`): the studio's per-frame work while it's open,
+    then the game looks.
+  - Feet: longer legs would push the feet into the ground, so `Main_Root` goes up by the studio's ground shift (not
+    while ridden). Untested so far: the current design doesn't change the legs.
+  - Colours: the paint wins over the game's colour picker. Around `SanctuaryPet.UpdateShaders` (how the game sets a
+    dragon's colours) the paint steps aside (the dragon's own colours go back on, so a dragon without saved colours,
+    which reads them from its materials and saves them, reads and saves its own) and comes back, taking the game's new
+    colours as the dragon's own. The dragon's saved colours never change.
+  - Off again: opening the studio stops the looks; closing it, a hot reload and switching the mod off take every look
+    off (`RefreshAll`: the dragon's own mesh, bones, `Main_Root` and colours back) and they're made again from the files
+    as saved, on a later frame (a look's parts are destroyed only at the end of the frame). The looks are kept in
+    AppDomain data as `IDisposable`s, so a hot-reloaded build takes an earlier build's off.
+  - The shaping collects only the rig's own bones (the prefab's, loaded from the pet's `Geometry` bundle path): things
+    hung on bones (effects, parts) come and go and would leave destroyed transforms behind.
 
 ## Dev boot
 
@@ -334,6 +363,7 @@ component plays on its own.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`; opened
   by the dev boot or over the game.
 - `GameSession.cs`: the Studio button on the customization screen, opening the studio over the game and closing it.
+- `GameLooks.cs`: the design on the player's Broad Wing Nadders in the game.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.

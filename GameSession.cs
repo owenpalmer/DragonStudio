@@ -21,6 +21,12 @@ namespace SoDMods.DragonStudio;
 /// puts all of it back. What was switched off is kept in AppDomain data (Unity objects and plain values, which every
 /// build understands), so a hot reload while the studio is open can still close it.
 /// </para>
+/// <para>
+/// The studio's scene is the active one while it's open (its lighting is the active scene's). The game's current
+/// dragon destroys itself when the active scene changes (SanctuaryManager hooks <c>SanctuaryPet.OnSceneChanged</c> to
+/// <c>SceneManager.activeSceneChanged</c>, for level changes), so it's unhooked while the studio is open and hooked
+/// again once the game's scene is active again.
+/// </para>
 /// </summary>
 [HarmonyPatch]
 internal static class GameSession
@@ -117,10 +123,13 @@ internal static class GameSession
         }
         UICamera events = ui.GetComponent<UICamera>();
         List<Behaviour> off = new();
+        SanctuaryPet current = SanctuaryManager.pCurPetInstance;
+        if (current != null)
+            SceneManager.activeSceneChanged -= current.OnSceneChanged; // or it destroys itself when the studio's scene goes active
         AppDomain.CurrentDomain.SetData(Key, new object[]
         {
             off, ui, ui.cullingMask, events != null ? events.eventReceiverMask.value : 0, Cursor.visible,
-            SceneManager.GetActiveScene().name,
+            SceneManager.GetActiveScene().name, current,
         });
         ui.cullingMask = 1 << StudioUi.Layer;
         if (events != null)
@@ -183,7 +192,13 @@ internal static class GameSession
         Scene game = SceneManager.GetSceneByName((string)state[5]);
         if (game.IsValid() && game.isLoaded)
             SceneManager.SetActiveScene(game);
+        if (state.Length > 6 && state[6] is SanctuaryPet current && current != null && current == SanctuaryManager.pCurPetInstance)
+        {
+            SceneManager.activeSceneChanged -= current.OnSceneChanged; // never twice
+            SceneManager.activeSceneChanged += current.OnSceneChanged;
+        }
         AppDomain.CurrentDomain.SetData(Key, null);
+        GameLooks.RefreshAll(); // the dragons in the game take the design as it's now saved
         Plugin.Log.LogInfo("studio: back to the game");
     }
 

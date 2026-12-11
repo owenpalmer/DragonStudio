@@ -118,6 +118,8 @@ internal sealed class BoneEditor : IDisposable
     private float lastHitTime;
     private bool lastHit;
     private Mesh skinMesh;                           // our copy of the body mesh
+    private Mesh originalMesh;                       // the body's own, and its bones (given back on Dispose)
+    private Transform[] originalBones;
     private Transform[] skinBones = new Transform[0]; // its bones: the original ones, then the extra entries
     private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
     private readonly string species, designPath, controlsPath;
@@ -266,8 +268,26 @@ internal sealed class BoneEditor : IDisposable
         Load();
     }
 
+    /// <summary>Gives the dragon back what it had: its own mesh and bones, and each transform the design wrote (and
+    /// nothing has written since) its base value. Then the copies go.</summary>
     public void Dispose()
     {
+        if (body != null && originalMesh != null)
+        {
+            body.sharedMesh = originalMesh;
+            body.bones = originalBones;
+        }
+        foreach (Bone b in bones)
+        {
+            if (!b.Wrote || b.T == null)
+                continue;
+            if (b.T.localPosition == b.WrotePos)
+                b.T.localPosition = b.BasePos;
+            if (b.T.localRotation == b.WroteRot)
+                b.T.localRotation = b.BaseRot;
+            if (b.T.localScale == b.WroteScale)
+                b.T.localScale = b.BaseScale;
+        }
         if (skinMesh != null)
             Object.Destroy(skinMesh);
         if (lineMaterial != null)
@@ -281,6 +301,10 @@ internal sealed class BoneEditor : IDisposable
         {
             Transform c = t.GetChild(i);
             Transform pc = prefabT == null ? null : prefabT.Find(c.name);
+            // Not the rig's (the prefab has no such child): something hung on a bone, by the game (effects) or by us
+            // (parts, an earlier look's being destroyed this frame). It comes and goes; the design doesn't touch it.
+            if (prefabT != null && pc == null && !weighted.Contains(c))
+                continue;
             Bone b = new()
             {
                 T = c, Name = c.name, JointParent = jointParent, Joint = weighted.Contains(c),
@@ -401,6 +425,8 @@ internal sealed class BoneEditor : IDisposable
     /// (within a fifth of its distance from the joint), so the shapes meet without a seam. Four weights at most.</summary>
     private void SplitSkin()
     {
+        originalMesh = body.sharedMesh;
+        originalBones = body.bones;
         skinMesh = Object.Instantiate(body.sharedMesh);
         skinMesh.name = body.sharedMesh.name + " (DragonStudio)";
         Dictionary<int, List<Segment>> shared = joints.Where(j => j.Segments.Count > 1).ToDictionary(j => j.SkinIndex, j => j.Segments);
@@ -569,11 +595,22 @@ internal sealed class BoneEditor : IDisposable
             HandleMouse(camera);
     }
 
+    /// <summary>The design on the dragon's current pose, nothing else (a dragon in the game: no default pose, no
+    /// mouse, nothing drawn). After the animation, every frame.</summary>
+    public void ApplyDesign() => ApplyPose();
+
     /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → the design (control
     /// sizes, lengths). With a design, the pose is written once without it first, to see where the feet would be.</summary>
     private void ApplyPose()
     {
         float k = Mathf.SmoothStep(0, 1, pose);
+        for (int i = 0; i < bones.Count; i++)
+            if (bones[i].T == null)
+            {
+                // A transform destroyed under us (no prefab to tell the rig from what hangs on it): let it go.
+                Plugin.Log.LogWarning($"bone editor: {bones[i].Name} is gone; leaving it out");
+                bones.RemoveAt(i--);
+            }
         foreach (Bone b in bones)
         {
             Transform t = b.T;
