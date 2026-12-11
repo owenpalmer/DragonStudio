@@ -76,7 +76,8 @@ settled their own state. The help line along the bottom is the same game text on
 
   Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
   mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; the cube's icon is
-  drawn by `CubeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), Remove part.
+  drawn by `CubeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
+  it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -139,15 +140,25 @@ Things added onto the dragon; for now one shape, a cube (later: tails, legs, win
   towards the camera. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
   dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
-- **Editing** (Parts tab only): drag a part to move it the same way (dropped off the dragon, it goes back where it
-  was); wheel on a part: its size (6% a notch, about its base); Delete or **Remove part**: removes the selected one;
-  a click off the parts deselects. The camera's left drag and wheel are left alone while they're on a part.
+- **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
+  the dragon, it goes back where it was); wheel on a part: its size (6% a notch, about its base); Delete or **Remove
+  part**: removes the selected one; a click off the parts deselects. The camera's left drag and wheel are left alone
+  while they're on a part. Parts are picked after the bone editor has posed the dragon: before that, the bones hold
+  the animation's pose, not the default pose the dragon shows under the mouse, and clicks missed.
+- **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
+  across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
+  other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
+  centre line. Within half its size of the centre line a part has none: carried there, its twin hides, and dropped
+  there, the twin is removed. Moving, sizing and removing one does the same to its twin; with mirroring off they're
+  edited apart, still paired (removing one then leaves the other on its own). A twin's rotation is the reflection's
+  (forward and up reflected): fine for a cube; a shape with a handedness will need its mesh flipped too.
 - **Size**: a new part is 2% of the skeleton's bind-pose box diagonal (0.21 on the Nadder, a fifth of its head). The
   skin renderer's bounds are no use for this (twice the dragon).
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size" }` per part, relative to the bone (written after every change).
+  "rotation", "size", "twin" }` per part, relative to the bone; `twin` is the other's index in the list (written after
+  every change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,

@@ -132,7 +132,7 @@ internal static class DevScene
                 Parts.MouseBlocked = uiHasMouse;
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
                 Parts.KeysBlocked = UICamera.inputHasFocus;
-                Parts.Hover(camera);
+                Parts.Mirror = Editor?.Mirror ?? true;
             }
             if (Editor != null)
             {
@@ -149,6 +149,8 @@ internal static class DevScene
             if (ground != null) // the feet stay on the ground: it moves to meet them
                 ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
             bool keys = !UICamera.inputHasFocus;
+            if (keys && partsTab && Editor != null && Input.GetKeyDown(KeyCode.M)) // the editor's own keys are off there
+                Editor.Mirror = !Editor.Mirror;
             if (keys && Input.GetKeyDown(KeyCode.F))
                 Frame();
             if (keys && Input.GetKeyDown(KeyCode.Space))

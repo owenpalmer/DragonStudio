@@ -29,7 +29,17 @@ internal sealed class Parts
         public GameObject Go;
         public Material Material;
         public bool OnDragon;
+        public Part Twin; // its mirror image on the other side (none on the centre line)
         public Transform T => Go.transform;
+    }
+
+    /// <summary>Where a part was (its bone, place, whether shown), to put it back.</summary>
+    private struct Placed
+    {
+        public Transform Parent;
+        public Vector3 Pos, Scale;
+        public Quaternion Rot;
+        public bool Shown;
     }
 
     private readonly string species, path;
@@ -47,12 +57,15 @@ internal sealed class Parts
     private readonly Transform loose; // where a part being dragged off the dragon hangs
 
     private Part hover, drag, selected;
-    private bool dragIsNew, pressed;
-    private Vector2 pressAt;
-    // A part being moved: where it was, to go back there if it's dropped off the dragon.
-    private Transform wasParent;
-    private Vector3 wasPos, wasScale;
-    private Quaternion wasRot;
+    private Part grabbed;  // pressed on, not moved yet: a click selects it, a drag (a few pixels) moves it
+    private bool dragIsNew, twinMade, pressed;
+    private Vector2 pressAt, grabAt;
+    // A part being moved (and its twin): where they were, to go back there if it's dropped off the dragon.
+    private Placed was, twinWas;
+
+    /// <summary>Mirroring (the bone editor's, M): a part off the centre line has a twin on the other side, reflected
+    /// across the dragon's middle; moving, sizing or removing one does the same to the other.</summary>
+    public bool Mirror { get; set; } = true;
 
     /// <summary>The Parts tab is showing: parts can be picked, moved, sized and removed.</summary>
     public bool Active { get; set; }
@@ -66,15 +79,17 @@ internal sealed class Parts
     public bool KeysBlocked { get; set; }
 
     public bool Dragging => drag != null;
-    public bool OwnsLeftButton => drag != null;
+    public bool OwnsLeftButton => drag != null || grabbed != null;
     public bool OwnsWheel => (drag ?? hover) != null;
-    public bool HasMouse => drag != null || hover != null;
+    /// <summary>On a part (as of the last frame: the bone editor, which runs first, leaves the mouse alone).</summary>
+    public bool HasMouse => drag != null || grabbed != null || hover != null;
     public int Count => parts.Count;
 
     public bool HasSelection => selected != null;
     public object SelectedKey => selected;
     public string SelectedName => selected == null ? "" : Title(selected.Shape);
     public string SelectedBone => selected?.T.parent?.name ?? "";
+    public bool SelectedHasTwin => Mirror && selected?.Twin != null;
     /// <summary>The selected part's size as seen, against a new part's (×1).</summary>
     public float SelectedSize => selected == null ? 0 : WorldSize(selected) / defaultSize;
 
@@ -113,6 +128,8 @@ internal sealed class Parts
         parts.Clear();
         if (drag != null && dragIsNew)
             Destroy(drag);
+        if (drag?.Twin != null && twinMade)
+            Destroy(drag.Twin);
         if (loose != null)
             Object.Destroy(loose.gameObject);
         Object.Destroy(baked);
@@ -120,39 +137,46 @@ internal sealed class Parts
 
     // ------------------------------------------------------------------ per frame
 
-    /// <summary>Before the bone editor: the part under the mouse (so the editor leaves the mouse alone).</summary>
-    public void Hover(Camera camera)
-    {
-        hover = null;
-        if (Active && drag == null && !MouseBlocked)
-            hover = PickPart(camera.ScreenPointToRay(Input.mousePosition));
-    }
-
-    /// <summary>After the bone editor has posed the dragon: presses, dragging, the wheel, keys.</summary>
+    /// <summary>After the bone editor has posed the dragon (the parts are where they're drawn only then: before, the
+    /// bones hold the animation's pose, not the default pose the dragon takes under the mouse): the part under the
+    /// mouse, presses, dragging, the wheel, keys.</summary>
     public void Tick(Camera camera)
     {
         if (!Active)
         {
             if (drag != null)
                 Drop(off: true);
-            hover = null;
+            hover = grabbed = null;
             Tint();
             return;
         }
         Vector2 mouse = Input.mousePosition;
+        hover = drag == null && !MouseBlocked ? PickPart(camera.ScreenPointToRay(mouse)) : null;
         if (Input.GetMouseButtonDown(0) && !MouseBlocked && drag == null)
         {
             if (hover != null)
             {
-                drag = selected = hover;
-                dragIsNew = false;
-                Transform t = drag.T;
-                (wasParent, wasPos, wasRot, wasScale) = (t.parent, t.localPosition, t.localRotation, t.localScale);
+                grabbed = selected = hover; // selected at once
+                grabAt = mouse;
             }
             else
             {
                 pressed = true;
                 pressAt = mouse;
+            }
+        }
+        if (grabbed != null)
+        {
+            if (!Input.GetMouseButton(0))
+                grabbed = null; // a click: selected, left where it is
+            else if ((mouse - grabAt).magnitude > 4 * Screen.height / 600f)
+            {
+                drag = grabbed;
+                grabbed = null;
+                dragIsNew = twinMade = false;
+                was = Snapshot(drag);
+                if (drag.Twin != null)
+                    twinWas = Snapshot(drag.Twin);
             }
         }
         if (drag != null)
@@ -172,7 +196,7 @@ internal sealed class Parts
         float wheel = Input.mouseScrollDelta.y;
         if (wheel != 0 && (drag ?? (MouseBlocked ? null : hover)) is { } sized)
         {
-            Resize(sized, sized.T.localScale.x * Mathf.Pow(SizePerNotch, wheel));
+            ResizePair(sized, Mathf.Pow(SizePerNotch, wheel));
             if (drag == null)
                 Save();
         }
@@ -193,14 +217,23 @@ internal sealed class Parts
         p.Go.SetActive(false); // until it's somewhere under the mouse
         drag = p;
         dragIsNew = true;
+        twinMade = false;
     }
 
+    /// <summary>The selected part goes (and its twin, while mirroring; otherwise the twin stays, on its own).</summary>
     public void RemoveSelected()
     {
         if (selected == null)
             return;
-        parts.Remove(selected);
-        Destroy(selected);
+        Part twin = selected.Twin;
+        Remove(selected);
+        if (twin != null)
+        {
+            if (Mirror)
+                Remove(twin);
+            else
+                twin.Twin = null;
+        }
         selected = hover = null;
         Save();
     }
@@ -209,8 +242,21 @@ internal sealed class Parts
     {
         if (selected == null)
             return;
-        Resize(selected, selected.T.localScale.x * factor);
+        ResizePair(selected, factor);
         Save();
+    }
+
+    private void ResizePair(Part p, float factor)
+    {
+        Resize(p, factor);
+        if (Mirror && p.Twin != null)
+            Resize(p.Twin, factor);
+    }
+
+    private void Remove(Part p)
+    {
+        parts.Remove(p);
+        Destroy(p);
     }
 
     /// <summary>While dragging: on the skin under the mouse (attached to its bone), or, off the dragon, hanging under the
@@ -231,9 +277,12 @@ internal sealed class Parts
             SetWorldSize(drag, size);
             t.position = point + normal * (size * (0.5f - Sink));
             drag.OnDragon = true;
+            PlaceTwin(drag, bone);
         }
         else
         {
+            if (Mirror && drag.Twin != null)
+                drag.Twin.Go.SetActive(false);
             if (t.parent != loose)
                 t.SetParent(loose, true);
             SetWorldSize(drag, size);
@@ -249,38 +298,114 @@ internal sealed class Parts
             drag.Go.SetActive(true);
     }
 
+    /// <summary>While mirroring, the dragged part's twin: its mirror image across the dragon's middle, on the other
+    /// side's bone (_L_ / _R_; a middle bone is its own), made if there's none. On the centre line, hidden (dropped
+    /// there, it's removed: a part in the middle has no twin).</summary>
+    private void PlaceTwin(Part p, Transform bone)
+    {
+        if (!Mirror)
+            return;
+        if (Mathf.Abs(Vector3.Dot(p.T.position - pet.position, pet.right)) < WorldSize(p) * 0.5f)
+        {
+            if (p.Twin != null)
+                p.Twin.Go.SetActive(false);
+            return;
+        }
+        if (p.Twin == null)
+        {
+            Part made = Make(p.Shape);
+            (p.Twin, made.Twin) = (made, p);
+            twinMade = true;
+        }
+        Part twin = p.Twin;
+        Transform other = TwinBone(bone);
+        if (twin.T.parent != other)
+            twin.T.SetParent(other, true);
+        twin.T.SetPositionAndRotation(Reflect(p.T.position), Quaternion.LookRotation(ReflectDirection(p.T.forward), ReflectDirection(p.T.up)));
+        SetWorldSize(twin, WorldSize(p));
+        twin.OnDragon = true;
+        if (!twin.Go.activeSelf)
+            twin.Go.SetActive(true);
+    }
+
+    private Vector3 Reflect(Vector3 point) => point - 2 * Vector3.Dot(point - pet.position, pet.right) * pet.right;
+    private Vector3 ReflectDirection(Vector3 v) => v - 2 * Vector3.Dot(v, pet.right) * pet.right;
+
+    private Transform TwinBone(Transform bone)
+    {
+        string name = bone.name;
+        string other = name.Contains("_L_") ? name.Replace("_L_", "_R_") : name.Contains("_R_") ? name.Replace("_R_", "_L_") : null;
+        return other != null && boneNamed.TryGetValue(other, out Transform t) ? t : bone;
+    }
+
     private void Drop(bool off)
     {
         Part p = drag;
         drag = null;
+        Part twin = p.Twin;
         if (!off)
         {
             if (dragIsNew)
                 parts.Add(p);
+            if (twin != null && !twin.Go.activeSelf) // dropped on the centre line: no twin
+            {
+                Remove(twin);
+                p.Twin = null;
+            }
+            else if (twin != null && twinMade)
+                parts.Add(twin);
             selected = p;
             Save();
-            Plugin.Log.LogInfo($"parts: {p.Shape} on {p.T.parent.name}");
+            Plugin.Log.LogInfo($"parts: {p.Shape} on {p.T.parent.name}" + (p.Twin != null ? $" and {p.Twin.T.parent.name}" : ""));
             return;
         }
         if (dragIsNew)
         {
             Destroy(p); // never placed
+            if (twin != null)
+                Destroy(twin);
             return;
         }
-        Transform t = p.T; // dropped off the dragon: back where it was
-        t.SetParent(wasParent, false);
-        (t.localPosition, t.localRotation, t.localScale) = (wasPos, wasRot, wasScale);
+        Restore(p, was); // dropped off the dragon: back where it was
+        if (twin != null && twinMade)
+        {
+            Destroy(twin);
+            p.Twin = null;
+        }
+        else if (twin != null)
+            Restore(twin, twinWas);
+    }
+
+    private static Placed Snapshot(Part p) => new()
+    {
+        Parent = p.T.parent, Pos = p.T.localPosition, Rot = p.T.localRotation, Scale = p.T.localScale, Shown = p.Go.activeSelf,
+    };
+
+    private static void Restore(Part p, Placed was)
+    {
+        Transform t = p.T;
+        t.SetParent(was.Parent, false);
+        (t.localPosition, t.localRotation, t.localScale) = (was.Pos, was.Rot, was.Scale);
+        p.Go.SetActive(was.Shown);
         p.OnDragon = true;
     }
 
     private void Tint()
     {
-        foreach (Part p in parts.Concat(drag != null && dragIsNew ? new[] { drag } : Array.Empty<Part>()))
-        {
-            Color c = p == drag || p == hover ? Lit : p == selected ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
-            if (p.Material.color != c)
-                p.Material.color = c;
-        }
+        Part lit = drag ?? grabbed ?? hover, litTwin = Mirror ? lit?.Twin : null, selectedTwin = Mirror ? selected?.Twin : null;
+        foreach (Part p in parts)
+            Tint(p, lit, litTwin, selectedTwin);
+        if (drag != null && dragIsNew)
+            Tint(drag, lit, litTwin, selectedTwin);
+        if (drag?.Twin != null && twinMade)
+            Tint(drag.Twin, lit, litTwin, selectedTwin);
+    }
+
+    private void Tint(Part p, Part lit, Part litTwin, Part selectedTwin)
+    {
+        Color c = p == lit || p == litTwin ? Lit : p == selected || p == selectedTwin ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
+        if (p.Material.color != c)
+            p.Material.color = c;
     }
 
     // ------------------------------------------------------------------ parts
@@ -316,12 +441,12 @@ internal sealed class Parts
         p.T.localScale = Vector3.one * (size / parent);
     }
 
-    private static void Resize(Part p, float local)
+    private static void Resize(Part p, float factor)
     {
         // About its base on the skin: the base stays put.
         Transform t = p.T;
         float before = WorldSize(p);
-        t.localScale = Vector3.one * Mathf.Clamp(local, MinSize, MaxSize);
+        t.localScale = Vector3.one * Mathf.Clamp(t.localScale.x * factor, MinSize, MaxSize);
         float after = WorldSize(p);
         t.position += t.up * ((after - before) * (0.5f - Sink));
     }
@@ -481,15 +606,18 @@ internal sealed class Parts
             StringBuilder sb = new();
             sb.Append("{\n  \"species\": \"").Append(species).Append("\",\n  \"parts\": [");
             bool first = true;
-            foreach (Part p in parts)
+            List<Part> saved = parts.Where(p => p.T.parent != null && p.T.parent != loose).ToList();
+            foreach (Part p in saved)
             {
                 Transform t = p.T;
-                if (t.parent == null || t.parent == loose)
-                    continue;
                 sb.Append(first ? "\n" : ",\n").Append("    { \"shape\": \"").Append(p.Shape).Append("\", \"bone\": \"").Append(t.parent.name)
                   .Append("\", \"position\": ").Append(Numbers(t.localPosition.x, t.localPosition.y, t.localPosition.z))
                   .Append(", \"rotation\": ").Append(Numbers(t.localRotation.x, t.localRotation.y, t.localRotation.z, t.localRotation.w))
-                  .Append(", \"size\": ").Append(N(t.localScale.x)).Append(" }");
+                  .Append(", \"size\": ").Append(N(t.localScale.x));
+                int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
+                if (twin >= 0)
+                    sb.Append(", \"twin\": ").Append(twin); // its index in this list
+                sb.Append(" }");
                 first = false;
             }
             sb.Append(first ? "]\n}\n" : "\n  ]\n}\n");
@@ -512,10 +640,15 @@ internal sealed class Parts
         try
         {
             string json = File.ReadAllText(path);
+            List<Part> inFile = new(); // by their index in the file (null: not loaded)
+            List<int> twins = new();
             foreach (Match m in Regex.Matches(json, "\\{[^{}]*\\}"))
             {
                 string o = m.Value;
                 string shape = Text(o, "shape"), boneName = Text(o, "bone");
+                Match twin = Regex.Match(o, "\"twin\"\\s*:\\s*([0-9]+)");
+                inFile.Add(null);
+                twins.Add(twin.Success ? int.Parse(twin.Groups[1].Value, CultureInfo.InvariantCulture) : -1);
                 if (shape == null || boneName == null || !boneNamed.TryGetValue(boneName, out Transform bone))
                     continue;
                 float[] pos = Floats(o, "position"), rot = Floats(o, "rotation");
@@ -529,7 +662,11 @@ internal sealed class Parts
                 Match size = Regex.Match(o, "\"size\"\\s*:\\s*([-0-9.eE]+)");
                 t.localScale = Vector3.one * (size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : defaultSize);
                 parts.Add(p);
+                inFile[inFile.Count - 1] = p;
             }
+            for (int i = 0; i < inFile.Count; i++)
+                if (inFile[i] != null && twins[i] >= 0 && twins[i] < inFile.Count && inFile[twins[i]] is { } twin && twin != inFile[i])
+                    inFile[i].Twin = twin;
             Plugin.Log.LogInfo($"parts: {parts.Count} from {path}");
         }
         catch (Exception e)

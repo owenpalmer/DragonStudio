@@ -186,7 +186,7 @@ internal sealed class StudioUi
         {
             StudioMode.Shape when Tab == ShapeTab.Parts =>
                 "drag a shape from the sidebar onto the dragon  ·  drag a part: move it (off the dragon: it goes back)  ·  " +
-                "wheel on a part: its size  ·  Delete: remove the selected part  ·  " + camera,
+                "wheel on a part: its size  ·  Delete: remove the selected part  ·  M: mirror  ·  " + camera,
             StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag a bone: length  ·  " +
                                 "scroll: radius  ·  drag a control: size  ·  double-click: its bones  ·  Esc: back out  ·  " +
                                 "R: reset  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
@@ -622,6 +622,7 @@ internal sealed class StudioUi
     private Panel partsPanel;
     private UILabel partTitle, partInfo;
     private KAButton removePart;
+    private KAToggleButton partsMirror;
     private Texture2D cubeIcon;
 
     private void BuildParts(Transform page)
@@ -629,6 +630,9 @@ internal sealed class StudioUi
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
         AddSection(panel, "Shapes", 136, BuildShapes);
         AddSection(panel, "Selected part", 150, BuildSelectedPart);
+        AddSection(panel, "View", 58, section =>
+            partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
+                on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; }));
         LayoutSections(panel);
         panel.Scroll.ResetPosition();
     }
@@ -660,7 +664,7 @@ internal sealed class StudioUi
         removePart = Button(body, "Remove", 0, -124, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
     }
 
-    private (bool, object, string, float, int) shownPart;
+    private (bool, object, string, float, int, bool) shownPart;
     private bool partShown;
 
     private void RefreshParts()
@@ -671,7 +675,10 @@ internal sealed class StudioUi
         float wheel = Input.mouseScrollDelta.y;
         if (HasMouse && wheel != 0)
             partsPanel.Scroll.Scroll(wheel * 0.1f);
-        var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3), parts.Count);
+        if (DevScene.Editor is { } editor && partsMirror.IsChecked() != editor.Mirror) // M on the keyboard
+            partsMirror.SetChecked(editor.Mirror);
+        var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3), parts.Count,
+                   parts.SelectedHasTwin);
         if (partShown && shownPart.Equals(now))
             return;
         partShown = true;
@@ -679,7 +686,7 @@ internal sealed class StudioUi
         if (parts.HasSelection)
         {
             SetText(partTitle, parts.SelectedName);
-            SetText(partInfo, $"on {parts.SelectedBone}    size ×{F(parts.SelectedSize)}");
+            SetText(partInfo, $"on {parts.SelectedBone}    size ×{F(parts.SelectedSize)}" + (parts.SelectedHasTwin ? "\nand the other side" : ""));
         }
         else
         {

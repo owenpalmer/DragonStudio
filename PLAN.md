@@ -176,8 +176,8 @@ One plugin, three layers.
    vertices the user selects, see 3) or shape keys. Species by species.
 2e. **Parts** (started 2026-12-10, `Parts.cs`): Shape's second tab, for things added on (eventually tails, legs,
    wings, spikes). First: a cube, dragged from the sidebar onto the dragon, sitting on the skin along its normal,
-   attached to the bone under it; move, size, remove; saved per species. Next: mirrored parts, rotating about the
-   normal, real shapes.
+   attached to the bone under it; move, size, remove; saved per species. Mirrored twins (same day). Next: rotating
+   about the normal, real shapes.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.
