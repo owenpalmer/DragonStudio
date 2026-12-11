@@ -89,7 +89,7 @@ internal sealed class StudioUi
     public float ViewLeft => Built ? Width * Unit : 0;
 
     /// <summary>...left of the right panel (when it's shown: Shape mode)...</summary>
-    public float ViewRight => Built && rightBar != null && rightBar.activeSelf ? Screen.width - RightWidth * Unit : Screen.width;
+    public float ViewRight => Built && Mode == StudioMode.Shape ? Screen.width - RightWidth * Unit : Screen.width;
 
     /// <summary>...and below the top bar (from the screen's bottom).</summary>
     public float ViewTop => Built ? Screen.height - BarHeight * Unit : Screen.height;
@@ -351,31 +351,69 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ the right panel (Shape): shapes and controls
 
-    private GameObject rightBar;
-    private Panel libraryPanel;
-    private Section shapesSection, controlsSection;
-    private const float RightScrollX = -14;
-    private const int RightScrollWidth = RightWidth - 76;
+    public const string RightName = "dragon-studio-right";
+    private string controlsSummary = "";
 
-    /// <summary>On the right in Shape mode: the shapes to drag onto the dragon (and New part), and the list of controls
-    /// (folded: making and managing controls comes after editing them). A scrolling panel like the left one's.</summary>
+    /// <summary>On the right in Shape mode (SodUi): the shapes to drag onto the dragon (and New part), and the list of
+    /// controls (folded: making and managing controls comes after editing them), scrolling in a panel flush against the
+    /// screen's right side. The tiles are made again when the parts are (a part was saved), the rows when the controls
+    /// change.</summary>
     private void BuildRight()
     {
-        Transform anchor = Anchored("Anchor-Right", UIAnchor.Side.Right).transform;
-        rightBar = Child(anchor, "RightPanel");
-        Transform side = rightBar.transform;
-        side.localPosition = new Vector3(-RightWidth / 2f, 0, 0);
-        float middle = Top - Height / 2f;
-        UISprite b = Sprite(options, BasePath, side, "Base", 0, middle, RightWidth, Height, -30);
-        Sprite(options, FramePath, side, "Frame", 0, middle + 8, RightWidth - 24, Height - 18, -29);
-        Sprite(options, InsetPath, side, "Inset", 0, (InsetTop + InsetBottom) / 2, RightWidth - 36, Mathf.RoundToInt(InsetTop - InsetBottom), -28);
-        b.gameObject.AddComponent<BoxCollider>().size = new Vector3(RightWidth, Height, 1); // clicks on it stay off the dragon
-        libraryPanel = BuildPanel(side, ClipTop, RightScrollX, RightScrollWidth);
-        shapesSection = AddSection(libraryPanel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
-        controlsSection = AddSection(libraryPanel, "Controls", 52, _ => { }); // filled per editor (BuildControlRows)
-        controlsSection.Open = false;
-        LayoutSections(libraryPanel);
-        libraryPanel.Scroll.ResetPosition();
+        Node shapes = Ui.Section("Shapes", Ui.Stack(
+                Ui.Each(() => DevScene.Parts, ShapeTiles).Columns(3, 12).Gap(10),
+                Ui.Label("Drag a shape onto the dragon", 16, Faint))
+            .Centered().Gap(10));
+        Node controls = Ui.Section("Controls", Ui.Each(() => DevScene.Editor is { } e ? (e, e.ControlsVersion) : null, ControlRows).Gap(4))
+            .Closed().Summary(() => controlsSummary);
+        Ui.Show(RightName, Ui.Panel(Ui.Scroll(Ui.Stack(shapes, controls).Gap(12)), RightWidth, Height).If(() => Mode == StudioMode.Shape),
+            Edge.Right, depth: 10, layer: layer);
+    }
+
+    /// <summary>The shapes to add, as tiles, three to a row: the mod's own (the spike), then the player's (cut at a bone
+    /// with New part), then New part itself. Press a shape and drag it onto the dragon.</summary>
+    private IEnumerable<Node> ShapeTiles()
+    {
+        if (DevScene.Parts is not { } parts)
+            yield break;
+        foreach ((string key, string title, bool user) in parts.ShapeList.ToList())
+        {
+            string shape = key;
+            yield return Ui.Tile(IconFor(parts, key, user), title).OnPress(() => DevScene.Parts?.BeginNew(shape));
+        }
+        yield return Ui.Tile(null, "New part").Symbol("+", Gold).OnClick(() => DevScene.Maker?.BeginPick());
+    }
+
+    /// <summary>A row per control, nested ones indented: a tick (on / off), its name (click: select it; lit while
+    /// selected), and for the player's own a close button (delete). The mod's own can only be switched off. What a row
+    /// does goes only to the controls it was made for.</summary>
+    private IEnumerable<Node> ControlRows()
+    {
+        if (DevScene.Editor is not { } editor)
+            yield break;
+        int version = editor.ControlsVersion, n = editor.ControlCount, on = 0;
+        bool Current() => DevScene.Editor == editor && editor.ControlsVersion == version;
+        void Act(Action<BoneEditor> a)
+        {
+            if (Current())
+                a(editor);
+        }
+        for (int i = 0; i < n; i++)
+        {
+            int index = i;
+            bool mine = !editor.ControlIsDefaultAt(i), isOn = editor.ControlOnAt(i);
+            if (isOn)
+                on++;
+            yield return Ui.Row(
+                    Ui.Tick(() => Current() && editor.ControlOnAt(index), v => Act(e => e.SetControlOn(index, v))),
+                    Ui.ListRow(editor.ControlNameAt(i), () => Act(e => e.SelectControlAt(index)))
+                      .Indent(18 * editor.ControlDepthAt(i)).Faded(!isOn).Lit(() => Current() && editor.ControlSelectedAt(index)),
+                    mine ? Ui.CloseButton(() => Act(e => e.DeleteControl(index))) : null)
+                .Gap(4);
+        }
+        controlsSummary = n == 0 ? "" : n - on == 0 ? $"{n}" : $"{on} on, {n - on} off";
+        if (n == 0)
+            yield return Ui.Label("None yet: select a bone, then\nMake this bone a control", 16, Faint).Centered();
     }
 
     // ------------------------------------------------------------------ the hint line along the bottom
@@ -439,8 +477,6 @@ internal sealed class StudioUi
         Mode = mode;
         foreach (var page in pages)
             page.Value.SetActive(page.Key == mode);
-        if (rightBar != null)
-            rightBar.SetActive(mode == StudioMode.Shape);
     }
 
     // A button's sprites' own colours, for Highlight.
@@ -467,7 +503,7 @@ internal sealed class StudioUi
         if (root == null)
             return;
         GameObject hovered = UICamera.hoveredObject;
-        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName)) ||
+        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName) || On(hovered, RightName)) ||
                     Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
         bool down = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2);
         bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
@@ -497,7 +533,6 @@ internal sealed class StudioUi
         if (Mode == StudioMode.Shape)
         {
             RefreshSelection();
-            RefreshLibrary();
         }
         RefreshMaker();
         RefreshHint();
@@ -747,160 +782,9 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ Shape: the right panel's shapes and controls
 
-    private void RefreshLibrary()
-    {
-        if (DevScene.Parts is { } parts)
-            RefreshShapeTiles(parts);
-        if (DevScene.Editor is { } editor)
-        {
-            if (rowsFor != editor || rowsVersion != editor.ControlsVersion)
-            {
-                rowsFor = editor;
-                rowsVersion = editor.ControlsVersion;
-                BuildControlRows(editor);
-            }
-            for (int i = 0; i < rowNames.Count; i++)
-            {
-                bool lit = editor.ControlSelectedAt(i);
-                if (rowNames[i].IsChecked() == lit) // the row's own look: light when unchecked
-                    rowNames[i].SetChecked(!lit);
-            }
-        }
-        float wheel = Input.mouseScrollDelta.y;
-        if (HasMouse && wheel != 0 && Input.mousePosition.x >= ViewRight)
-            libraryPanel.Scroll.Scroll(wheel * 0.1f);
-    }
-
-    private const int RowHeight = 40, RowGap = 4;
     private const string CloseButtonPath = "PfUiHotKeysPopUp/Anchor-Center/BtnClose"; // Settings: the hotkeys popup's
-    private readonly List<GameObject> controlRows = new();
-    private readonly List<KAToggleButton> rowNames = new();
-    private BoneEditor rowsFor;
-    private int rowsVersion;
 
-    /// <summary>A row per control, nested ones indented: a tick (on / off), its name (click: select it), and for the
-    /// player's own a close button (delete). The mod's own can only be switched off. Made again whenever the controls
-    /// change.</summary>
-    private void BuildControlRows(BoneEditor editor)
-    {
-        foreach (GameObject old in controlRows)
-        {
-            foreach (KAToggleButton t in old.GetComponentsInChildren<KAToggleButton>(true))
-                ticks.Remove(t);
-            Object.Destroy(old);
-        }
-        controlRows.Clear();
-        rowNames.Clear();
-        Transform body = controlsSection.Body;
-        int version = editor.ControlsVersion, n = editor.ControlCount, on = 0;
-        void Act(Action<BoneEditor> a) // only on the controls the row was made for
-        {
-            if (DevScene.Editor == editor && editor.ControlsVersion == version)
-                a(editor);
-        }
-        int width = libraryPanel.W - 12;
-        float left = -width / 2f;
-        for (int i = 0; i < n; i++)
-        {
-            int index = i;
-            bool mine = !editor.ControlIsDefaultAt(i), isOn = editor.ControlOnAt(i);
-            if (isOn)
-                on++;
-            GameObject row = Child(body, "Control" + i);
-            row.transform.localPosition = new Vector3(0, -4 - RowHeight / 2f - i * (RowHeight + RowGap), 0);
-            controlRows.Add(row);
-            TickBox(row.transform, left + RowHeight / 2f, isOn, value => Act(e => e.SetControlOn(index, value)));
-            float from = left + RowHeight + 4, to = width / 2f - (mine ? RowHeight : 0);
-            KAToggleButton name = NameRow(row.transform, (from + to) / 2, Mathf.RoundToInt(to - from), editor.ControlNameAt(i),
-                editor.ControlDepthAt(i), isOn, () => Act(e => e.SelectControlAt(index)));
-            rowNames.Add(name);
-            if (mine)
-                CloseButton(row.transform, to + RowHeight / 2f, () => Act(e => e.DeleteControl(index)));
-        }
-        if (n == 0)
-        {
-            GameObject row = Child(body, "None");
-            controlRows.Add(row);
-            Label(row.transform, "Text", 0, -26, width - 10, 44, 16, "None yet: select a bone, then\nMake this bone a control", Faint, lines: 2);
-        }
-        controlsSection.BodyHeight = n == 0 ? 52 : 4 + n * (RowHeight + RowGap);
-        Show(controlsSection.Summary, n == 0 ? "" : n - on == 0 ? $"{n}" : $"{on} on, {n - on} off");
-        LayoutSections(libraryPanel);
-    }
-
-    /// <summary>A square tick box (Settings' toggle row, without its label).</summary>
-    private void TickBox(Transform parent, float x, bool on, Action<bool> changed)
-    {
-        GameObject go = Copy(options, TogglePath, parent, "On", x, 0, g =>
-        {
-            g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
-            g.GetComponentInChildren<UILabel>(true).gameObject.SetActive(false);
-            UIWidget bg = g.transform.Find("Background").GetComponent<UIWidget>();
-            bg.width = bg.height = RowHeight;
-            Transform tick = g.transform.Find("IcoCheckmark");
-            tick.localPosition = new Vector3(0, 0, tick.localPosition.z);
-            BoxCollider box = g.GetComponent<BoxCollider>();
-            box.size = new Vector3(RowHeight, RowHeight, box.size.z);
-            box.center = Vector3.zero;
-            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
-                widget.enabled = true;
-        });
-        KAToggleButton t = go.GetComponent<KAToggleButton>();
-        t._Grouped = false;
-        t.SetChecked(on);
-        ticks[t] = go.transform.Find("IcoCheckmark").GetComponent<UISprite>();
-        OnClick(go, () => changed(t.IsChecked()));
-    }
-
-    /// <summary>A control's name on a row like a section header's (light: selected).</summary>
-    private KAToggleButton NameRow(Transform parent, float x, int w, string text, int depth, bool on, Action clicked)
-    {
-        GameObject go = Copy(options, TogglePath, parent, "Name", x, 0, g =>
-        {
-            g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
-            g.transform.Find("IcoCheckmark")?.gameObject.SetActive(false);
-            UIWidget bg = g.transform.Find("Background").GetComponent<UIWidget>();
-            bg.width = w;
-            bg.height = RowHeight;
-            UILabel label = g.GetComponentInChildren<UILabel>(true);
-            label.pivot = UIWidget.Pivot.Left;
-            label.alignment = NGUIText.Alignment.Left;
-            float indent = 12 + 18 * depth;
-            label.transform.localPosition = new Vector3(-w / 2f + indent, 0, label.transform.localPosition.z);
-            label.width = Mathf.RoundToInt(w - indent - 8);
-            label.height = RowHeight - 8;
-            label.fontSize = 20;
-            label.overflowMethod = UILabel.Overflow.ShrinkContent;
-            BoxCollider box = g.GetComponent<BoxCollider>();
-            box.size = new Vector3(w, RowHeight, box.size.z);
-            box.center = Vector3.zero;
-            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
-                widget.enabled = true;
-        });
-        KAToggleButton t = go.GetComponent<KAToggleButton>();
-        t._Grouped = false;
-        t.SetText(text);
-        t.SetChecked(true);
-        if (!on)
-            go.GetComponentInChildren<UILabel>(true).alpha = 0.45f;
-        OnClick(go, clicked);
-        return t;
-    }
-
-    /// <summary>The hotkeys popup's round close button, smaller.</summary>
-    private void CloseButton(Transform parent, float x, Action clicked)
-    {
-        GameObject go = Copy(options, CloseButtonPath, parent, "Delete", x, 0, g =>
-        {
-            g.transform.localScale = Vector3.one * 0.78f;
-            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
-                widget.enabled = true;
-        });
-        go.transform.localScale = Vector3.one * 0.78f;
-        OnClick(go, clicked);
-    }
-
-    /// <summary>A text field: the customisation window's dragon name box, without its window's script (NGUI's UIInput
+    /// <summary>A text field (the part maker's; SodUi's TextField elsewhere): the customisation window's dragon name box, without its window's script (NGUI's UIInput
     /// does the typing).</summary>
     private UIInput NameField(Transform parent, string name, float x, float y, int w)
     {
@@ -933,51 +817,6 @@ internal sealed class StudioUi
 
     private readonly List<Texture2D> icons = new();
     private readonly Dictionary<string, Texture2D> iconOf = new(); // by shape key and mesh (made once per cut)
-    private readonly List<GameObject> shapeTiles = new();
-    private Parts tilesFor;
-    private string tilesShown;
-    private const int TileColumns = 3, TileRow = 104;
-    private const float TileScale = 0.6f;
-
-    /// <summary>The shapes to add, as tiles (the customisation window's cells), three to a row: the mod's own (the
-    /// spike), then the player's (cut at a bone with New part), then New part itself. Press a shape and drag it onto the
-    /// dragon. Made again when the parts are (a part was saved) or the shapes change.</summary>
-    private void RefreshShapeTiles(Parts parts)
-    {
-        var list = parts.ShapeList.ToList();
-        string shown = string.Join("|", list.Select(x => x.Key).ToArray());
-        if (tilesFor == parts && tilesShown == shown)
-            return;
-        tilesFor = parts;
-        tilesShown = shown;
-        foreach (GameObject old in shapeTiles)
-            Object.Destroy(old);
-        shapeTiles.Clear();
-        Transform body = shapesSection.Body;
-        float step = libraryPanel.W / (float)TileColumns;
-        float X(int i) => -libraryPanel.W / 2f + (i % TileColumns + 0.5f) * step;
-        float Y(int i) => -50 - i / TileColumns * TileRow;
-        for (int i = 0; i < list.Count; i++)
-        {
-            (string key, string title, bool user) = list[i];
-            ShapeTile(body, key, title, X(i), Y(i), IconFor(parts, key, user));
-        }
-        int last = list.Count;
-        GameObject add = Child(body, "NewPart");
-        shapeTiles.Add(add);
-        UITexture tile = Thumb(add.transform, "Icon", X(last), Y(last));
-        tile.transform.parent.localScale = Vector3.one * TileScale;
-        NGUITools.AddWidgetCollider(tile.gameObject);
-        OnClick(tile.gameObject, () => DevScene.Maker?.BeginPick());
-        Label(add.transform, "Plus", X(last), Y(last) + 2, 60, 60, 52, "+", Gold);
-        Label(add.transform, "Name", X(last), Y(last) - 50, Mathf.RoundToInt(step), 24, 17, "New part");
-        int rows = last / TileColumns + 1;
-        float below = -rows * TileRow - 12;
-        Label(add.transform, "Hint", 0, below - 14, libraryPanel.W - 10, 26, 16, "Drag a shape onto the dragon", Faint);
-        shapesSection.BodyHeight = -below + 34;
-        LayoutSections(libraryPanel);
-    }
-
     private Texture2D IconFor(Parts parts, string key, bool user)
     {
         if (!user)
@@ -993,23 +832,6 @@ internal sealed class StudioUi
     {
         icons.Add(t);
         return t;
-    }
-
-    /// <summary>A shape's tile: press it and drag the shape onto the dragon.</summary>
-    private void ShapeTile(Transform body, string shape, string title, float x, float y, Texture2D icon)
-    {
-        GameObject holder = Child(body, "Tile " + shape);
-        shapeTiles.Add(holder);
-        UITexture tile = Thumb(holder.transform, "Icon", x, y);
-        tile.transform.parent.localScale = Vector3.one * TileScale;
-        tile.mainTexture = icon;
-        NGUITools.AddWidgetCollider(tile.gameObject);
-        UIEventListener.Get(tile.gameObject).onPress += (_, down) =>
-        {
-            if (down)
-                pending.Enqueue(() => DevScene.Parts?.BeginNew(shape));
-        };
-        Label(holder.transform, "Name", x, y - 50, Mathf.RoundToInt(libraryPanel.W / (float)TileColumns), 24, 17, title);
     }
 
     // ------------------------------------------------------------------ Shape > New part (the part maker)

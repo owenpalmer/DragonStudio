@@ -143,9 +143,12 @@ help window); `Teardown` hides it. F12 shows SodUi's dev tools over it (outlines
 SodUi's too (`BuildLeft`: `Ui.Panel` at `Edge.Left`, flush against the screen's side and meeting the bar's edge, the
 user's call), and so is Shape mode's selection (the name box, the factor rows, the toggles and buttons for a bone, a
 control or a part, bound to the values `RefreshSelection` keeps: texts only when they change, so no garbage every
-frame). The Texture and Animations pages and the part maker are still placed by hand, in the old root (panel depth
-20, drawn over SodUi's panel at depth 10), in the same place; on the right, in Shape mode only, the shape library and the
-controls list; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
+frame). On the right, in Shape mode only, SodUi again (`BuildRight`: `Ui.Panel` at `Edge.Right` around a `Ui.Scroll`):
+the shape library (a `Ui.Section` of `Ui.Tile`s in an `Ui.Each` of three columns, made again when `DevScene.Parts` is
+another object, i.e. a part was saved) and the controls list (a closed section; a row per control, made again when
+`ControlsVersion` changes: `Ui.Tick`, `Ui.ListRow` lit while selected, `Ui.CloseButton` for the player's own; each row
+acts only on the controls it was made for). The Texture and Animations pages and the part maker are still placed by
+hand, in the old root (panel depth 20, drawn over SodUi's panel at depth 10), in the same place; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
 dragon under it stays clickable). Everything is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
 base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
@@ -569,8 +572,8 @@ component plays on its own.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the UI (top bar through SodUi, the left panel's pages, the right panel, the hint line, the help
-  window), copies of the game's widgets.
+- `StudioUi.cs`: the UI (the top bar and side panels through SodUi; the Texture and Animations pages, the part maker,
+  the hint line and the help window still by hand), copies of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
 - `PartGizmo.cs`: the selected part's handles (arrows and ball: their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
