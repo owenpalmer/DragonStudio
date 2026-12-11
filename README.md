@@ -100,7 +100,9 @@ With the .NET SDK (6 or later), against your own game folder:
 dotnet build -c Release -p:GameDir="C:/Games/School of Dragons" -p:BepInExDir="C:/Games/School of Dragons/BepInEx"
 ```
 
-The DLL is `bin/Release/DragonStudio.dll`. `DEVELOPMENT.md` explains how each piece works, `PLAN.md` the plan and
+The DLL is `bin/Release/DragonStudio.dll`. GitHub builds it the same way on every push (the **Build** workflow,
+`.github/workflows/build.yml`, against the SoDOff client and BepInEx downloaded from where players get them), and a
+version tag puts it on the Releases page. `DEVELOPMENT.md` explains how each piece works, `PLAN.md` the plan and
 what's known about the game's dragons.
 
 ## License

@@ -1,0 +1,80 @@
+# Builds DragonStudio.dll on every push and pull request (download it from the run's artifacts), and for a version
+# tag (v0.1.0, ...) puts it on the Releases page, with that version's notes from CHANGELOG.md.
+#
+# The game's and BepInEx's assemblies it compiles against aren't in the repository: they're downloaded from where
+# players get them (the SoDOff client and BepInEx's own release), and cached.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # to make the release
+
+env:
+  CLIENT_URL: https://media.sodoff-project.com/clients/sod_windows.zip
+  BEPINEX_URL: https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x86_5.4.23.6.zip
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache the game's and BepInEx's assemblies
+        id: refs
+        uses: actions/cache@v6
+        with:
+          path: refs
+          key: refs-${{ env.CLIENT_URL }}-${{ env.BEPINEX_URL }}
+
+      - name: Download the game's and BepInEx's assemblies
+        if: steps.refs.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p refs/game refs/bepinex
+          curl -fsSL --retry 3 -o client.zip "$CLIENT_URL"
+          unzip -q client.zip 'School of Dragons/DOMain_Data/Managed/*' -d refs/game
+          curl -fsSL --retry 3 -o bepinex.zip "$BEPINEX_URL"
+          unzip -q bepinex.zip 'BepInEx/core/*' -d refs/bepinex
+          rm client.zip bepinex.zip
+
+      - name: Build
+        run: >
+          dotnet build -c Release
+          -p:GameDir="$PWD/refs/game/School of Dragons"
+          -p:BepInExDir="$PWD/refs/bepinex/BepInEx"
+
+      - name: Check the tag matches the mod's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -q "<Version>$version</Version>" DragonStudio.csproj || { echo "::error::DragonStudio.csproj isn't version $version"; exit 1; }
+          grep -q "Version = \"$version\"" Plugin.cs || { echo "::error::Plugin.cs isn't version $version"; exit 1; }
+          grep -q "^## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $version' section"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DragonStudio
+          path: bin/Release/DragonStudio.dll
+
+      - name: Put it on the Releases page
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          awk -v v="$version" 'index($0, "## " v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" bin/Release/DragonStudio.dll --clobber
+          else
+            gh release create "$tag" bin/Release/DragonStudio.dll --verify-tag --title "Dragon Studio $version" --notes-file notes.md
+          fi
