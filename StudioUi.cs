@@ -49,15 +49,15 @@ internal sealed class StudioUi
     // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size.
     // The sidebar's origin is the screen's left middle plus (Margin + Width / 2, 0). It spans 374 (top) to -326:
     // the help line takes the bottom. Pages draw inside the inset: x within ±158, y from 300 to -296.
-    private const int Width = 352, Height = 700, TabHeight = 46, Margin = 12;
-    private const float Top = 374, TabsY = Top - 20 - TabHeight / 2f, InsetTop = TabsY - TabHeight / 2f, InsetBottom = -310;
+    private const int Width = 352, Height = 700, Margin = 12;
+    private const float Top = 374, InsetTop = Top - 16, InsetBottom = -310;
 
     private static readonly Color Gold = new(1f, 0.83f, 0.3f), Faint = new(0.75f, 0.78f, 0.72f);
 
     private GameObject custom, options; // the loaded prefabs: only copied from
     private GameObject root, holder;
     private readonly Dictionary<StudioMode, GameObject> pages = new();
-    private readonly Dictionary<StudioMode, KAToggleButton> tabs = new();
+    private readonly Dictionary<StudioMode, KAButton> modeButtons = new();
     private readonly Queue<Action> pending = new();
     private int layer;
     private bool pressStartedHere;
@@ -132,15 +132,12 @@ internal sealed class StudioUi
         BoxCollider block = frameBase.gameObject.AddComponent<BoxCollider>();
         block.size = new Vector3(Width, Height, 1);
 
-        Transform tabRow = Child(side, "Tabs").transform;
         StudioMode[] modes = { StudioMode.Shape, StudioMode.Paint, StudioMode.Play };
-        for (int i = 0; i < modes.Length; i++)
-        {
-            StudioMode mode = modes[i];
-            tabs[mode] = Tab(tabRow, "Tab" + mode, (i - 1) * 104, TabsY, 100, TabHeight, mode.ToString(), 24, down: true, () => SetMode(mode));
-        }
         foreach (StudioMode mode in modes)
             pages[mode] = Child(side, mode + "Page");
+        // Shape's page was laid out under the old row of tabs, 50 lower.
+        pages[StudioMode.Shape].transform.localPosition = new Vector3(0, InsetTop - 308, 0);
+        BuildModeBar(modes);
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
@@ -221,12 +218,49 @@ internal sealed class StudioUi
         boneTag.position = new Vector3(world.x, world.y, boneTag.position.z);
     }
 
+    /// <summary>The modes as buttons at the top centre of the screen, as in Spore's editors: the current one in gold.
+    /// On the Settings window's dark base in its metal frame, like the sidebar.</summary>
+    private void BuildModeBar(StudioMode[] modes)
+    {
+        GameObject top = Child(root.transform, "Anchor-Top");
+        UIAnchor a = top.AddComponent<UIAnchor>();
+        a.side = UIAnchor.Side.Top;
+        a.runOnlyOnce = false;
+        const int w = 150, gap = 10, barH = 76;
+        int barW = modes.Length * w + (modes.Length - 1) * gap + 44;
+        const float y = -barH / 2f - 8;
+        UISprite bar = Sprite(options, BasePath, top.transform, "ModeBase", 0, y, barW, barH, -30);
+        Sprite(options, FramePath, top.transform, "ModeFrame", 0, y + 3, barW - 14, barH - 8, -29);
+        bar.gameObject.AddComponent<BoxCollider>().size = new Vector3(barW, barH, 1); // clicks on it stay off the dragon
+        for (int i = 0; i < modes.Length; i++)
+        {
+            StudioMode mode = modes[i];
+            modeButtons[mode] = Button(top.transform, "Mode" + mode, (i - (modes.Length - 1) / 2f) * (w + gap), y, w, 44,
+                mode.ToString(), 22, () => SetMode(mode), scale: 0.86f);
+        }
+    }
+
     private void SetMode(StudioMode mode)
     {
         Mode = mode;
         foreach (var page in pages)
             page.Value.SetActive(page.Key == mode);
-        tabs[mode].SetChecked(true);
+        foreach (var b in modeButtons)
+            Highlight(b.Value, b.Key == mode);
+    }
+
+    // A button's sprites' own colours, for Highlight.
+    private readonly Dictionary<UIWidget, Color> ownColors = new();
+
+    /// <summary>A brown button in gold (rim gold, fill lighter), or back to its own colours.</summary>
+    private void Highlight(KAButton b, bool on)
+    {
+        foreach (UISprite w in b.GetComponentsInChildren<UISprite>(true))
+        {
+            if (!ownColors.TryGetValue(w, out Color own))
+                ownColors[w] = own = w.color;
+            w.color = !on ? own : w.name == "Backing" ? Gold : Color.Lerp(own, Gold, 0.45f);
+        }
     }
 
     // ------------------------------------------------------------------ per frame
@@ -358,7 +392,7 @@ internal sealed class StudioUi
 
         AddSection(content.transform, "Colours", 208, BuildColours);
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(content.transform, m.ToString(), 186, s => BuildMap(s, m));
+            AddSection(content.transform, m.ToString(), 154, s => BuildMap(s, m));
         LayoutSections();
         scroll.ResetPosition();
     }
@@ -517,15 +551,16 @@ internal sealed class StudioUi
     {
         Transform body = s.Body;
         s.Map = m;
-        // A 36 high button draws 62 high (the oval's rim): drawn from 2 below the header to 64, and 70 to 132.
-        s.Thumb = Thumb(body, "Thumb", -98, -67);
-        Button(body, "Change", 40, -33, 170, 36, "Change…", 19, () => Change(s, m));
-        s.Original = Button(body, "Original", 40, -101, 170, 36, "Use default", 19, () =>
+        // The ovals can't be shorter than their rims (61): scaled to 0.72 they draw 44 high, from 4 below the header
+        // to 48 and from 56 to 100; the image beside them, the path under them.
+        s.Thumb = Thumb(body, "Thumb", -98, -52);
+        Button(body, "Change", 40, -26, 170, 40, "Change…", 18, () => Change(s, m), scale: 0.72f);
+        s.Original = Button(body, "Original", 40, -78, 170, 40, "Use default", 18, () =>
         {
             DevScene.Painter?.Restore(m);
             s.Note = null;
-        });
-        s.Path = Label(body, "Path", 0, -158, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
+        }, scale: 0.72f);
+        s.Path = Label(body, "Path", 0, -126, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
     }
 
     /// <summary>Picks an image file for a map in the system's file chooser (starting in the Textures folder).</summary>
@@ -688,8 +723,8 @@ internal sealed class StudioUi
     private readonly Dictionary<string, GameObject> clipLists = new();
     private readonly Dictionary<string, KAToggleButton> categoryTabs = new();
     private readonly Dictionary<string, KAButton> clipButtons = new();
-    private readonly Dictionary<UIWidget, Color> clipColors = new(); // the buttons' sprites' own colours
     private Transform playPage;
+    private int builtClips; // how many clips the lists were made for
     private string category = "Idle", shownClip;
     private KAToggleButton loopToggle;
 
@@ -700,18 +735,25 @@ internal sealed class StudioUi
         for (int i = 0; i < Categories.Length; i++)
         {
             string c = Categories[i];
-            categoryTabs[c] = Tab(column, "Cat" + c, -112, 272 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
+            categoryTabs[c] = Tab(column, "Cat" + c, -112, InsetTop - 36 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
         }
         loopToggle = Toggle(page, "Loop", 0, -264, Width - 64, 50, "Loop", DevScene.Loop, on => DevScene.SetLoop(on));
         BuildClipLists();
         ShowCategory(category);
     }
 
-    /// <summary>One button per clip, in its category's column (the clips arrive with the dragon).</summary>
+    /// <summary>One button per clip, in its category's column (the clips arrive with the dragon; made again if they
+    /// change). Scaled to 0.7, a button draws 43 high: 50 apart.</summary>
     private void BuildClipLists()
     {
-        if (playPage == null || DevScene.Clips.Count == 0 || clipButtons.Count > 0)
+        if (playPage == null || DevScene.Clips.Count == 0 || DevScene.Clips.Count == builtClips)
             return;
+        foreach (GameObject list in clipLists.Values)
+            Object.Destroy(list);
+        clipLists.Clear();
+        clipButtons.Clear();
+        builtClips = DevScene.Clips.Count;
+        shownClip = null;
         foreach (string c in Categories)
             clipLists[c] = Child(playPage, "Clips" + c);
         var byCategory = DevScene.Clips.Select((clip, index) => (clip, index)).GroupBy(x => Category(x.clip));
@@ -720,11 +762,8 @@ internal sealed class StudioUi
             int row = 0;
             foreach (var (clip, index) in group.OrderBy(x => x.clip))
             {
-                KAButton b = Button(clipLists[group.Key].transform, "Clip" + clip, 50, 278 - row++ * 44, 196, 40, Pretty(clip), 20,
-                    () => DevScene.Play(DevScene.Pet, index));
-                clipButtons[clip] = b;
-                foreach (UIWidget w in b.GetComponentsInChildren<UISprite>(true))
-                    clipColors[w] = w.color;
+                clipButtons[clip] = Button(clipLists[group.Key].transform, "Clip" + clip, 50, InsetTop - 30 - row++ * 50, 196, 40,
+                    Pretty(clip), 17, () => DevScene.Play(DevScene.Pet, index), scale: 0.7f);
             }
         }
         ShowCategory(category);
@@ -747,10 +786,9 @@ internal sealed class StudioUi
         string clip = DevScene.Clip;
         if (clip == shownClip)
             return;
-        // The playing clip's button: gold rim, lighter fill.
+        // The playing clip's button in gold.
         foreach (var b in clipButtons)
-            foreach (UISprite w in b.Value.GetComponentsInChildren<UISprite>(true))
-                w.color = b.Key != clip ? clipColors[w] : w.name == "Backing" ? Gold : Color.Lerp(clipColors[w], Gold, 0.45f);
+            Highlight(b.Value, b.Key == clip);
         shownClip = clip;
         if (clipButtons.ContainsKey(clip)) // Space / Backspace: follow the clip to its category
             ShowCategory(Category(clip));
@@ -875,9 +913,16 @@ internal sealed class StudioUi
     }
 
     /// <summary>A brown oval button (Settings: Credits).</summary>
-    private KAButton Button(Transform parent, string name, float x, float y, int w, int h, string text, int fontSize, Action onClick)
+    private KAButton Button(Transform parent, string name, float x, float y, int w, int h, string text, int fontSize, Action onClick,
+                            float scale = 1)
     {
-        GameObject go = Copy(options, ButtonPath, parent, name, x, y, g => Fit(g, w, h, fontSize));
+        // Its ovals can't be drawn shorter than their rims (61 high), so a smaller button is a scaled one: the sizes
+        // here are as seen.
+        GameObject go = Copy(options, ButtonPath, parent, name, x, y, g =>
+        {
+            Fit(g, Mathf.RoundToInt(w / scale), Mathf.RoundToInt(h / scale), Mathf.RoundToInt(fontSize / scale));
+            g.transform.localScale = Vector3.one * scale;
+        });
         KAButton b = go.GetComponent<KAButton>();
         b.SetText(text);
         OnClick(go, onClick);

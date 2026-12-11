@@ -13,7 +13,8 @@ yet.
 A hidden launch option, `-dragonstudio` on the game's command line: the game starts as usual until its config, main
 bundle and startup data are ready (`ProductStartup.pIsReady`), and then, instead of the login screen, opens an empty
 scene with the adult Deadly Nadder (animation set Full, 41 clips, standing idle), three lights, a 1 m checker ground
-and an orbiting camera. Without the flag the plugin patches nothing for it and the game starts normally.
+and an orbiting camera. Kept cheap for a slow machine: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
+are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate). Without the flag the plugin patches nothing for it and the game starts normally.
 
 ```bash
 . /mnt/shared/SoDOff/env.sh
@@ -42,7 +43,8 @@ The mouse over the sidebar never reaches the dragon or the camera (nor does a pr
 
 ## The sidebar (`StudioUi.cs`)
 
-On the left: three mode tabs over a page, like Spore's editors. Everything in it is a copy of the game's own widgets
+The modes (Shape, Paint, Play) are buttons at the top centre of the screen, as in Spore's editors, on the Settings
+window's base and frame; the current one is gold. On the left, the mode's page. Everything in it is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
 base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
 (`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
@@ -61,10 +63,11 @@ settled their own state. The bone label and the help line along the bottom are t
     Textures folder) and **Use default** (greyed out while it's the default: going back to the game's own map isn't
     the same as changing to a copy of it), and under them its path, or "Default, in the dragon's bundle: <texture>".
 - **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
-  the playing one in gold; **Loop** off plays a clip once and goes back to the idle.
+  the playing one in gold (made again if the clips change); **Loop** off plays a clip once and goes back to the idle.
 
-Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the mode tabs have that side turned
-down); in NGUI 3, changing a widget's pivot moves it to stay in place, so position after setting the pivot; the
+Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the category tabs have that side
+turned down); the brown ovals can't be drawn shorter than their rims (61 units), so a small one is a scaled copy
+(`Button(..., scale:)`, sizes as seen); in NGUI 3, changing a widget's pivot moves it to stay in place, so position after setting the pivot; the
 Settings window's own script ticks its toggle rows (swap the tick's sprite); the UI camera shows 768 units from top to
 bottom whatever the window's size.
 
@@ -176,7 +179,8 @@ The way the store's 3D preview makes one (`KAUIStoreChoose3D.CreatePet`): the pe
 `SanctuaryPetItemData` loads the prefab bundle and the animation bundle through `RsResourceManager`. The game's
 `OnAllDownloaded` needs `SanctuaryManager.pInstance`, which only exists in game levels, so `StudioPetItemData`
 overrides it with the same steps (instantiate, hand over the animation bundles, `SanctuaryPet.Init`). Once the
-clips are in, the pet's own behaviours (AI, following the avatar, meters) are switched off and the Animation
+pet has loaded (`SanctuaryPet.mPetLoadDone`: the animation set's clips are added then; the prefab's own two, IdleSit
+and PhotoPose, are there before, which is too early with a cold cache), the pet's own behaviours (AI, following the avatar, meters) are switched off and the Animation
 component plays on its own.
 
 ## Layout

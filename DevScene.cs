@@ -161,10 +161,11 @@ internal static class DevScene
         RenderSettings.ambientGroundColor = new Color(0.25f, 0.23f, 0.2f);
         RenderSettings.fog = false;
 
-        Light key = AddLight(root, "Key light", new Vector3(50, -35, 0), new Color(1f, 0.95f, 0.88f), 1.1f);
-        key.shadows = LightShadows.Soft;
-        AddLight(root, "Fill light", new Vector3(25, 150, 0), new Color(0.7f, 0.78f, 1f), 0.45f);
-        AddLight(root, "Rim light", new Vector3(15, 80, 0), Color.white, 0.3f);
+        // Cheap on a slow machine (shadows and HDR halved the frame rate, 57 → 28 fps): no shadows, one per-pixel light
+        // (the key); fill and rim per vertex.
+        AddLight(root, "Key light", new Vector3(50, -35, 0), new Color(1f, 0.95f, 0.88f), 1.1f);
+        AddLight(root, "Fill light", new Vector3(25, 150, 0), new Color(0.7f, 0.78f, 1f), 0.45f).renderMode = LightRenderMode.ForceVertex;
+        AddLight(root, "Rim light", new Vector3(15, 80, 0), Color.white, 0.3f).renderMode = LightRenderMode.ForceVertex;
 
         GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane); // 10 x 10 m
         ground.name = "Ground";
@@ -172,7 +173,7 @@ internal static class DevScene
         ground.transform.localScale = new Vector3(6, 1, 6);
         DevScene.ground = ground.transform;
         Renderer groundRenderer = ground.GetComponent<Renderer>();
-        Shader shader = FindShader("Standard", "Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Unlit/Texture");
+        Shader shader = FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard", "Unlit/Texture");
         if (shader != null)
             groundRenderer.material = new Material(shader);
         Material material = groundRenderer.material;
@@ -190,6 +191,8 @@ internal static class DevScene
         cam.fieldOfView = 35;
         cam.nearClipPlane = 0.05f;
         cam.farClipPlane = 500;
+        cam.allowHDR = false;
+        cam.allowMSAA = false;
         cameraObject.AddComponent<AudioListener>();
         lastMouse = Input.mousePosition;
         PlaceCamera(cam);
@@ -269,9 +272,15 @@ internal static class DevScene
         if (item.Failed)
             yield break;
         SanctuaryPet pet = item.Pet;
-        // SanctuaryPet.Update applies the animation clips once their bundle assets are in, then plays the idle.
-        while (pet != null && pet.animation.GetClipCount() == 0)
+        // SanctuaryPet.Update adds the animation set's clips once their bundles are in, then sets mPetLoadDone. Wait
+        // for that, not just for clips: the prefab has two of its own (IdleSit, PhotoPose), and Present switches the
+        // pet's scripts off, so clips that haven't arrived by then never do (with a cold cache that's 39 of 41).
+        var loadDone = HarmonyLib.AccessTools.FieldRefAccess<SanctuaryPet, bool>("mPetLoadDone");
+        float giveUp = Time.realtimeSinceStartup + 30;
+        while (pet != null && !loadDone(pet) && Time.realtimeSinceStartup < giveUp)
             yield return null;
+        if (pet != null && !loadDone(pet))
+            Plugin.Log.LogWarning("dev scene: the animation set didn't finish loading in 30 s");
         if (pet == null)
             yield break;
         yield return null;
