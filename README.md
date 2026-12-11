@@ -3,8 +3,8 @@
 A dragon designer inside School of Dragons: paint a dragon's colours and resize its parts, species by species, with
 the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app.
 
-Status: **development boot** (build-order step 1 in `PLAN.md`). The editor itself isn't started yet. `PLAN.md` has
-the decisions, the architecture, what's known about the game's dragons, and the build order.
+Status: **development boot** and **bone scaling** in the dev scene (`PLAN.md` has the decisions, the architecture,
+what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game yet.
 
 ## Dev boot
 
@@ -22,10 +22,13 @@ cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by han
 
 | Input | |
 |---|---|
-| left or right drag | orbit (left will go to the editor's tools later) |
-| middle drag | pan |
-| wheel | zoom |
-| F | frame the dragon |
+| hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
+| click empty space | back to the animation |
+| drag a joint | out from the joint: bigger, in: smaller (a fifth of the screen height doubles it); the bone and everything attached |
+| Shift + drag a joint | only that bone's own skin: what's beyond keeps its size and place |
+| R / Ctrl+R | reset the joint under the mouse / every joint |
+| right drag, or left drag off the joints | orbit |
+| middle drag / wheel / F | pan / zoom / frame the dragon |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
 
 The scenario is `client-mods/SodDev/scenarios/dragon-studio.cs` (`// launch: -dragonstudio`, `// login: no`).
@@ -37,6 +40,24 @@ remembered login. Of those 15 s: 4 s before Unity's clock starts, plugins at 8 s
 the dev scene's own work 1.3 s (pet types, the Nadder bundle, its animations). The plugin logs these milestones on
 the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 10 cores gave 47 s, and the desktop's
 "Not Responding" dialog while Unity started).
+
+## Bone scaling (`BoneEditor.cs`)
+
+Every bone the mesh is weighted to (47 on the Nadder) is drawn over the dragon, faint while it animates. The design
+is two factors per bone, `scale` (the bone and its subtree, like the game's growth-stage bones) and `own` (its children
+get the inverse, uniform scale and position, so only the bone's own skin changes), saved after every change to
+`BepInEx/config/DragonStudio/<Species>.json` and loaded on every build, so hot reloads and restarts keep it.
+
+The animations key every joint's scale, so the pose is rebuilt every frame in the plugin's LateUpdate (after the
+legacy animation, before skinning): a transform value that differs from what we wrote last frame is what the
+animation wrote this frame (the base); one that doesn't is an unanimated bone, whose base stays. The base is blended
+towards the default pose (the prefab's own transforms), then the factors go on top. Hovering is a ray test against
+the skinned meshes baked in their current pose; joints are picked on screen (10 px). Drawing: GL quads in pixel space
+after the camera renders (`Hidden/Internal-Colored`, no depth test); labels and the help line: IMGUI.
+
+The plugin component has three hooks (`LateUpdateHook`, `GuiHook`, `PostRenderHook`) that every build plugs into
+(`Hooks.Set`), since a hot-reloaded build can't add MonoBehaviours. The hooks themselves only change with a restart.
+The game's own cursor is a UI widget whose manager isn't in the dev scene, so the scene shows the system cursor.
 
 ## How the dragon is made
 
@@ -55,8 +76,8 @@ component plays on its own.
   scene), `HotReload.Run`.
 - `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
-  Per-frame work runs as coroutines on the plugin component BepInEx loaded, since hot-reloaded builds can't add
-  MonoBehaviours.
+  Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
+- `BoneEditor.cs`: bone display, default pose on hover, drag to scale, the design file.
 - `PLAN.md`: the project brief.
 - `Directory.Build.props`: game, Unity and BepInEx references (shared settings, copied from the other mods);
-  `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI and physics.
+  `DragonStudio.csproj` adds the Unity modules for animation, bundles, audio, AI, physics and IMGUI.

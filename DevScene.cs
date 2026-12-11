@@ -15,12 +15,13 @@ namespace SoDMods.DragonStudio;
 /// one dragon, the adult Deadly Nadder, built the way the store's 3D preview builds one (KAUIStoreChoose3D.CreatePet:
 /// a stand-in RaisedPetData, the species' adult prefab and an animation set from the asset server, SanctuaryPet.Init).
 /// Everything lives under the root object "DragonStudio"; the dragon is "DragonStudio/Dragon" once it animates.
-/// Per-frame work runs as coroutines on the plugin's own component (hot-reloaded builds can't add MonoBehaviours).
+/// Per-frame work runs in the plugin's LateUpdate hook (<see cref="Hooks"/>): hot-reloaded builds can't add
+/// MonoBehaviours. Loading runs as a coroutine on the plugin component.
 /// </summary>
 internal static class DevScene
 {
     public const string SceneName = "DragonStudio", RootName = "DragonStudio";
-    private const string Species = "DeadlyNadder";
+    public const string Species = "DeadlyNadder";
     private const RaisedPetStage Stage = RaisedPetStage.ADULT;
     private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
 
@@ -30,6 +31,8 @@ internal static class DevScene
     public static bool IsOpen => SceneManager.GetSceneByName(SceneName).IsValid();
 
     public static SanctuaryPet Pet { get; private set; }
+    public static BoneEditor Editor { get; private set; }
+    private static Camera camera;
 
     /// <summary>Replaces the startup scene with the dev scene. Called once, by the dev boot.</summary>
     public static void Open()
@@ -44,8 +47,6 @@ internal static class DevScene
         if (startup != scene && startup.isLoaded)
             SceneManager.UnloadSceneAsync(startup);
         AvAvatar.SetActive(inActive: false);
-        UICursorManager.pVisibility = true;
-        KAUICursorManager.SetDefaultCursor("Arrow");
         Build();
     }
 
@@ -56,21 +57,88 @@ internal static class DevScene
         Scene scene = SceneManager.GetSceneByName(SceneName);
         SceneManager.SetActiveScene(scene);
         GameObject root = new(RootName);
-        Camera camera = BuildStage(root.transform);
-        Host.StartCoroutine(LoadDragon(root.transform, camera));
+        camera = BuildStage(root.transform);
+        // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
+        // lives in the startup and game scenes, not here, so show the system cursor.
+        Cursor.visible = true;
+        Hooks.Set(Tick, OnGui, OnPostRender);
+        Host.StartCoroutine(LoadDragon(root.transform));
         return "dev scene built";
     }
 
-    /// <summary>Stops our coroutines and destroys what the previous build made.</summary>
+    /// <summary>Stops our coroutines and hooks and destroys what the previous build made.</summary>
     public static void Teardown()
     {
         Host.StopAllCoroutines();
+        Hooks.Clear();
         Scene scene = SceneManager.GetSceneByName(SceneName);
         if (!scene.IsValid())
             return;
         foreach (GameObject go in scene.GetRootGameObjects())
             Object.Destroy(go);
         Pet = null;
+        Editor = null;
+    }
+
+    // ------------------------------------------------------------------ per frame
+
+    private static string lastError;
+
+    /// <summary>LateUpdate: after the animation, before skinning. The editor poses the bones, then the camera moves.</summary>
+    private static void Tick()
+    {
+        try
+        {
+            if (camera == null)
+                return;
+            Editor?.Tick(camera);
+            if (Input.GetKeyDown(KeyCode.F))
+                Frame();
+            if (Input.GetKeyDown(KeyCode.Space))
+                Play(Pet, ClipIndex + 1);
+            if (Input.GetKeyDown(KeyCode.Backspace))
+                Play(Pet, ClipIndex - 1);
+            UpdateCamera(leftDragOrbits: Editor == null || !Editor.OwnsLeftButton);
+        }
+        catch (Exception e)
+        {
+            Report(e);
+        }
+    }
+
+    private static void OnGui()
+    {
+        try
+        {
+            Editor?.OnGui(camera);
+        }
+        catch (Exception e)
+        {
+            Report(e);
+        }
+    }
+
+    private static void OnPostRender(Camera rendering)
+    {
+        try
+        {
+            if (rendering == camera)
+                Editor?.Draw(camera);
+        }
+        catch (Exception e)
+        {
+            Report(e);
+        }
+    }
+
+    /// <summary>Logs an exception from the per-frame code once (not every frame).</summary>
+    private static void Report(Exception e)
+    {
+        string text = e.ToString();
+        if (text == lastError)
+            return;
+        lastError = text;
+        Plugin.Log.LogError("dev scene: " + text);
     }
 
     // ------------------------------------------------------------------ stage
@@ -105,15 +173,16 @@ internal static class DevScene
 
         GameObject cameraObject = new("Camera") { tag = "MainCamera" };
         cameraObject.transform.SetParent(root, false);
-        Camera camera = cameraObject.AddComponent<Camera>();
-        camera.clearFlags = CameraClearFlags.SolidColor;
-        camera.backgroundColor = new Color(0.19f, 0.21f, 0.25f);
-        camera.fieldOfView = 35;
-        camera.nearClipPlane = 0.05f;
-        camera.farClipPlane = 500;
+        Camera cam = cameraObject.AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0.19f, 0.21f, 0.25f);
+        cam.fieldOfView = 35;
+        cam.nearClipPlane = 0.05f;
+        cam.farClipPlane = 500;
         cameraObject.AddComponent<AudioListener>();
-        Host.StartCoroutine(Orbit(camera));
-        return camera;
+        lastMouse = Input.mousePosition;
+        PlaceCamera(cam);
+        return cam;
     }
 
     private static Light AddLight(Transform root, string name, Vector3 euler, Color color, float intensity)
@@ -128,7 +197,7 @@ internal static class DevScene
         return light;
     }
 
-    private static Shader FindShader(params string[] names) =>
+    internal static Shader FindShader(params string[] names) =>
         names.Select(Shader.Find).FirstOrDefault(s => s != null && s.isSupported);
 
     private static Texture2D Checker()
@@ -142,7 +211,7 @@ internal static class DevScene
 
     // ------------------------------------------------------------------ dragon
 
-    private static IEnumerator LoadDragon(Transform root, Camera camera)
+    private static IEnumerator LoadDragon(Transform root)
     {
         // Pet types (SanctuaryData) come from a data bundle that the hub's SanctuaryManager or the profile screen
         // would load; load it the same way when it isn't there yet. (Their code default, PfSanctuaryData, isn't on
@@ -198,9 +267,11 @@ internal static class DevScene
 
         Present(pet, root);
         Pet = pet;
+        Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
         Timeline.Mark("Nadder animating");
-        Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips) ready; " + Timeline.Summary());
-        Frame(camera);
+        Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
+                           $"{Editor.JointCount} bones) ready; " + Timeline.Summary());
+        Frame();
     }
 
     /// <summary>What the store's preview does with a fresh pet (KAUIStoreChoose3D.SetPet), then the pet's own game
@@ -248,10 +319,11 @@ internal static class DevScene
 
     private static Vector3 pivot = new(0, 1.5f, 0);
     private static float yaw = 215, pitch = 12, distance = 14;
+    private static Vector3 lastMouse;
 
     /// <summary>Aims the camera at the dragon: the bounds of its skeleton in the current pose (a skinned mesh's own
     /// bounds are fixed and sized for every animation, 14 m for the Nadder).</summary>
-    private static void Frame(Camera camera)
+    private static void Frame()
     {
         if (Pet == null || camera == null)
             return;
@@ -268,39 +340,32 @@ internal static class DevScene
         distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.1f;
     }
 
-    /// <summary>Mouse orbit: drag (left or right button) turns, middle-drag pans, the wheel zooms, F frames the
-    /// dragon. Space / Backspace: next / previous animation.</summary>
-    private static IEnumerator Orbit(Camera camera)
+    /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the
+    /// wheel zooms. F frames the dragon; Space / Backspace: next / previous animation.</summary>
+    private static void UpdateCamera(bool leftDragOrbits)
     {
-        Vector3 lastMouse = Input.mousePosition;
-        while (camera != null)
+        Vector3 mouse = Input.mousePosition, delta = mouse - lastMouse;
+        lastMouse = mouse;
+        if ((leftDragOrbits && Input.GetMouseButton(0)) || Input.GetMouseButton(1))
         {
-            Vector3 mouse = Input.mousePosition, delta = mouse - lastMouse;
-            lastMouse = mouse;
-            if (Input.GetMouseButton(0) || Input.GetMouseButton(1))
-            {
-                yaw += delta.x * 0.3f;
-                pitch = Mathf.Clamp(pitch - delta.y * 0.3f, -15, 85);
-            }
-            if (Input.GetMouseButton(2))
-            {
-                float speed = distance * 0.0016f;
-                pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
-            }
-            float wheel = Input.mouseScrollDelta.y;
-            if (wheel != 0)
-                distance = Mathf.Clamp(distance * Mathf.Pow(0.88f, wheel), 1, 80);
-            if (Input.GetKeyDown(KeyCode.F))
-                Frame(camera);
-            if (Input.GetKeyDown(KeyCode.Space))
-                Play(Pet, ClipIndex + 1);
-            if (Input.GetKeyDown(KeyCode.Backspace))
-                Play(Pet, ClipIndex - 1);
-
-            Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
-            camera.transform.SetPositionAndRotation(pivot - rotation * Vector3.forward * distance, rotation);
-            yield return null;
+            yaw += delta.x * 0.3f;
+            pitch = Mathf.Clamp(pitch - delta.y * 0.3f, -15, 85);
         }
+        if (Input.GetMouseButton(2))
+        {
+            float speed = distance * 0.0016f;
+            pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
+        }
+        float wheel = Input.mouseScrollDelta.y;
+        if (wheel != 0)
+            distance = Mathf.Clamp(distance * Mathf.Pow(0.88f, wheel), 1, 80);
+        PlaceCamera(camera);
+    }
+
+    private static void PlaceCamera(Camera cam)
+    {
+        Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
+        cam.transform.SetPositionAndRotation(pivot - rotation * Vector3.forward * distance, rotation);
     }
 
     // ------------------------------------------------------------------ timing

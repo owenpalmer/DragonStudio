@@ -1,12 +1,15 @@
+using System;
 using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
+using UnityEngine;
 
 namespace SoDMods.DragonStudio;
 
 /// <summary>
 /// DragonStudio: a dragon designer inside School of Dragons (paint colours, resize parts, per species).
-/// So far: the development boot (<see cref="DevBoot"/>, <see cref="DevScene"/>). See PLAN.md for the milestones.
+/// So far: the development boot (<see cref="DevBoot"/>, <see cref="DevScene"/>) and bone scaling
+/// (<see cref="BoneEditor"/>). See PLAN.md for the milestones.
 /// </summary>
 [BepInPlugin(Guid, Name, Version)]
 public class Plugin : BaseUnityPlugin
@@ -18,12 +21,28 @@ public class Plugin : BaseUnityPlugin
     /// <summary>The plugin's log; a hot-reloaded build (whose statics start empty) gets its own source.</summary>
     internal static ManualLogSource Log => log ??= BepInEx.Logging.Logger.CreateLogSource(Name);
 
+    // Per-frame hooks. A hot-reloaded build can't add MonoBehaviours (Unity finds scripts by assembly and class name),
+    // so it plugs its code into the installed build's component through these fields (see Hooks).
+    public static Action LateUpdateHook, GuiHook;
+    public static Action<Camera> PostRenderHook;
+
     private void Awake()
     {
         log = Logger;
         if (DevBoot.Requested)
             DevScene.Timeline.Mark("plugin loaded");
+        Camera.onPostRender += OnPostRender;
         Patches.Install();
+    }
+
+    private void LateUpdate() => LateUpdateHook?.Invoke(); // after the animations, before skinning
+
+    private void OnGUI() => GuiHook?.Invoke();
+
+    private void OnPostRender(Camera camera)
+    {
+        if (isActiveAndEnabled)
+            PostRenderHook?.Invoke(camera);
     }
 
     // Runtime switch hooks, called by the Mods tab (ModSettings): off undoes everything, on installs it again.
@@ -37,6 +56,29 @@ public class Plugin : BaseUnityPlugin
     {
         enabled = true;
         Patches.Install();
+    }
+}
+
+/// <summary>Sets the installed build's hooks (<see cref="Plugin.LateUpdateHook"/> ...) from any build.</summary>
+internal static class Hooks
+{
+    public static void Set(Action lateUpdate, Action gui, Action<Camera> postRender)
+    {
+        Set(nameof(Plugin.LateUpdateHook), lateUpdate);
+        Set(nameof(Plugin.GuiHook), gui);
+        Set(nameof(Plugin.PostRenderHook), postRender);
+    }
+
+    public static void Clear() => Set(null, null, null);
+
+    private static void Set(string name, object value)
+    {
+        MonoBehaviour host = BepInEx.Bootstrap.Chainloader.PluginInfos[Plugin.Guid].Instance;
+        var field = host.GetType().GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        if (field != null)
+            field.SetValue(null, value);
+        else if (value != null)
+            Plugin.Log.LogWarning($"the installed DragonStudio has no {name}: `sod restart` installs this build");
     }
 }
 

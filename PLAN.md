@@ -13,6 +13,9 @@ order. Keep it current as things get decided or found.
 - **Dragon by dragon**, and **the user picks which parts of the mesh make up each part** (head, horns, crest,
   belly, wing membrane, …). Automatic guesses (bone weights, mesh islands) can be a starting point for a selection,
   never the authority.
+- **Bones before vertices** (2026-12-10): start with scaling bones, Spore / Tiny Glade style: every bone shown, drag a
+  joint's arrows to scale it, the dragon in its default pose while the mouse is on it and back to its idle after a
+  click on empty space. Hand-picked vertex parts come after.
 - Gameplay idea for later: an **expansion pack** where the player finds a **new species as an egg** and, at
   hatching, customizes what that species looks like.
 - Why not Spore as the interface: every feature needed reverse engineering a 2008 binary, and its output (a
@@ -90,7 +93,10 @@ One plugin, three layers.
   (`SanctuaryData`) come from `RS_DATA/PfSanctuaryDataDO.unity3d`, asset `PfSanctuaryDataDO` (the code default
   `PfSanctuaryData` isn't on the server; scenes set the DO one). `SanctuaryPetItemData.OnAllDownloaded` needs
   `SanctuaryManager.pInstance` (hub levels only), hence `StudioPetItemData`. The adult Nadder is
-  `RS_SHARED/DWDeadlyNadderDO.unity3d/PfDWDeadlyNadder`: `DeadlyNadderMesh` plus a default `Saddle` renderer.
+  `RS_SHARED/DWDeadlyNadderDO.unity3d/PfDWDeadlyNadder`: `DeadlyNadderMesh` (3298 vertices, readable, 48 bones of
+  which 47 carry weight; `AvatarConstraint_J` is the rider's mount point) plus an empty `Saddle` renderer (no mesh
+  until a saddle accessory fills it). The prefab's own transforms are the rig's bind pose (wings spread, tail
+  straight, jaw open, tongue out): the editor's default pose.
   Its skinned mesh's bounds are fixed at about 14 m (sized for every animation); frame on the bones instead.
 - **Animations**: the legacy `Animation` component. Sets Basic (store), Player (your pet in most levels), Full
   (41 clips: idles `IdleStand` 14.6 s, `IdleSit` (the species' `_AnimNameIdle`), `IdleHappy`, `IdleSad`,
@@ -131,9 +137,12 @@ One plugin, three layers.
 
 1. **Dev boot** (done 2026-12-10): `-dragonstudio`, the one-dragon scene (Nadder), orbit camera, animations
    playing; scenario `dragon-studio`; 15 s from process start to the animating Nadder.
-2. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
-   the Nadder's species map. The user does the selecting.
-3. **Part scaling**: sliders per part, bones or mesh as above, animations still playing.
+2. **Bone scaling** (first version 2026-12-10, `BoneEditor.cs`): all weighted bones drawn, default pose on hover,
+   drag a joint to scale it (with its subtree, or Shift: its own skin only), reapplied after the animation every
+   frame, saved per species. Next: try it, then decide limits, mirroring left/right, and which bones a player sees.
+3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
+   the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
+   bones or mesh as above, animations still playing.
 4. **Colour regions**: regions with chosen colours, replacing the three-colour tint.
 5. **In the game**: apply designs where the game builds dragons; save to the pet; open the editor from the stables.
 6. More species, one at a time. Later: brush painting, hatching flow, expansion-pack species.
