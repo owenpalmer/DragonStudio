@@ -184,7 +184,8 @@ Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-
 by the mouse (the sidebar shows the selected bone). The wheel zooms only off the bones. Outside Shape mode the editor draws and
 handles nothing, and the design still applies.
 
-**Feet on the ground:** with any bone shaped, each frame poses the dragon twice, without the design and with it,
+**Feet on the ground:** with any bone shaped or control sized, each frame poses the dragon twice, without the design
+(lengths, radii, control sizes) and with it,
 and finds the lowest point of the legs' skin both times (the vertices weighted mostly to a bone named `Leg...` or one
 below it: 520 on the Nadder, skinned by hand from the bone matrices and bind poses). The ground plane moves by the
 difference, so longer legs lower the ground instead of lifting the dragon, and the camera keeps its framing. The dragon

@@ -564,8 +564,8 @@ internal sealed class BoneEditor : IDisposable
             HandleMouse(camera);
     }
 
-    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → lengths. With a
-    /// design, the pose is written once without the lengths first, to see where the feet would be.</summary>
+    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → the design (control
+    /// sizes, lengths). With a design, the pose is written once without it first, to see where the feet would be.</summary>
     private void ApplyPose()
     {
         float k = Mathf.SmoothStep(0, 1, pose);
@@ -592,26 +592,26 @@ internal sealed class BoneEditor : IDisposable
         {
             if (changed)
             {
-                Write(1, lengths: false);
+                Write(1, design: false);
                 float restNatural = LowestFoot(restBind);
-                Write(1, lengths: true);
+                Write(1, design: true);
                 restShift = LowestFoot(shapedBind) - restNatural;
             }
-            Write(k, lengths: false);
+            Write(k, design: false);
             float natural = LowestFoot(restBind);
-            Write(k, lengths: true);
+            Write(k, design: true);
             SmoothBob(LowestFoot(shapedBind) - natural - restShift);
         }
         else
         {
-            Write(k, lengths: true);
+            Write(k, design: true);
             restShift = 0;
             SmoothBob(0);
         }
         GroundShift = restShift + bob2;
     }
 
-    private void Write(float k, bool lengths)
+    private void Write(float k, bool design)
     {
         foreach (Bone b in bones)
         {
@@ -623,6 +623,8 @@ internal sealed class BoneEditor : IDisposable
             b.T.localScale = b.WroteScale;
             b.Wrote = true;
         }
+        if (!design)
+            return;
         // A control scales its whole branch (parents first; a nested one multiplies on top of its parent's).
         foreach (Control c in controls)
             if (c.Applies)
@@ -630,8 +632,6 @@ internal sealed class BoneEditor : IDisposable
                 c.B.WroteScale *= c.Size;
                 c.B.T.localScale = c.B.WroteScale;
             }
-        if (!lengths)
-            return;
         // Parents' bones come first (segments are in hierarchy order), so each length works on the moved joints.
         foreach (Segment s in segments)
         {
