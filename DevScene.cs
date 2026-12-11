@@ -64,11 +64,31 @@ internal static class DevScene
         // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
         // lives in the startup and game scenes, not here, so show the system cursor.
         Cursor.visible = true;
+        Lighten();
         Hooks.Set(Tick, null, OnPostRender); // labels and help: the sidebar (NGUI)
         Host.StartCoroutine(LoadDragon(root.transform));
         Ui = new StudioUi();
         Host.StartCoroutine(Ui.Load()); // its objects are a root of this scene too
         return "dev scene built";
+    }
+
+    /// <summary>Less work per second, for a slow, hot laptop (measured on one: an Iris Xe, under Wine):
+    /// <list type="bullet">
+    /// <item>No physics steps. Nothing here falls or collides, but each 20 ms step cost 3 to 8 ms (Wine's thread
+    /// synchronisation is slow), and a long frame makes Unity run more steps to catch up, which makes it longer: frames
+    /// of 50 to 70 ms. Raycasts (NGUI finds the widget under the mouse with them) still see colliders where they are
+    /// now, with the transforms synced before each query.</item>
+    /// <item>30 frames a second. At 60 the laptop ran at 90+ °C and its firmware dropped every core to 200 MHz for
+    /// 3 to 4 s about every 12 s (the whole desktop crawls then); at 30 the game takes 68% of a core instead of 112%
+    /// and that stopped.</item>
+    /// </list>
+    /// The dev boot replaces the game's session, so nothing needs these back.</summary>
+    private static void Lighten()
+    {
+        Physics.autoSimulation = false;
+        Physics.autoSyncTransforms = true;
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 30;
     }
 
     /// <summary>Stops our coroutines and hooks and destroys what the previous build made.</summary>

@@ -13,8 +13,12 @@ yet.
 A hidden launch option, `-dragonstudio` on the game's command line: the game starts as usual until its config, main
 bundle and startup data are ready (`ProductStartup.pIsReady`), and then, instead of the login screen, opens an empty
 scene with the adult Deadly Nadder (animation set Full, 41 clips, standing idle), three lights, a 1 m checker ground
-and an orbiting camera. Kept cheap for a slow machine: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
-are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate). Without the flag the plugin patches nothing for it and the game starts normally.
+and an orbiting camera. Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
+are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate); no
+physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
+raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
+dropped every core to 200 MHz for seconds at a time, about every 12 s). The sidebar makes its strings only when they
+change, and the hover test bakes the skin only near the bones, at most every 0.1 s while the mouse is still. Without the flag the plugin patches nothing for it and the game starts normally.
 
 ```bash
 . /mnt/shared/SoDOff/env.sh

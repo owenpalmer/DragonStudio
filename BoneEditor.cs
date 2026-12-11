@@ -70,6 +70,10 @@ internal sealed class BoneEditor : IDisposable
     private readonly SkinnedMeshRenderer body;
     private readonly int[][] triangles;
     private readonly Mesh baked = new();
+    private readonly List<Vector3> bakedVertices = new(); // filled again each test, no garbage
+    private Vector2 lastHitMouse = new(-1, -1);
+    private float lastHitTime;
+    private bool lastHit;
     private Mesh skinMesh;                           // our copy of the body mesh
     private Transform[] skinBones = new Transform[0]; // its bones: the original ones, then the extra entries
     private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
@@ -719,19 +723,50 @@ internal sealed class BoneEditor : IDisposable
         return Vector2.Distance(p, a + ab * t);
     }
 
-    /// <summary>Is the mouse over the dragon's skin, as posed now? (The skinned meshes baked, and a ray test.)</summary>
+    /// <summary>Is the mouse over the dragon's skin, as posed now? (The skinned meshes baked, and a ray test.) A bake
+    /// is about 2 ms on a slow machine, so: none when the mouse is well away from the bones on screen, and while the
+    /// mouse stays still, one every 0.1 s (the last answer in between).</summary>
     private bool HitDragon(Camera camera, Vector2 mouse)
     {
-        if (mouse.x < 0 || mouse.y < 0 || mouse.x > Screen.width || mouse.y > Screen.height)
-            return false;
-        Ray ray = camera.ScreenPointToRay(mouse);
+        if (mouse.x < 0 || mouse.y < 0 || mouse.x > Screen.width || mouse.y > Screen.height || !NearBones(mouse))
+            return lastHit = false;
+        if (mouse == lastHitMouse && Time.unscaledTime < lastHitTime + 0.1f)
+            return lastHit;
+        lastHitMouse = mouse;
+        lastHitTime = Time.unscaledTime;
+        return lastHit = RayHitsSkin(camera.ScreenPointToRay(mouse));
+    }
+
+    /// <summary>Within the bones' box on screen, grown by a fifth of its size (the skin, spikes and wing membranes
+    /// reach out past the bones)?</summary>
+    private bool NearBones(Vector2 mouse)
+    {
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        foreach (Segment s in segments)
+        {
+            if (s.Start.z <= 0 || s.End.z <= 0)
+                continue;
+            x0 = Mathf.Min(x0, Mathf.Min(s.Start.x, s.End.x));
+            x1 = Mathf.Max(x1, Mathf.Max(s.Start.x, s.End.x));
+            y0 = Mathf.Min(y0, Mathf.Min(s.Start.y, s.End.y));
+            y1 = Mathf.Max(y1, Mathf.Max(s.Start.y, s.End.y));
+        }
+        if (x0 > x1)
+            return true; // nothing projected: test the skin
+        float margin = Mathf.Max(x1 - x0, y1 - y0) * 0.2f + 20 * Px;
+        return mouse.x >= x0 - margin && mouse.x <= x1 + margin && mouse.y >= y0 - margin && mouse.y <= y1 + margin;
+    }
+
+    private bool RayHitsSkin(Ray ray)
+    {
         for (int s = 0; s < skins.Length; s++)
         {
             SkinnedMeshRenderer skin = skins[s];
             if (!skin.enabled || !skin.gameObject.activeInHierarchy || triangles[s].Length == 0)
                 continue;
             skin.BakeMesh(baked, true);
-            Vector3[] v = baked.vertices;
+            baked.GetVertices(bakedVertices);
+            List<Vector3> v = bakedVertices;
             Matrix4x4 toLocal = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one).inverse;
             Vector3 o = toLocal.MultiplyPoint3x4(ray.origin), dir = toLocal.MultiplyVector(ray.direction);
             int[] tri = triangles[s];

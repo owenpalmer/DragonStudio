@@ -173,14 +173,15 @@ internal sealed class StudioUi
             helpBack.width = wide + 8;
             helpText.width = wide - 40;
         }
-        string help = Mode switch
+        const string camera = "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
+        string help = Mode switch // constants: no new string per frame
         {
             StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length  ·  " +
-                                "scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  ",
-            StudioMode.Paint => "drag on the palette: the slot's colour  ·  wheel on the panel: scroll  ·  click a header: open / close  ·  ",
-            _ => "Space / Backspace: next / previous animation  ·  ",
-        } + "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
-        if (help != shownHelp)
+                                "scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
+            StudioMode.Paint => "drag on the palette: the slot's colour  ·  wheel on the panel: scroll  ·  click a header: open / close  ·  " + camera,
+            _ => "Space / Backspace: next / previous animation  ·  " + camera,
+        };
+        if (!ReferenceEquals(help, shownHelp))
         {
             shownHelp = help;
             SetText(helpText, help);
@@ -289,21 +290,26 @@ internal sealed class StudioUi
             "Scroll on a bone: its radius\nR: reset bone   M: mirror", Faint);
     }
 
-    private string shownBone;
+    private (bool, string, float, float, bool) shownBone;
+    private bool boneShown;
 
     private void RefreshShape()
     {
         BoneEditor editor = DevScene.Editor;
         if (editor == null)
             return;
-        string title = editor.HasSelection ? editor.SelectedLabel : "Click a bone";
-        string info = editor.HasSelection
-            ? $"length ×{F(editor.SelectedLength)}    radius ×{F(editor.SelectedRadius)}" +
-              (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : "")
-            : "to pick it here";
-        if (title + info != shownBone)
+        // Strings only when something changed (garbage every frame means more frequent collections, which stall).
+        var now = (editor.HasSelection, editor.SelectedLabel, editor.SelectedLength, editor.SelectedRadius,
+                   editor.Mirror && editor.SelectedHasTwin);
+        if (!shownBone.Equals(now) || !boneShown)
         {
-            shownBone = title + info;
+            shownBone = now;
+            boneShown = true;
+            string title = editor.HasSelection ? editor.SelectedLabel : "Click a bone";
+            string info = editor.HasSelection
+                ? $"length ×{F(editor.SelectedLength)}    radius ×{F(editor.SelectedRadius)}" +
+                  (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : "")
+                : "to pick it here";
             SetText(boneTitle, title);
             SetText(boneInfo, info);
             resetBone.SetDisabled(!editor.HasSelection);
@@ -332,6 +338,9 @@ internal sealed class StudioUi
         // A map's section: its thumbnail, file path and Use default; Note: what's going on (in the header's summary).
         public Map? Map;
         public UITexture Thumb;
+        // What its labels were last made for (they're made again only when one of these changes).
+        public bool Shown, ShownReplaced;
+        public string ShownFile, ShownNote;
         public UILabel Path;
         public KAButton Original;
         public string Note;
@@ -625,6 +634,9 @@ internal sealed class StudioUi
                 s.Thumb.mainTexture = t;
             bool replaced = painter.IsReplaced(m);
             string file = painter.ReplacedFile(m);
+            if (s.Shown && s.ShownReplaced == replaced && s.ShownFile == file && ReferenceEquals(s.ShownNote, s.Note))
+                continue; // strings only when something changed
+            (s.Shown, s.ShownReplaced, s.ShownFile, s.ShownNote) = (true, replaced, file, s.Note);
             Show(s.Path, replaced ? WrapPath(FileDialog.ToUnix(file) ?? file, 40) : "Default, in the dragon's bundle: " + painter.OriginalName(m));
             Show(s.Summary, s.Note ?? (replaced ? System.IO.Path.GetFileName(file) : "default"));
             if ((s.Original.GetState() == KAUIState.DISABLED) == replaced)
