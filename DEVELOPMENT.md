@@ -266,8 +266,8 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "length", "mirrored", "keepsAngle", "twin" }` per part, relative to the bone (`length` only
-  when it isn't 1, `mirrored` and `keepsAngle` only when true: a file from before there was a choice loads its parts
+  "rotation", "size", "length", "mirrored", "keepsAngle", "otherSide", "twin" }` per part, relative to the bone
+  (`length` only when it isn't 1, `mirrored`, `keepsAngle` and `otherSide` only when true: a file from before there was a choice loads its parts
   pointing along the skin, as they were placed); `twin` is the other's index in the list (written after every
   change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
@@ -302,6 +302,16 @@ animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code ne
   original now`) and its move under its parent (in the part's space), not its scale (the part has a size of its
   own, so a Wings control at ×0.5 leaves an added wing alone). Measured during FlyForward with wings placed over the
   originals: the copied bones point the same way to 0.00°.
+- **Moves with the other side** (per part, Selected part; `PartRig.OtherSide`): each bone takes its original's
+  twin's pose, mirrored. The twin's turn from rest is put in the dragon's root space (`parent's rest × local ×
+  inverse(rest)`), reflected across x = 0 (a quaternion's mirror image: `(x, -y, -z, w)`), and put on this side's
+  rest (`inverse(parent's rest) × reflected × rest`); its place under its parent the same way. All rest rotations
+  from the prefab (`RigBone.Rest`, `ParentRest`, `OtherRest`, `OtherParentRest`). Fed the twin at rest it gives the
+  bone's own rest: 0.00° on every leg bone, places within 0.0045 (the Nadder's rest isn't quite symmetric: its left
+  knee is at x −0.413, the right at +0.425). A walk's legs are half a step apart, so legs added in front step with
+  the opposite back legs, a trot (measured on Walk: the front-left foot's swing matches the back-right's at each
+  eighth of the cycle, where with its own side it matched the back-left's); where both legs move together (jumps,
+  landings) they still do, which a time offset wouldn't give. Middle bones (a tail's) have no twin: their own pose.
 - **Look**: the dragon's own materials (its instances, per submesh, so the paint applies); lit or selected, an
   additive glow material is added after them (a renderer with more materials than submeshes draws the last submesh
   again with the extra one). `updateWhenOffscreen`: bounds follow the animation.

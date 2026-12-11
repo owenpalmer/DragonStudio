@@ -200,6 +200,17 @@ internal sealed class BoneShape
                 (r.Pos, r.Rot, r.Scale) = (t.localPosition, t.localRotation, t.localScale);
             r.Offset = r.Rot * Quaternion.Inverse(t.localRotation);
             r.SourcePos = t.localPosition;
+            // For moving with the other side: this bone's and its twin's rest rotations (and their parents').
+            Quaternion toRootRotation = Quaternion.Inverse(prefab.rotation);
+            Quaternion Rest(Transform x) => x != null ? toRootRotation * x.rotation : Quaternion.identity;
+            r.Rest = Rest(t);
+            r.ParentRest = Rest(t.parent);
+            if (OtherSide(t.name) is { } otherName && Find(prefab, otherName) is { } other)
+            {
+                r.Other = otherName;
+                r.OtherRest = Rest(other);
+                r.OtherParentRest = Rest(other.parent);
+            }
             Matrix4x4 local = Matrix4x4.TRS(r.Pos, r.Rot, r.Scale);
             world[i] = r.Parent < 0 ? local : world[r.Parent] * local;
             rigBones[i] = r;
@@ -318,6 +329,10 @@ internal struct RigBone
     public Quaternion Offset; // its rest rotation × the inverse of its original's rest rotation
     public Vector3 SourcePos; // its original's rest position (under its parent)
     public Matrix4x4 ParentToPart; // the cut bone's: from its original's parent's space to the part's
+    // Moving with the other side (PartRig.OtherSide): its original's twin (null: a middle bone), and the rest
+    // rotations, in the dragon's root space, of the original, the twin and their parents.
+    public string Other;
+    public Quaternion Rest, ParentRest, OtherRest, OtherParentRest;
 }
 
 /// <summary>A part's skeleton in the scene, following the dragon's bones it was copied from: the bones under the cut
@@ -328,7 +343,13 @@ internal sealed class PartRig
 {
     private readonly Transform[] bones;   // the copies
     private readonly Transform[] sources; // the dragon's own (null: it has none of that name)
+    private readonly Transform[] others;  // their twins on the other side (null: a middle bone)
     private readonly RigBone[] rig;
+
+    /// <summary>Moves with the other side: each bone takes its original's twin's pose, mirrored across the dragon's
+    /// middle. A walk's legs are half a step apart, so legs added in front step with the opposite back legs (a trot);
+    /// where both sides move together (a jump, a landing) they still do.</summary>
+    public bool OtherSide { get; set; }
 
     /// <summary>The part's skin on <paramref name="go"/> (which is its base bone), with the dragon's own materials,
     /// and copies of the shape's bones under it, following the dragon's bones of the same names.</summary>
@@ -352,15 +373,32 @@ internal sealed class PartRig
         r.updateWhenOffscreen = true; // its bounds follow the animation (a few hundred vertices)
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.sharedMaterials = shape.Submeshes.Select(s => s < dragonMaterials.Length ? dragonMaterials[s] : dragonMaterials.LastOrDefault()).ToArray();
-        return new PartRig(copies, rig.Select(b => source(b.Name)).ToArray(), rig);
+        return new PartRig(copies, rig.Select(b => source(b.Name)).ToArray(), rig.Select(b => b.Other != null ? source(b.Other) : null).ToArray(), rig);
     }
 
-    private PartRig(Transform[] bones, Transform[] sources, RigBone[] rig)
+    private PartRig(Transform[] bones, Transform[] sources, Transform[] others, RigBone[] rig)
     {
         this.bones = bones;
         this.sources = sources;
+        this.others = others;
         this.rig = rig;
     }
+
+    /// <summary>The pose bone <paramref name="i"/>'s original would have under its parent if the dragon were
+    /// mirrored (its twin's now, reflected): the twin's turn from rest, in the dragon's root space, reflected across
+    /// its x = 0 and put on this side's rest; the same for its place under its parent. At rest it's the original's
+    /// own rest pose.</summary>
+    private void Mirrored(int i, Transform other, out Quaternion rotation, out Vector3 position)
+    {
+        RigBone b = rig[i];
+        Quaternion turn = b.OtherParentRest * other.localRotation * Quaternion.Inverse(b.OtherRest);
+        rotation = Quaternion.Inverse(b.ParentRest) * Reflect(turn) * b.Rest;
+        Vector3 offset = b.OtherParentRest * other.localPosition;
+        position = Quaternion.Inverse(b.ParentRest) * new Vector3(-offset.x, offset.y, offset.z);
+    }
+
+    /// <summary>A rotation's mirror image across the plane x = 0.</summary>
+    private static Quaternion Reflect(Quaternion q) => new(q.x, -q.y, -q.z, q.w);
 
     /// <summary>Each copied bone posed as its original is now (after the animation and the design's pose).</summary>
     public void Animate()
@@ -370,16 +408,23 @@ internal sealed class PartRig
             Transform source = sources[i], bone = bones[i];
             if (source == null || bone == null)
                 continue;
+            Quaternion rotation = source.localRotation;
+            Vector3 position = source.localPosition, scale = source.localScale;
+            if (OtherSide && others[i] is { } other)
+            {
+                Mirrored(i, other, out rotation, out position);
+                scale = other.localScale;
+            }
             if (i == 0)
             {
-                bone.localRotation = rig[0].Offset * source.localRotation;
-                bone.localPosition = rig[0].Pos + rig[0].ParentToPart.MultiplyVector(source.localPosition - rig[0].SourcePos);
+                bone.localRotation = rig[0].Offset * rotation;
+                bone.localPosition = rig[0].Pos + rig[0].ParentToPart.MultiplyVector(position - rig[0].SourcePos);
             }
             else
             {
-                bone.localRotation = source.localRotation;
-                bone.localPosition = source.localPosition;
-                bone.localScale = source.localScale;
+                bone.localRotation = rotation;
+                bone.localPosition = position;
+                bone.localScale = scale;
             }
         }
     }
