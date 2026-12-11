@@ -11,8 +11,9 @@ using Object = UnityEngine.Object;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// Parts added onto the dragon (Shape > Parts). For now one shape, a cube: dragged from the sidebar onto the dragon,
-/// it sits on the skin under the mouse, its bottom face along the surface (up = the skin's normal there), and on
+/// Parts added onto the dragon (Shape > Parts). Shapes so far: a cube, and a spike cut from the dragon's own mesh (its
+/// biggest tail spike). Dragged from the sidebar onto the dragon, a part sits on the skin under the mouse, its base on
+/// the surface (up = the skin's normal there), and on
 /// release it's attached to the bone that moves that bit of skin most, so it follows the animation (and grows with a
 /// control above it). Saved per species to <c>BepInEx/config/DragonStudio/&lt;Species&gt;.parts.json</c>: each part's
 /// shape, bone, and position / rotation / size relative to the bone.
@@ -20,12 +21,26 @@ namespace SoDMods.DragonStudio;
 internal sealed class Parts
 {
     private const float MinSize = 0.02f, MaxSize = 4f, SizePerNotch = 1.06f;
-    private const float Sink = 0.2f; // of its size, below the surface (curved skin leaves no gap under the edges)
     private static readonly Color Plain = new(0.85f, 0.83f, 0.78f), Lit = new(1f, 0.8f, 0.3f);
+
+    /// <summary>A shape parts can have: its mesh in the part's own space (size 1: the part's scale is its size), where
+    /// its base is (local y), how far into the skin it goes (of its size: curved skin leaves no gap under the edges),
+    /// the size a new one gets (world), and the box it's picked by.</summary>
+    private sealed class PartShape
+    {
+        public Mesh Mesh;
+        public float BaseY, Sink, NewSize;
+        public Bounds Pick;
+        public bool Ours; // built here (destroyed with the editor), not Unity's own
+        public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
+    }
+
+    private readonly Dictionary<string, PartShape> shapes = new();
 
     private sealed class Part
     {
         public string Shape;
+        public PartShape Kind;
         public GameObject Go;
         public Material Material;
         public bool OnDragon;
@@ -90,8 +105,10 @@ internal sealed class Parts
     public string SelectedName => selected == null ? "" : Title(selected.Shape);
     public string SelectedBone => selected?.T.parent?.name ?? "";
     public bool SelectedHasTwin => Mirror && selected?.Twin != null;
-    /// <summary>The selected part's size as seen, against a new part's (×1).</summary>
-    public float SelectedSize => selected == null ? 0 : WorldSize(selected) / defaultSize;
+    /// <summary>The selected part's size as seen, against a new one's (×1).</summary>
+    public float SelectedSize => selected == null ? 0 : WorldSize(selected) / selected.Kind.NewSize;
+
+    public bool HasShape(string shape) => shapes.ContainsKey(shape);
 
     public Parts(SanctuaryPet pet, string species)
     {
@@ -113,6 +130,15 @@ internal sealed class Parts
         foreach (Matrix4x4 b in bind)
             skeleton.Encapsulate(toWorld.MultiplyPoint3x4(b.inverse.GetColumn(3)));
         defaultSize = Mathf.Clamp(skeleton.size.magnitude * 0.02f, 0.02f, 1f);
+        GameObject probe = GameObject.CreatePrimitive(PrimitiveType.Cube); // for Unity's own cube mesh
+        shapes["cube"] = new PartShape
+        {
+            Mesh = probe.GetComponent<MeshFilter>().sharedMesh, BaseY = -0.5f, Sink = 0.2f, NewSize = defaultSize,
+            Pick = new Bounds(Vector3.zero, Vector3.one),
+        };
+        Object.DestroyImmediate(probe);
+        if (SpikeFromSkin(body) is { } spike)
+            shapes["spike"] = spike;
         layer = body.gameObject.layer;
         shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         loose = new GameObject("Loose parts").transform;
@@ -133,6 +159,9 @@ internal sealed class Parts
         if (loose != null)
             Object.Destroy(loose.gameObject);
         Object.Destroy(baked);
+        foreach (PartShape shape in shapes.Values)
+            if (shape.Ours)
+                Object.Destroy(shape.Mesh);
     }
 
     // ------------------------------------------------------------------ per frame
@@ -209,11 +238,11 @@ internal sealed class Parts
     /// stays; anywhere else it's gone.</summary>
     public void BeginNew(string shape)
     {
-        if (drag != null)
+        if (drag != null || !shapes.ContainsKey(shape))
             return;
         Part p = Make(shape);
         p.T.SetParent(loose, false);
-        SetWorldSize(p, defaultSize);
+        SetWorldSize(p, p.Kind.NewSize);
         p.Go.SetActive(false); // until it's somewhere under the mouse
         drag = p;
         dragIsNew = true;
@@ -275,7 +304,7 @@ internal sealed class Parts
                 forward = Vector3.ProjectOnPlane(camera.transform.up, normal);
             t.rotation = Quaternion.LookRotation(forward, normal);
             SetWorldSize(drag, size);
-            t.position = point + normal * (size * (0.5f - Sink));
+            t.position = point + normal * (size * drag.Kind.Lift);
             drag.OnDragon = true;
             PlaceTwin(drag, bone);
         }
@@ -290,8 +319,12 @@ internal sealed class Parts
             float along = Mathf.Max(0.2f, Vector3.Dot(toDragon, camera.transform.forward) / Mathf.Max(0.1f, Vector3.Dot(ray.direction, camera.transform.forward)));
             t.position = ray.GetPoint(along);
             if (drag.OnDragon || dragIsNew && !drag.Go.activeSelf)
-                t.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up) + Vector3.down * 0.3f) *
-                             Quaternion.Euler(0, 35, 0); // a corner towards the camera: it reads as a cube
+            {
+                Vector3 flat = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up);
+                t.rotation = drag.Shape == "cube"
+                    ? Quaternion.LookRotation(flat + Vector3.down * 0.3f) * Quaternion.Euler(0, 35, 0) // a corner towards the camera: it reads as a cube
+                    : Quaternion.LookRotation(flat); // upright
+            }
             drag.OnDragon = false;
         }
         if (!drag.Go.activeSelf)
@@ -412,17 +445,17 @@ internal sealed class Parts
 
     private Part Make(string shape)
     {
-        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        go.name = "Part " + shape;
-        Object.DestroyImmediate(go.GetComponent<Collider>()); // picked by hand (physics is off in the dev scene)
+        PartShape kind = shapes[shape];
+        GameObject go = new("Part " + shape); // no collider: picked by hand (physics is off in the dev scene)
+        go.AddComponent<MeshFilter>().sharedMesh = kind.Mesh;
         go.layer = layer;
-        MeshRenderer r = go.GetComponent<MeshRenderer>();
+        MeshRenderer r = go.AddComponent<MeshRenderer>();
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.receiveShadows = false;
         Material m = shader != null ? new Material(shader) : r.material;
         m.color = Plain;
         r.sharedMaterial = m;
-        return new Part { Shape = shape, Go = go, Material = m, OnDragon = true };
+        return new Part { Shape = shape, Kind = kind, Go = go, Material = m, OnDragon = true };
     }
 
     private static void Destroy(Part p)
@@ -448,12 +481,12 @@ internal sealed class Parts
         float before = WorldSize(p);
         t.localScale = Vector3.one * Mathf.Clamp(t.localScale.x * factor, MinSize, MaxSize);
         float after = WorldSize(p);
-        t.position += t.up * ((after - before) * (0.5f - Sink));
+        t.position += t.up * ((after - before) * p.Kind.Lift);
     }
 
     private static string Title(string shape) => shape.Length == 0 ? shape : char.ToUpperInvariant(shape[0]) + shape.Substring(1);
 
-    /// <summary>The nearest part the ray goes through (each a unit cube in its own space).</summary>
+    /// <summary>The nearest part the ray goes through (each by its shape's box, in its own space).</summary>
     private Part PickPart(Ray ray)
     {
         Part best = null;
@@ -463,8 +496,9 @@ internal sealed class Parts
             if (!p.Go.activeInHierarchy)
                 continue;
             Transform t = p.T;
+            Bounds box = p.Kind.Pick;
             Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformVector(ray.direction);
-            if (!RayHitsBox(o, d, 0.5f, out float k))
+            if (!RayHitsBox(o - box.center, d, box.extents, out float k))
                 continue;
             float distance = (t.TransformPoint(o + d * k) - ray.origin).magnitude;
             if (distance < nearest)
@@ -476,7 +510,7 @@ internal sealed class Parts
         return best;
     }
 
-    private static bool RayHitsBox(Vector3 o, Vector3 d, float half, out float near)
+    private static bool RayHitsBox(Vector3 o, Vector3 d, Vector3 half, out float near)
     {
         near = float.MinValue;
         float far = float.MaxValue;
@@ -484,11 +518,11 @@ internal sealed class Parts
         {
             if (Mathf.Abs(d[i]) < 1e-9f)
             {
-                if (o[i] < -half || o[i] > half)
+                if (o[i] < -half[i] || o[i] > half[i])
                     return false;
                 continue;
             }
-            float a = (-half - o[i]) / d[i], b = (half - o[i]) / d[i];
+            float a = (-half[i] - o[i]) / d[i], b = (half[i] - o[i]) / d[i];
             if (a > b)
                 (a, b) = (b, a);
             near = Mathf.Max(near, a);
@@ -498,6 +532,115 @@ internal sealed class Parts
             return false;
         near = Mathf.Max(near, 0);
         return true;
+    }
+
+    // ------------------------------------------------------------------ the spike, from the dragon's own mesh
+
+    /// <summary>The biggest tail spike, cut out of the skin's mesh: the skin's spikes are pieces of their own in it (the
+    /// Nadder's tail has 54), three triangles round a tip with no base (it sits in the skin), weighted mostly to a tail
+    /// joint. Stood up in its own space: base centre at the origin, tip straight up at y = 1 (the original's lean along
+    /// the tail is left out), so its size is its height; a new one is as tall as the original. Null if there's none.</summary>
+    private static PartShape SpikeFromSkin(SkinnedMeshRenderer skin)
+    {
+        Mesh mesh = skin.sharedMesh;
+        Vector3[] v = mesh.vertices, n = mesh.normals;
+        Vector2[] uv = mesh.uv;
+        int[] tri = mesh.triangles;
+        BoneWeight[] w = mesh.boneWeights;
+        Transform[] bones = skin.bones;
+        // Pieces: vertices joined by a triangle, or at the same place (texture seams split vertices, not the surface).
+        int[] up = Enumerable.Range(0, v.Length).ToArray();
+        int Find(int i)
+        {
+            while (up[i] != i)
+                i = up[i] = up[up[i]];
+            return i;
+        }
+        void Join(int a, int b) => up[Find(a)] = Find(b);
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+        {
+            Join(tri[i], tri[i + 1]);
+            Join(tri[i], tri[i + 2]);
+        }
+        Dictionary<Vector3Int, int> at = new();
+        for (int i = 0; i < v.Length; i++)
+        {
+            Vector3Int key = Vector3Int.RoundToInt(v[i] * 10000);
+            if (at.TryGetValue(key, out int j))
+                Join(i, j);
+            else
+                at[key] = i;
+        }
+        bool OnTail(int i) => w[i].boneIndex0 < bones.Length && bones[w[i].boneIndex0] != null && bones[w[i].boneIndex0].name.StartsWith("Tail");
+        float Extent(List<int> piece)
+        {
+            Bounds b = new(v[piece[0]], Vector3.zero);
+            foreach (int i in piece)
+                b.Encapsulate(v[i]);
+            return b.size.magnitude;
+        }
+        List<int> spike = Enumerable.Range(0, v.Length).GroupBy(Find).Select(g => g.ToList())
+            .Where(g => g.Count == 9 && OnTail(g[0])).OrderByDescending(Extent).FirstOrDefault();
+        if (spike == null)
+            return null;
+        HashSet<int> mine = new(spike);
+        List<int> own = new();
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+            if (mine.Contains(tri[i]) && mine.Contains(tri[i + 1]) && mine.Contains(tri[i + 2]))
+                own.AddRange(new[] { tri[i], tri[i + 1], tri[i + 2] });
+        // The tip: the corner every triangle has; the base: the other corners.
+        Dictionary<Vector3Int, int> uses = new();
+        foreach (int i in own)
+        {
+            Vector3Int key = Vector3Int.RoundToInt(v[i] * 10000);
+            uses[key] = (uses.TryGetValue(key, out int c) ? c : 0) + 1;
+        }
+        Vector3Int tipKey = uses.OrderByDescending(kv => kv.Value).First().Key;
+        Vector3 tip = Vector3.zero, baseCentre = Vector3.zero, corner = Vector3.zero;
+        int corners = 0;
+        foreach (int i in spike.Distinct())
+        {
+            Vector3Int key = Vector3Int.RoundToInt(v[i] * 10000);
+            if (key == tipKey)
+                tip = v[i];
+        }
+        foreach (Vector3Int key in uses.Keys.Where(k => k != tipKey))
+        {
+            Vector3 p = v[spike.First(i => Vector3Int.RoundToInt(v[i] * 10000) == key)];
+            baseCentre += p;
+            corner = p;
+            corners++;
+        }
+        if (corners == 0)
+            return null;
+        baseCentre /= corners;
+        Vector3 axis = tip - baseCentre;
+        float height = axis.magnitude;
+        if (height < 1e-6f)
+            return null;
+        Vector3 side = Vector3.ProjectOnPlane(corner - baseCentre, axis);
+        Quaternion toLocal = Quaternion.Inverse(Quaternion.LookRotation(side.sqrMagnitude > 1e-12f ? side : Vector3.Cross(axis, Vector3.right), axis));
+        Dictionary<int, int> index = new();
+        List<Vector3> verts = new(), norms = new();
+        List<Vector2> uvs = new();
+        foreach (int i in spike)
+        {
+            index[i] = verts.Count;
+            verts.Add(toLocal * (v[i] - baseCentre) / height);
+            norms.Add(n.Length == v.Length ? toLocal * n[i] : Vector3.up);
+            uvs.Add(uv.Length == v.Length ? uv[i] : Vector2.zero);
+        }
+        Mesh made = new() { name = "Spike (" + skin.sharedMesh.name + ", tail)" };
+        made.SetVertices(verts);
+        made.SetNormals(norms);
+        made.SetUVs(0, uvs);
+        made.SetTriangles(own.Select(i => index[i]).ToList(), 0);
+        made.RecalculateBounds();
+        Bounds pick = made.bounds; // a thin spike is hard to hit: at least a third as wide as it's tall
+        pick.size = Vector3.Max(pick.size, new Vector3(0.35f, 0, 0.35f));
+        float scale = skin.transform.lossyScale.x;
+        Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
+        return new PartShape { Mesh = made, BaseY = 0, Sink = 0.08f, NewSize = height * scale, Pick = pick, Ours = true };
     }
 
     // ------------------------------------------------------------------ the skin under the mouse
@@ -649,7 +792,7 @@ internal sealed class Parts
                 Match twin = Regex.Match(o, "\"twin\"\\s*:\\s*([0-9]+)");
                 inFile.Add(null);
                 twins.Add(twin.Success ? int.Parse(twin.Groups[1].Value, CultureInfo.InvariantCulture) : -1);
-                if (shape == null || boneName == null || !boneNamed.TryGetValue(boneName, out Transform bone))
+                if (shape == null || !shapes.ContainsKey(shape) || boneName == null || !boneNamed.TryGetValue(boneName, out Transform bone))
                     continue;
                 float[] pos = Floats(o, "position"), rot = Floats(o, "rotation");
                 Part p = Make(shape);
@@ -660,7 +803,7 @@ internal sealed class Parts
                 if (rot.Length == 4)
                     t.localRotation = new Quaternion(rot[0], rot[1], rot[2], rot[3]);
                 Match size = Regex.Match(o, "\"size\"\\s*:\\s*([-0-9.eE]+)");
-                t.localScale = Vector3.one * (size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : defaultSize);
+                t.localScale = Vector3.one * (size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : p.Kind.NewSize);
                 parts.Add(p);
                 inFile[inFile.Count - 1] = p;
             }

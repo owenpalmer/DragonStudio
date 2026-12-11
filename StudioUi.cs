@@ -623,12 +623,12 @@ internal sealed class StudioUi
     private UILabel partTitle, partInfo;
     private KAButton removePart;
     private KAToggleButton partsMirror;
-    private Texture2D cubeIcon;
+    private readonly List<Texture2D> icons = new();
 
     private void BuildParts(Transform page)
     {
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
-        AddSection(panel, "Shapes", 136, BuildShapes);
+        AddSection(panel, "Shapes", 160, BuildShapes);
         AddSection(panel, "Selected part", 150, BuildSelectedPart);
         AddSection(panel, "View", 58, section =>
             partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
@@ -641,17 +641,24 @@ internal sealed class StudioUi
     private void BuildShapes(Section section)
     {
         Transform body = section.Body;
-        const float x = -SectionWidth / 2f + 60;
-        UITexture tile = Thumb(body, "Cube", x, -56);
-        tile.mainTexture = cubeIcon ??= CubeIcon(128);
+        ShapeTile(body, "cube", "Cube", -SectionWidth / 2f + 56, CubeIcon(128));
+        ShapeTile(body, "spike", "Spike", -SectionWidth / 2f + 56 + 96, SpikeIcon(128));
+        Label(body, "ShapesHint", 0, -144, SectionWidth - 20, 26, 17, "Drag a shape onto the dragon", Faint);
+    }
+
+    /// <summary>A shape's tile: press it and drag the shape onto the dragon.</summary>
+    private void ShapeTile(Transform body, string shape, string title, float x, Texture2D icon)
+    {
+        icons.Add(icon);
+        UITexture tile = Thumb(body, title, x, -56);
+        tile.mainTexture = icon;
         NGUITools.AddWidgetCollider(tile.gameObject);
         UIEventListener.Get(tile.gameObject).onPress += (_, down) =>
         {
             if (down)
-                pending.Enqueue(() => DevScene.Parts?.BeginNew("cube"));
+                pending.Enqueue(() => DevScene.Parts?.BeginNew(shape));
         };
-        Label(body, "CubeName", x, -118, 100, 26, 18, "Cube");
-        Label(body, "ShapesHint", x + 136, -56, 150, 90, 17, "Drag a shape\nonto the dragon", Faint);
+        Label(body, title + "Name", x, -116, 90, 26, 18, title);
     }
 
     private void BuildSelectedPart(Section section)
@@ -699,12 +706,24 @@ internal sealed class StudioUi
     /// <summary>An isometric cube, three shades of the parts' colour, outlined.</summary>
     private static Texture2D CubeIcon(int n)
     {
-        Texture2D t = new(n, n, TextureFormat.RGBA32, false) { name = "Cube icon", wrapMode = TextureWrapMode.Clamp };
         float c = n / 2f, r = n * 0.4f;
         Vector2 top = new(c, c + r), left = new(c - r * 0.87f, c + r * 0.5f), right = new(c + r * 0.87f, c + r * 0.5f), mid = new(c, c),
                 down = new(0, -r);
-        Vector2[][] faces = { new[] { top, right, mid, left }, new[] { left, mid, mid + down, left + down }, new[] { mid, right, right + down, mid + down } };
-        float[] shades = { 1f, 0.74f, 0.55f };
+        return Icon(n, "Cube icon", new[] { new[] { top, right, mid, left }, new[] { left, mid, mid + down, left + down }, new[] { mid, right, right + down, mid + down } },
+            new[] { 1f, 0.74f, 0.55f });
+    }
+
+    /// <summary>A spike, a little tilted: its lit side and its shaded side.</summary>
+    private static Texture2D SpikeIcon(int n)
+    {
+        Vector2 tip = new(n * 0.6f, n * 0.93f), left = new(n * 0.3f, n * 0.1f), mid = new(n * 0.5f, n * 0.05f), right = new(n * 0.72f, n * 0.12f);
+        return Icon(n, "Spike icon", new[] { new[] { tip, left, mid }, new[] { tip, mid, right } }, new[] { 1f, 0.6f });
+    }
+
+    /// <summary>Flat faces (convex, front to back) in shades of the parts' colour, outlined, on a clear background.</summary>
+    private static Texture2D Icon(int n, string name, Vector2[][] faces, float[] shades)
+    {
+        Texture2D t = new(n, n, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
         Color face = new(0.85f, 0.83f, 0.78f), edge = new(0.22f, 0.2f, 0.18f);
         Color32[] pixels = new Color32[n * n];
         for (int y = 0; y < n; y++)

@@ -75,8 +75,8 @@ settled their own state. The help line along the bottom is the same game text on
   - **View**: Mirror left / right, Show bones.
 
   Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
-  mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; the cube's icon is
-  drawn by `CubeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
+  mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; their icons are
+  drawn flat-shaded by `Icon`: `CubeIcon`, `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
   it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
@@ -131,7 +131,18 @@ the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 
 
 ## Parts (`Parts.cs`)
 
-Things added onto the dragon; for now one shape, a cube (later: tails, legs, wings, spikes).
+Things added onto the dragon (later: tails, legs, wings). Shapes so far:
+
+- **Cube**: Unity's cube, centred on its origin (base at y −0.5, 20% of it in the skin).
+- **Spike**: cut out of the dragon's own mesh when the scene loads (`SpikeFromSkin`). The skin is one mesh, but its
+  spikes are pieces of their own in it, not joined to the body (welding vertices at the same place, the Nadder's mesh
+  is 122 pieces: the body, eyes, eyelids, tongue, and the rest spikes and teeth; 54 on the tail, 9 vertices each:
+  three triangles round a tip, no base, sitting in the skin). The biggest tail spike (on `Tail01_J`) is stood up in
+  its own space: base centre at the origin, tip at y = 1 (its lean back along the tail is left out), so a part's size
+  is its height; a new one is as tall as the original (0.63), 8% of it in the skin. Its pick box is at least a third
+  as wide as it's tall (a thin spike is hard to hit). UVs come along (for the dragon's own material, later).
+
+A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks, a new one's size, and its pick box.
 
 - **Adding**: press the Cube tile and drag. Over the dragon the cube sits on the skin under the mouse, up along the
   skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
