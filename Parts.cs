@@ -59,6 +59,9 @@ internal sealed class Parts
         public Renderer Renderer;
         public Material[] Plain, Glowing; // a bone part's materials: the dragon's, and with the glow on top
         public bool GlowOn;
+        /// <summary>Moved over the skin it keeps the angle it was made with (a part cut at a bone: the one it had on
+        /// the dragon, so a leg hangs down anywhere; any other: upright), instead of standing out of the skin.</summary>
+        public bool KeepsAngle;
         public Transform T => Go.transform;
     }
 
@@ -136,6 +139,21 @@ internal sealed class Parts
     public float SelectedSize => selected == null ? 0 : WorldSize(selected) / selected.Kind.NewSize;
 
     public float SelectedLength => selected?.Length ?? 1;
+
+    /// <summary>The selected part keeps its angle (true) or points along the skin (false).</summary>
+    public bool SelectedKeepsAngle => selected?.KeepsAngle ?? false;
+
+    /// <summary>The selected part (and its twin, while mirroring) keeps its angle or points along the skin, turned
+    /// that way where it is now.</summary>
+    public void SetKeepsAngle(bool keep)
+    {
+        if (selected == null || selected.KeepsAngle == keep)
+            return;
+        Turn(selected, keep);
+        if (Mirror && selected.Twin != null)
+            Turn(selected.Twin, keep); // each on its own: the dragon may be mid-animation, not symmetric
+        Save();
+    }
 
     public bool HasShape(string shape) => shapes.ContainsKey(shape);
 
@@ -504,6 +522,62 @@ internal sealed class Parts
             Resize(p.Twin, factor);
     }
 
+    /// <summary>Turns a part about its base for its way of pointing: its kept angle, or out of the skin at its base.
+    /// Worked out from the bone it's on as it would be at rest, so it comes out the same in any pose.</summary>
+    private void Turn(Part p, bool keep)
+    {
+        p.KeepsAngle = keep;
+        Transform bone = p.T.parent;
+        if (bone == null || bone == loose)
+            return;
+        Vector3 at = BasePoint(p);
+        Quaternion rotation;
+        if (keep)
+            rotation = KeptAngle(p, bone);
+        else
+        {
+            // The skin's normal at the base: a ray in from just outside, coming from the bone's side.
+            Vector3 outward = at - bone.position;
+            outward = outward.sqrMagnitude > 1e-10f ? outward.normalized : p.T.up;
+            float back = Mathf.Max(WorldSize(p) * 0.3f, 0.03f);
+            Vector3 normal = HitSkin(new Ray(at + outward * back, -outward), out Vector3 hit, out Vector3 n, out _) && (hit - at).magnitude < back
+                ? n : outward;
+            rotation = AlongSkin(bone, normal);
+        }
+        p.T.rotation = rotation;
+        p.T.position += at - BasePoint(p); // the base stays where it was
+    }
+
+    /// <summary>A part's kept angle on this bone: its shape's own (a bone part: as it was on the dragon at rest;
+    /// any other: upright, facing the dragon's forward), carried by the bone as the bone is carried now.</summary>
+    private Quaternion KeptAngle(Part p, Transform bone) => Carried(bone) * (p.Kind.Bone?.Frame ?? Quaternion.identity);
+
+    /// <summary>Up out of the skin, forward along the dragon's forward (as the bone carries it) flattened onto it.</summary>
+    private Quaternion AlongSkin(Transform bone, Vector3 normal)
+    {
+        Quaternion carried = Carried(bone);
+        Vector3 forward = Vector3.ProjectOnPlane(carried * Vector3.forward, normal);
+        if (forward.sqrMagnitude < 1e-4f)
+            forward = Vector3.ProjectOnPlane(carried * Vector3.up, normal);
+        return Quaternion.LookRotation(forward, normal);
+    }
+
+    private readonly Dictionary<Transform, Quaternion> restOf = new();
+
+    /// <summary>The turn from the dragon's own axes at rest to where this bone has them now (at rest: the dragon's
+    /// rotation), from the bone's rest rotation in the prefab.</summary>
+    private Quaternion Carried(Transform bone)
+    {
+        if (!restOf.TryGetValue(bone, out Quaternion rest))
+        {
+            Transform atRest = prefab != null ? BoneShape.Find(prefab, bone.name) : null;
+            rest = restOf[bone] = atRest != null
+                ? Quaternion.Inverse(prefab.rotation) * atRest.rotation
+                : Quaternion.Inverse(pet.rotation) * bone.rotation;
+        }
+        return bone.rotation * Quaternion.Inverse(rest);
+    }
+
     private void Remove(Part p)
     {
         parts.Remove(p);
@@ -527,12 +601,9 @@ internal sealed class Parts
             }
             if (t.parent != bone)
                 t.SetParent(bone, true);
-            Vector3 forward = Vector3.ProjectOnPlane(pet.forward, normal);
-            if (forward.sqrMagnitude < 1e-4f)
-                forward = Vector3.ProjectOnPlane(camera.transform.up, normal);
-            t.rotation = Quaternion.LookRotation(forward, normal);
+            t.rotation = drag.KeepsAngle ? KeptAngle(drag, bone) : AlongSkin(bone, normal);
             SetWorldSize(drag, size);
-            t.position = point + normal * (size * drag.Length * drag.Kind.Lift);
+            t.position = point + t.up * (size * drag.Length * drag.Kind.Lift); // its base on the skin
             drag.OnDragon = true;
             PlaceTwin(drag, bone, middle);
         }
@@ -614,6 +685,7 @@ internal sealed class Parts
             twin.T.SetParent(other, true);
         twin.T.SetPositionAndRotation(Reflect(p.T.position), Quaternion.LookRotation(ReflectDirection(p.T.forward), ReflectDirection(p.T.up)));
         twin.Length = p.Length;
+        twin.KeepsAngle = p.KeepsAngle;
         SetWorldSize(twin, WorldSize(p));
         twin.OnDragon = true;
         if (!twin.Go.activeSelf)
@@ -719,7 +791,7 @@ internal sealed class Parts
 
     private Part Make(string shape, PartShape kind)
     {
-        Part p = new() { Shape = shape, OnDragon = true };
+        Part p = new() { Shape = shape, OnDragon = true, KeepsAngle = kind.Bone != null }; // a leg hangs down anywhere
         Fill(p, kind);
         return p;
     }
@@ -1178,6 +1250,8 @@ internal sealed class Parts
                     sb.Append(", \"length\": ").Append(N(p.Length));
                 if (shapes.TryGetValue(p.Shape, out PartShape own) && p.Kind != own)
                     sb.Append(", \"mirrored\": true"); // a bone part's other side
+                if (p.KeepsAngle)
+                    sb.Append(", \"keepsAngle\": true");
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -1220,6 +1294,8 @@ internal sealed class Parts
                 if (Regex.IsMatch(o, "\"mirrored\"\\s*:\\s*true") && kind.Mirror != null)
                     kind = kind.Mirror;
                 Part p = Make(shape, kind);
+                // Without it: pointing along the skin (parts saved before there was a choice were placed that way).
+                p.KeepsAngle = Regex.IsMatch(o, "\"keepsAngle\"\\s*:\\s*true");
                 Transform t = p.T;
                 t.SetParent(bone, false);
                 if (pos.Length == 3)
