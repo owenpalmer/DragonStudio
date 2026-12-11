@@ -161,7 +161,7 @@ One plugin, three layers.
    Play modes (shown as Shape / Texture / Animations since 2026-12-11): the selected bone; Paint as a scrolling panel of collapsible sections (the game's colour picker for the
    three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
    the file changes, or back to the default; copies of the defaults written to the Textures folder); the clips by category with loop or play once.
-   Bone length / radius sliders: not yet (dragging and scrolling do it).
+   Bone length / radius sliders: since 2f.
 2c. **Controls** (2026-12-10, `BoneEditor.cs`, `controls/`): in Shape, Add / Remove control on the selected bone,
    rename in the sidebar, mirror pairs; a control's bones are folded into it and drawn in its colour, and its size
    scales the branch about its pivot on top of the animation; nested controls multiply; a double-click goes inside a
@@ -191,6 +191,18 @@ One plugin, three layers.
    were (following their bones' blend while there), so they're moved, sized and removed like added ones. Next: a way
    to bring removed spikes back, other loose pieces (the head's and back's spikes, teeth), saving one as a shape,
    the user's ideas for a cleaner fit at the cut, deleting a saved shape, rotating about the normal, other species.
+2f. **One Shape mode** (2026-12-11, `StudioUi.cs`, `BoneEditor.cs`, `Parts.cs`, `PartGizmo.cs`): from the user's notes
+   on ChatGPT's mockups and the wireframe they picked (`docs/mockups/studio-layout.html`). Bones, controls and parts
+   in one mode, Spore-like (no Bones / Parts tabs); only those objects are clickable (not the skin), one selection,
+   handles only on it, and standard handles for everything: an arrow at the end (length), a ring (thickness), a ball
+   (size), four arrows (move). The left panel edits the selection (sliders for its values, its options, rarer
+   actions under More: making and deleting controls is low priority); the right panel has the shape library and the
+   controls list (folded); a top bar has the title, modes, Show bones, ? and Back to game; a hint line along the
+   bottom. After the user tried it (same day): controls got all three handles on each of their kites (length and
+   thickness on top of their bones', size), parts move only by their arrows, handles light up when the mouse is near,
+   the ball drags along its object's axis, parts cut at a bone lengthen along their own skeleton, and parts are placed
+   on the body only (not on the Nadder's own spikes, which made them jitter). Next: the studio's own backdrop (an
+   environment, like Spore's), the library's look, a part's thickness.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.

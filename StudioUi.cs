@@ -16,16 +16,11 @@ internal enum StudioMode
     Play,
 }
 
-/// <summary>Shape mode's two tabs: the bones (lengths, radii, controls) and parts added on.</summary>
-internal enum ShapeTab
-{
-    Bones,
-    Parts,
-}
-
 /// <summary>
-/// The editor's sidebar, on the left of the screen: mode tabs (Shape / Paint / Play) over a frame with one page per
-/// mode. It's made only of copies of the game's own widgets, taken from two windows' prefabs that load in the dev
+/// The studio's UI: a bar along the top (title, the modes Shape / Texture / Animations, Show bones, help, Back to game),
+/// a panel on the left with one page per mode (in Shape: what's selected, its values, options and actions), a panel on
+/// the right in Shape mode (the shapes to drag on, the list of controls) and a line of hints along the bottom for
+/// what's selected. It's made only of copies of the game's own widgets, taken from two windows' prefabs that load in the dev
 /// scene without a login: the dragon customisation window (frames, colour picker, item cells) and the Settings window
 /// (tabs, toggle rows, buttons, labels). The windows' own scripts never come along (they want a logged-in player's
 /// dragon): clicks reach us through NGUI's <see cref="UIEventListener"/>, and the handlers run in the next
@@ -53,10 +48,12 @@ internal sealed class StudioUi
                          TogglePath = "Anchor-Center/TabPageGameplay/PfUINamesVisibilitySettings/BtnYourName",
                          LabelPath = "Anchor-Center/TabPageGameplay/PfUINamesVisibilitySettings/TxtNameSettings/Label";
 
-    // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size.
-    // The sidebar's origin is the screen's left middle plus (Margin + Width / 2, 0). It spans 374 (top) to -326. Pages draw inside the inset: x within ±158, y from 300 to -296.
-    private const int Width = 352, Height = 700, Margin = 12;
-    private const float Top = 374, InsetTop = Top - 16, InsetBottom = -310;
+    // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size. The
+    // top bar is BarHeight high, the whole width. The left panel's origin is the screen's left middle plus
+    // (Margin + Width / 2, 0); it spans 314 (top) to -374. Pages draw inside the inset: x within ±158, y from 298 to
+    // -358. The right panel (Shape mode) is the same height, RightWidth wide, Margin from the right edge.
+    private const int Width = 352, Height = 688, Margin = 12, BarHeight = 64, RightWidth = 320;
+    private const float Top = 384 - BarHeight - 6, InsetTop = Top - 16, InsetBottom = Top - Height + 16;
 
     private static readonly Color Gold = new(1f, 0.83f, 0.3f), Faint = new(0.75f, 0.78f, 0.72f);
 
@@ -73,16 +70,26 @@ internal sealed class StudioUi
 
     public StudioMode Mode { get; private set; } = StudioMode.Shape;
     public bool ShowBones { get; private set; } = true;
+    private bool sliding; // a slider (or anything on the UI) is being dragged: the sliders aren't set from the selection
 
     /// <summary>The mouse is on the sidebar, or a press that started there is still held: the editor and the camera
     /// leave it alone.</summary>
     public bool HasMouse { get; private set; }
 
-    /// <summary>Is this screen point on the sidebar? (The UI is 768 units tall: the sidebar is Margin + Width wide.)</summary>
-    public bool Covers(Vector2 screen) => root != null && screen.x <= (Margin + Width) * Screen.height / 768f;
+    /// <summary>Is this screen point on the UI: a panel or the top bar? (A part dropped there is put back or gone.)</summary>
+    public bool Covers(Vector2 screen) => root != null && (screen.x <= ViewLeft || screen.x >= ViewRight || screen.y >= ViewTop);
 
-    /// <summary>The sidebar's right edge, in pixels from the screen's left (0 without it): the view is what's right of it.</summary>
-    public float PanelRight => root != null && root.activeInHierarchy ? (Margin + Width) * Screen.height / 768f : 0;
+    private bool Built => root != null && root.activeInHierarchy;
+    private static float Unit => Screen.height / 768f; // pixels per UI unit
+
+    /// <summary>The view of the dragon is what the UI leaves free, in pixels: right of the left panel...</summary>
+    public float ViewLeft => Built ? (Margin + Width) * Unit : 0;
+
+    /// <summary>...left of the right panel (when it's shown: Shape mode)...</summary>
+    public float ViewRight => Built && rightBar != null && rightBar.activeSelf ? Screen.width - (Margin + RightWidth) * Unit : Screen.width;
+
+    /// <summary>...and below the top bar (from the screen's bottom).</summary>
+    public float ViewTop => Built ? Screen.height - BarHeight * Unit : Screen.height;
 
     // ------------------------------------------------------------------ loading and building
 
@@ -152,24 +159,24 @@ internal sealed class StudioUi
         StudioMode[] modes = { StudioMode.Shape, StudioMode.Paint, StudioMode.Play };
         foreach (StudioMode mode in modes)
             pages[mode] = Child(side, mode + "Page");
-        BuildModeBar(modes);
+        BuildHelp();
+        BuildTopBar(modes);
+        BuildRight();
+        BuildHint();
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
-        BuildHelp();
-        if (GameSession.Active)
-            BuildBackButton();
         SetMode(Mode);
     }
 
-    /// <summary>Over the game: Back to game, top right.</summary>
-    private void BuildBackButton()
+    /// <summary>A child of the UI's root kept at one side or corner of the screen.</summary>
+    private GameObject Anchored(string name, UIAnchor.Side side)
     {
-        GameObject corner = Child(root.transform, "Anchor-TopRight");
-        UIAnchor a = corner.AddComponent<UIAnchor>();
-        a.side = UIAnchor.Side.TopRight;
+        GameObject go = Child(root.transform, name);
+        UIAnchor a = go.AddComponent<UIAnchor>();
+        a.side = side;
         a.runOnlyOnce = false;
-        Button(corner.transform, "BackToGame", -120, -40, 200, 54, "Back to game", 22, DevScene.RequestClose);
+        return go;
     }
 
     // ------------------------------------------------------------------ help: a ? button and its window
@@ -191,48 +198,41 @@ internal sealed class StudioUi
     {
         ("Camera", new[]
         {
-            ("Right drag", "Orbit"),
+            ("Right drag (or left)", "Orbit"),
             ("Middle drag", "Pan"),
             ("Wheel", "Zoom"),
             ("F", "Focus on the selection"),
         }),
-        ("Shape: Bones", new[]
+        ("Shape: selecting", new[]
         {
+            ("Click a control, bone, part", "Select it: its handles appear"),
             ("Hover the dragon", "It holds its default pose"),
-            ("Click empty space", "Back to its animation"),
-            ("Drag a bone", "Its length"),
-            ("Wheel on a bone", "Its thickness"),
-            ("Drag or wheel a control", "Its size, with its whole branch"),
-            ("Double-click a control", "Edit its bones (Esc: back out)"),
-            ("R", "Reset what's under the mouse"),
-            ("Ctrl+R", "Reset everything"),
+            ("Click empty space", "Nothing selected, it animates"),
+            ("Double-click a control", "Edit its bones"),
+            ("Esc", "Up a level, or nothing selected"),
             ("M", "Mirror left / right on or off"),
+            ("R / Ctrl+R", "Reset the selection / everything"),
+            ("Show bones", "Bones and controls on or off"),
         }),
-        ("Saving", new[]
+        ("Shape: the handles", new[]
         {
-            ("Automatic", "Per species, as you go"),
-            ("Back to game", "Broad Wing Nadders wear it"),
-            ("", "Only you see it: not online"),
+            ("End arrow", "Length"),
+            ("Ring", "Thickness (bone, control)"),
+            ("Ball", "Size (control, part): drag out"),
+            ("Four arrows", "Move a part over the skin"),
+            ("Wheel on the selection", "Its thickness or size"),
+            ("Delete", "Remove the selected part"),
         }),
     };
 
     private static readonly (string Title, (string Key, string Does)[] Rows)[] HelpRight =
     {
-        ("Shape: Parts", new[]
+        ("Shape: adding parts", new[]
         {
             ("Drag a shape in", "Add it to the dragon"),
-            ("Click a part", "Select it: its arrows appear"),
-            ("Drag part / base arrow", "Move it over the skin"),
-            ("Drop it off the dragon", "It goes back where it was"),
-            ("Drag the tip arrow", "Longer or shorter"),
-            ("Wheel, selected part", "Its size"),
-            ("Delete", "Remove the selected part"),
-            ("M / Mirror left / right", "The selected part's twin on or off"),
-        }),
-        ("Shape: Parts > Add new part", new[]
-        {
+            ("Drop it off the dragon", "It goes back (a new one: gone)"),
+            ("New part", "A shape cut from the dragon:"),
             ("Point at the dragon", "What a bone moves lights up"),
-            ("", "(its branch: upper arm = wing)"),
             ("Click", "Take it: it stands on a ball"),
             ("Save part", "A new shape to drag on"),
             ("Esc", "Cancel"),
@@ -249,28 +249,19 @@ internal sealed class StudioUi
             ("Click an animation", "Play it"),
             ("Space / Backspace", "Next / previous"),
         }),
+        ("Saving", new[]
+        {
+            ("Automatic", "Per species, as you go"),
+            ("Back to game", "Broad Wing Nadders wear it"),
+            ("", "Only you see it: not online"),
+        }),
     };
 
-    /// <summary>The ? button, bottom right (the journal's help button), and the window it opens: the Settings window's
-    /// backdrop, the hotkeys popup's close button, and what each mouse move and key does.</summary>
+    /// <summary>The help window (its ? button is on the top bar): the Settings window's backdrop, the hotkeys popup's
+    /// close button, and what each mouse move and key does.</summary>
     private void BuildHelp()
     {
-        GameObject corner = Child(root.transform, "Anchor-BottomRight");
-        UIAnchor a = corner.AddComponent<UIAnchor>();
-        a.side = UIAnchor.Side.BottomRight;
-        a.runOnlyOnce = false;
-        helpButton = Sprite(custom, HelpSpritePath, corner.transform, "HelpButton", -52, 50, 74, 64, 10);
-        helpButton.spriteName = HelpUp;
-        helpButton.gameObject.AddComponent<BoxCollider>().size = new Vector3(74, 64, 1);
-        UIEventListener events = UIEventListener.Get(helpButton.gameObject);
-        events.onHover += (_, over) => helpButton.spriteName = over ? HelpLit : HelpUp;
-        events.onPress += (_, down) => helpButton.spriteName = down ? HelpDown : HelpLit;
-        OnClick(helpButton.gameObject, () => SetHelp(!HelpOpen));
-
-        GameObject centre = Child(root.transform, "Anchor-Center");
-        UIAnchor c = centre.AddComponent<UIAnchor>();
-        c.side = UIAnchor.Side.Center;
-        c.runOnlyOnce = false;
+        GameObject centre = Anchored("Anchor-Center", UIAnchor.Side.Center);
         helpWindow = Child(centre.transform, "HelpWindow");
         helpWindow.AddComponent<UIPanel>().depth = 40; // over the sidebar and its scrolling panels
         Transform w = helpWindow.transform;
@@ -312,9 +303,10 @@ internal sealed class StudioUi
     }
 
     /// <summary>One line, left-aligned, its left edge at <paramref name="x"/>.</summary>
-    private UILabel HelpLabel(Transform parent, string name, float x, float y, float width, int size, string text, Color color)
+    private UILabel HelpLabel(Transform parent, string name, float x, float y, float width, int size, string text, Color color,
+                              int height = HelpRow)
     {
-        UILabel l = Label(parent, name, x + width / 2, y, Mathf.RoundToInt(width), HelpRow, size, text, color, lines: 1);
+        UILabel l = Label(parent, name, x + width / 2, y, Mathf.RoundToInt(width), height, size, text, color, lines: 1);
         l.pivot = UIWidget.Pivot.Left;
         l.transform.localPosition = new Vector3(x, y, 0); // NGUI keeps a widget in place when its pivot changes: put it back
         l.alignment = NGUIText.Alignment.Left;
@@ -341,26 +333,147 @@ internal sealed class StudioUi
         _ => mode.ToString(),
     };
 
-    /// <summary>The modes as buttons at the top centre of the screen, as in Spore's editors: the current one in gold.
-    /// On the Settings window's dark base in its metal frame, like the sidebar.</summary>
-    private void BuildModeBar(StudioMode[] modes)
+    private UISprite barBase, barFrame;
+    private BoxCollider barBlock;
+    private int barWidth;
+    private KAToggleButton showBonesToggle;
+
+    /// <summary>The bar along the top, the screen's width: the title and species on the left; the modes in the middle,
+    /// as in Spore's editors (the current one in gold); Show bones, the ? (the journal's help button) and, over the game,
+    /// Back to game on the right. On the Settings window's dark base in its metal frame, like the panels.</summary>
+    private void BuildTopBar(StudioMode[] modes)
     {
-        GameObject top = Child(root.transform, "Anchor-Top");
-        UIAnchor a = top.AddComponent<UIAnchor>();
-        a.side = UIAnchor.Side.Top;
-        a.runOnlyOnce = false;
-        const int w = 166, gap = 10, barH = 76;
-        int barW = modes.Length * w + (modes.Length - 1) * gap + 44;
-        const float y = -barH / 2f - 8;
-        UISprite bar = Sprite(options, BasePath, top.transform, "ModeBase", 0, y, barW, barH, -30);
-        Sprite(options, FramePath, top.transform, "ModeFrame", 0, y + 3, barW - 14, barH - 8, -29);
-        bar.gameObject.AddComponent<BoxCollider>().size = new Vector3(barW, barH, 1); // clicks on it stay off the dragon
+        Transform top = Anchored("Anchor-Top", UIAnchor.Side.Top).transform;
+        const float y = -BarHeight / 2f;
+        barBase = Sprite(options, BasePath, top, "BarBase", 0, y, 1200, BarHeight, -30);
+        barFrame = Sprite(options, FramePath, top, "BarFrame", 0, y + 3, 1200 - 14, BarHeight - 8, -29);
+        barBlock = barBase.gameObject.AddComponent<BoxCollider>(); // clicks on it stay off the dragon
+        FitBar();
+        const int w = 132, gap = 8;
         for (int i = 0; i < modes.Length; i++)
         {
             StudioMode mode = modes[i];
-            modeButtons[mode] = Button(top.transform, "Mode" + mode, (i - (modes.Length - 1) / 2f) * (w + gap), y, w, 44,
-                Title(mode), 22, () => SetMode(mode), scale: 0.86f);
+            modeButtons[mode] = Button(top, "Mode" + mode, (i - (modes.Length - 1) / 2f) * (w + gap), y, w, 42,
+                Title(mode), 21, () => SetMode(mode), scale: 0.8f);
         }
+
+        Transform left = Anchored("Anchor-TopLeft", UIAnchor.Side.TopLeft).transform;
+        HelpLabel(left, "Title", Margin + 16, -20, 320, 21, "Dragon Studio", Color.white, height: 24);
+        HelpLabel(left, "Species", Margin + 16, -39, 320, 14, DevScene.SpeciesTitle, Faint, height: 16);
+
+        Transform right = Anchored("Anchor-TopRight", UIAnchor.Side.TopRight).transform;
+        float x = -Margin - 4;
+        if (GameSession.Active)
+        {
+            Button(right, "BackToGame", x - 76, y, 152, 42, "Back to game", 19, DevScene.RequestClose, scale: 0.8f);
+            x -= 164;
+        }
+        helpButton = Sprite(custom, HelpSpritePath, right, "HelpButton", x - 26, y, 54, 47, 10);
+        helpButton.spriteName = HelpUp;
+        helpButton.gameObject.AddComponent<BoxCollider>().size = new Vector3(54, 47, 1);
+        UIEventListener events = UIEventListener.Get(helpButton.gameObject);
+        events.onHover += (_, over) => helpButton.spriteName = over ? HelpLit : HelpUp;
+        events.onPress += (_, down) => helpButton.spriteName = down ? HelpDown : HelpLit;
+        OnClick(helpButton.gameObject, () => SetHelp(!HelpOpen));
+        x -= 64;
+        showBonesToggle = Toggle(right, "ShowBones", x - 88, y, 176, 42, "Show bones", ShowBones, on => ShowBones = on);
+    }
+
+    /// <summary>The bar's sprites as wide as the screen (in UI units: 768 high, so the width follows the window's shape).</summary>
+    private void FitBar()
+    {
+        int width = Mathf.CeilToInt(Screen.width / Unit) + 4;
+        if (width == barWidth || barBase == null)
+            return;
+        barWidth = width;
+        barBase.width = width;
+        barFrame.width = width - 14;
+        barBlock.size = new Vector3(width, BarHeight, 1);
+    }
+
+    // ------------------------------------------------------------------ the right panel (Shape): shapes and controls
+
+    private GameObject rightBar;
+    private Panel libraryPanel;
+    private Section shapesSection, controlsSection;
+    private const float RightScrollX = -14;
+    private const int RightScrollWidth = RightWidth - 76;
+
+    /// <summary>On the right in Shape mode: the shapes to drag onto the dragon (and New part), and the list of controls
+    /// (folded: making and managing controls comes after editing them). A scrolling panel like the left one's.</summary>
+    private void BuildRight()
+    {
+        Transform anchor = Anchored("Anchor-Right", UIAnchor.Side.Right).transform;
+        rightBar = Child(anchor, "RightPanel");
+        Transform side = rightBar.transform;
+        side.localPosition = new Vector3(-(Margin + RightWidth / 2f), 0, 0);
+        float middle = Top - Height / 2f;
+        UISprite b = Sprite(options, BasePath, side, "Base", 0, middle, RightWidth, Height, -30);
+        Sprite(options, FramePath, side, "Frame", 0, middle + 8, RightWidth - 24, Height - 18, -29);
+        Sprite(options, InsetPath, side, "Inset", 0, (InsetTop + InsetBottom) / 2, RightWidth - 36, Mathf.RoundToInt(InsetTop - InsetBottom), -28);
+        b.gameObject.AddComponent<BoxCollider>().size = new Vector3(RightWidth, Height, 1); // clicks on it stay off the dragon
+        libraryPanel = BuildPanel(side, ClipTop, RightScrollX, RightScrollWidth);
+        shapesSection = AddSection(libraryPanel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
+        controlsSection = AddSection(libraryPanel, "Controls", 52, _ => { }); // filled per editor (BuildControlRows)
+        controlsSection.Open = false;
+        LayoutSections(libraryPanel);
+        libraryPanel.Scroll.ResetPosition();
+    }
+
+    // ------------------------------------------------------------------ the hint line along the bottom
+
+    private Transform hintAt;
+    private UISprite hintBase;
+    private UILabel hint;
+    private (StudioMode, Selection, int, bool) hintShown;
+    private bool hintMade;
+    private float hintLeft = -1, hintRight = -1;
+
+    /// <summary>One line (two if need be) of what the mouse and keys do with what's selected, along the bottom of the
+    /// view (the ? window has them all). It takes no clicks: the dragon is under it.</summary>
+    private void BuildHint()
+    {
+        hintAt = Child(Anchored("Anchor-Bottom", UIAnchor.Side.Bottom).transform, "Hint").transform;
+        hintBase = Sprite(options, InsetPath, hintAt, "Base", 0, 30, 500, 48, -30);
+        hint = Label(hintAt, "Text", 0, 30, 480, 40, 17, "", lines: 2);
+    }
+
+    private void RefreshHint()
+    {
+        // Centred in the view, as wide as it (it changes with the right panel and the window).
+        float left = ViewLeft / Unit, right = ViewRight / Unit, width = Screen.width / Unit;
+        if (left != hintLeft || right != hintRight)
+        {
+            hintLeft = left;
+            hintRight = right;
+            hintAt.localPosition = new Vector3((left + right) / 2 - width / 2, 0, 0);
+            int w = Mathf.RoundToInt(right - left - 28);
+            hintBase.width = w;
+            hint.width = w - 24;
+        }
+        PartMaker maker = DevScene.Maker;
+        int making = maker is { Busy: true } && Mode == StudioMode.Shape ? maker.Picking ? 1 : 2 : 0;
+        var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null);
+        if (hintMade && hintShown.Equals(now))
+            return;
+        hintMade = true;
+        hintShown = now;
+        const string gap = "      ";
+        SetText(hint, Mode switch
+        {
+            StudioMode.Paint => "Pick a slot, then its colour on the palette\nChange…: your own image for a map",
+            StudioMode.Play => "Click an animation to play it\nSpace / Backspace: next / previous",
+            _ when making == 1 => "Point at the dragon: what a bone moves lights up\nClick: take it" + gap + "Esc: cancel",
+            _ when making == 2 => "Name it, then Save part\nSpace / Backspace: its animations" + gap + "Esc: cancel",
+            _ => shownKind switch
+            {
+                Selection.Bone => "End arrow: length" + gap + "Ring or wheel: thickness\nR: reset" + gap + "M: mirror" + gap + "F: focus" + gap + "Esc: back",
+                Selection.Control => "End arrow: length" + gap + "Ring: thickness" + gap + "Ball or wheel: size\nDouble-click: its bones" + gap + "R: reset" + gap + "M: mirror" + gap + "Esc: back",
+                Selection.Part => "Arrows: move" + gap + "Tip arrow: length\nBall or wheel: size" + gap + "Delete: remove" + gap + "M: mirror",
+                _ when now.Item4 => "Inside a control: click one of its bones\nEsc, or double-click empty space: back out",
+                _ => "Click a control, a bone or a part to edit it\nDouble-click a control: its bones" + gap + "Drag shapes in",
+            },
+        });
     }
 
     private void SetMode(StudioMode mode)
@@ -368,6 +481,8 @@ internal sealed class StudioUi
         Mode = mode;
         foreach (var page in pages)
             page.Value.SetActive(page.Key == mode);
+        if (rightBar != null)
+            rightBar.SetActive(mode == StudioMode.Shape);
         foreach (var b in modeButtons)
             Highlight(b.Value, b.Key == mode);
     }
@@ -399,6 +514,8 @@ internal sealed class StudioUi
         if (down)
             pressStartedHere = over;
         HasMouse = held ? pressStartedHere : over;
+        sliding = held && pressStartedHere;
+        FitBar();
 
         while (pending.Count > 0)
         {
@@ -412,11 +529,21 @@ internal sealed class StudioUi
                 Plugin.Log.LogError("sidebar: " + e);
             }
         }
-        if (Mode == StudioMode.Shape && Tab == ShapeTab.Bones)
-            RefreshShape();
+        if (saveOnRelease != null && !Input.GetMouseButton(0))
+        {
+            Action save = saveOnRelease;
+            saveOnRelease = null;
+            save();
+        }
+        if (Mode == StudioMode.Shape)
+        {
+            RefreshSelection();
+            RefreshLibrary();
+        }
         RefreshMaker();
-        if (Mode == StudioMode.Shape && Tab == ShapeTab.Parts && !(DevScene.Maker?.Busy ?? false))
-            RefreshParts();
+        RefreshHint();
+        if (showBonesToggle != null && showBonesToggle.IsChecked() != ShowBones)
+            showBonesToggle.SetChecked(ShowBones);
         FileDialog.Tick();
         if (Mode == StudioMode.Paint)
             TickPaint();
@@ -425,94 +552,321 @@ internal sealed class StudioUi
         TickHelp();
     }
 
-    // ------------------------------------------------------------------ Shape
+    // ------------------------------------------------------------------ Shape: the left panel, what's selected
 
     private const string NameFieldPath = "Anchor-Center/DragonDetails/TxtEditDragonName"; // in the customisation window
+    private const int PanelW = Width - 52; // the left panel's rows, centred
+    private const float BoxY = InsetTop - 52, TitleY = InsetTop - 30, SubY = InsetTop - 74, RowsTop = InsetTop - 128;
 
-    private UILabel boneTitle, boneInfo, controlButtonText;
+    /// <summary>What the left panel shows: the kind of thing selected (the bone editor's or the parts').</summary>
+    private enum Selection
+    {
+        None,
+        Bone,
+        Control,
+        Part,
+    }
+
+    /// <summary>A slider for a factor, on a log scale (×0.5 and ×2 equally far from ×1), its value written beside it.</summary>
+    private sealed class ValueRow
+    {
+        public GameObject Go;
+        public UISlider Slider;
+        public UILabel Value;
+        public float Min = 0.25f, Max = 4f;
+        public int ShownHundredths = int.MinValue;
+    }
+
+    private GameObject selectionPage, noneGroup, boneGroup, controlGroup, partGroup;
+    private Selection shownKind = (Selection)(-1);
+    private UILabel selTitle, selSub;
     private UIInput controlName;
-    private KAToggleButton mirrorToggle;
-    private KAButton resetBone, controlButton;
-    private object nameFor;      // the control whose name the field holds
-    private Panel shapePanel;
-    private Section controlsSection;
+    private object nameFor; // the control whose name the field holds
+    private ValueRow boneLength, boneThickness, controlLength, controlThickness, controlSize, partSize, partLength;
+    private KAToggleButton boneMirror, controlMirror, partMirror, alongSkin, keepsAngle, otherSide;
+    private KAButton makeControl, deleteControl;
+    private UILabel deleteControlText;
+    private Action saveOnRelease; // a slider was dragged: saved once the button is up
+    private (Selection, object, string, int, bool, bool) shownHeader;
+    private bool headerShown;
 
-    public ShapeTab Tab { get; private set; } = ShapeTab.Bones;
-    private readonly Dictionary<ShapeTab, GameObject> shapeTabPages = new();
-    private readonly Dictionary<ShapeTab, KAToggleButton> shapeTabs = new();
-    private const float ShapeTabsY = InsetTop - 30, ShapePanelTop = InsetTop - 60;
-
+    /// <summary>The Shape page: a box naming what's selected (a control's name can be typed over), then that thing's
+    /// values, options and actions; rarer actions at the bottom, under More. In place of all that while a part is being
+    /// made: the part maker's steps.</summary>
     private void BuildShape(Transform page)
     {
-        // Two tabs over the page: Bones and Parts.
-        Transform row = shapeTabsRow = Child(page, "Tabs").transform;
-        ShapeTab[] tabs = { ShapeTab.Bones, ShapeTab.Parts };
-        for (int i = 0; i < tabs.Length; i++)
-        {
-            ShapeTab tab = tabs[i];
-            shapeTabs[tab] = TabButton(row, "Tab" + tab, ScrollX + (i - 0.5f) * 138, ShapeTabsY, 134, 44, tab.ToString(), 20, down: true,
-                () => SetShapeTab(tab));
-            shapeTabPages[tab] = Child(page, tab + "Tab");
-        }
-        BuildBones(shapeTabPages[ShapeTab.Bones].transform);
-        BuildParts(shapeTabPages[ShapeTab.Parts].transform);
-        BuildNewPart(page);
-        SetShapeTab(Tab);
-    }
-
-    private void SetShapeTab(ShapeTab tab)
-    {
-        Tab = tab;
-        foreach (var page in shapeTabPages)
-            page.Value.SetActive(page.Key == tab);
-        shapeTabs[tab].SetChecked(true);
-    }
-
-    private void BuildBones(Transform page)
-    {
-        Panel panel = shapePanel = BuildPanel(page, ShapePanelTop);
-        AddSection(panel, "Selected", 208, BuildSelected);
-        controlsSection = AddSection(panel, "Controls", 52, _ => { });
-        AddSection(panel, "View", 114, BuildView);
-        LayoutSections(panel);
-        panel.Scroll.ResetPosition();
-    }
-
-    private const int SectionWidth = ScrollWidth - 12;
-
-    private void BuildSelected(Section section)
-    {
-        Transform body = section.Body;
-        const int w = SectionWidth;
-        // The box: the selected bone (or control, whose name can be typed over), or where you are.
-        Box(body, "BoneBox", 0, -56, w, 100);
-        boneTitle = Label(body, "BoneName", 0, -32, w - 20, 40, 24, "");
-        controlName = NameField(body, "ControlName", 0, -30, w - 32);
+        selectionPage = Child(page, "Selection");
+        Transform t = selectionPage.transform;
+        Box(t, "SelBox", 0, BoxY, PanelW, 92);
+        selTitle = Label(t, "Title", 0, TitleY, PanelW - 20, 36, 24, "");
+        controlName = NameField(t, "ControlName", 0, TitleY - 4, PanelW - 32);
         controlName.gameObject.SetActive(false);
-        boneInfo = Label(body, "BoneInfo", 0, -79, w - 20, 46, 18, "", Faint);
-        // Scaled ovals draw 44 high for 40.
-        controlButton = Button(body, "Control", 0, -132, w - 20, 40, "Add control", 18, () =>
-        {
-            if (DevScene.Editor is not { } editor)
-                return;
-            if (editor.SelectedIsControl)
-                editor.RemoveControl();
-            else
-                editor.AddControl();
-        }, scale: 0.72f);
-        controlButtonText = controlButton.GetComponentInChildren<UILabel>(true);
-        resetBone = Button(body, "ResetBone", -68, -182, 124, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
-        Button(body, "ResetAll", 68, -182, 124, 40, "Reset all", 18, () => DevScene.Editor?.ResetAll(), scale: 0.72f);
+        selSub = Label(t, "Sub", 0, SubY, PanelW - 20, 40, 17, "", Faint, lines: 2);
+        noneGroup = BuildNothing(t);
+        boneGroup = BuildBone(t);
+        controlGroup = BuildControl(t);
+        partGroup = BuildPart(t);
+        BuildNewPart(page);
     }
 
-    private void BuildView(Section section)
+    private GameObject BuildNothing(Transform parent)
     {
-        mirrorToggle = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
-            on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; });
-        Toggle(section.Body, "ShowBones", 0, -84, SectionWidth, 50, "Show bones", ShowBones, on => ShowBones = on);
+        GameObject g = Child(parent, "Nothing");
+        Transform t = g.transform;
+        HelpLabel(t, "Whole", -PanelW / 2f + 4, RowsTop, PanelW, 17, "The whole dragon", Faint, height: 26);
+        Button(t, "ResetAll", 0, RowsTop - 42, PanelW - 20, 40, "Reset all proportions", 18, () => DevScene.Editor?.ResetAll(), scale: 0.72f);
+        return g;
     }
 
-    // ------------------------------------------------------------------ Shape: the list of controls
+    private GameObject BuildBone(Transform parent)
+    {
+        GameObject g = Child(parent, "Bone");
+        Transform t = g.transform;
+        boneLength = FactorRow(t, "Length", RowsTop, f => EditBones(e => e.SetSelectedLength(f)));
+        boneThickness = FactorRow(t, "Thickness", RowsTop - 50, f => EditBones(e => e.SetSelectedRadius(f)));
+        boneMirror = Toggle(t, "Mirror", 0, RowsTop - 106, PanelW, 48, "Mirror left / right", true, SetEditorMirror);
+        Button(t, "Reset", 0, RowsTop - 160, 160, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
+        HelpLabel(t, "More", -PanelW / 2f + 4, RowsTop - 214, PanelW, 17, "More", Faint, height: 26);
+        makeControl = Button(t, "MakeControl", 0, RowsTop - 252, PanelW - 20, 40, "Make this bone a control", 18,
+            () => DevScene.Editor?.AddControl(), scale: 0.72f);
+        return g;
+    }
+
+    private GameObject BuildControl(Transform parent)
+    {
+        GameObject g = Child(parent, "Control");
+        Transform t = g.transform;
+        // Length and thickness go on every bone in it (on top of their own), size scales the whole branch.
+        controlLength = FactorRow(t, "Length", RowsTop, f => EditBones(e => e.SetSelectedLength(f)));
+        controlThickness = FactorRow(t, "Thickness", RowsTop - 50, f => EditBones(e => e.SetSelectedRadius(f)));
+        controlSize = FactorRow(t, "Size", RowsTop - 100, f => EditBones(e => e.SetSelectedSize(f)));
+        controlMirror = Toggle(t, "Mirror", 0, RowsTop - 156, PanelW, 48, "Mirror left / right", true, SetEditorMirror);
+        Button(t, "Reset", -77, RowsTop - 210, 142, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
+        Button(t, "EditBones", 77, RowsTop - 210, 142, 40, "Edit its bones", 18, () => DevScene.Editor?.EnterSelected(), scale: 0.72f);
+        HelpLabel(t, "More", -PanelW / 2f + 4, RowsTop - 264, PanelW, 17, "More", Faint, height: 26);
+        deleteControl = Button(t, "Delete", 0, RowsTop - 302, PanelW - 20, 40, "Delete control", 18,
+            () => DevScene.Editor?.RemoveControl(), scale: 0.72f);
+        deleteControlText = deleteControl.GetComponentInChildren<UILabel>(true);
+        return g;
+    }
+
+    private GameObject BuildPart(Transform parent)
+    {
+        GameObject g = Child(parent, "Part");
+        Transform t = g.transform;
+        partSize = FactorRow(t, "Size", RowsTop, f => EditParts(p => p.SetSelectedSize(f)));
+        partLength = FactorRow(t, "Length", RowsTop - 50, f => EditParts(p => p.SetSelectedLength(f)));
+        // Mirrored: a twin on the other side, edited with it (M too).
+        partMirror = Toggle(t, "Mirror", 0, RowsTop - 106, PanelW, 48, "Mirror left / right", false, on => DevScene.Parts?.SetMirroring(on));
+        // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own angle.
+        HelpLabel(t, "Points", -PanelW / 2f + 4, RowsTop - 150, PanelW, 17, "Points", Faint, height: 26);
+        alongSkin = Toggle(t, "AlongSkin", 0, RowsTop - 186, PanelW, 48, "Along the skin", false, _ => DevScene.Parts?.SetKeepsAngle(false));
+        keepsAngle = Toggle(t, "KeepsAngle", 0, RowsTop - 236, PanelW, 48, "Keeps its angle", false, _ => DevScene.Parts?.SetKeepsAngle(true));
+        otherSide = Toggle(t, "OtherSide", 0, RowsTop - 292, PanelW, 48, "Moves with the other side", false, on => DevScene.Parts?.SetOtherSide(on));
+        Button(t, "Remove", 0, RowsTop - 352, PanelW - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
+        return g;
+    }
+
+    private static void SetEditorMirror(bool on)
+    {
+        if (DevScene.Editor != null)
+            DevScene.Editor.Mirror = on;
+    }
+
+    private void EditBones(Action<BoneEditor> edit)
+    {
+        if (DevScene.Editor is not { } editor)
+            return;
+        edit(editor);
+        saveOnRelease = () => DevScene.Editor?.Commit();
+    }
+
+    private void EditParts(Action<Parts> edit)
+    {
+        if (DevScene.Parts is not { } parts)
+            return;
+        edit(parts);
+        saveOnRelease = () => DevScene.Parts?.Commit();
+    }
+
+    /// <summary>A row: its name on the left, the slider, the value (×1.00) on the right.</summary>
+    private ValueRow FactorRow(Transform parent, string name, float y, Action<float> changed)
+    {
+        ValueRow row = new() { Go = Child(parent, name) };
+        Transform t = row.Go.transform;
+        HelpLabel(t, "Label", -PanelW / 2f + 4, y, 92, 19, name, Color.white, height: 30);
+        row.Slider = Slider(t, "Slider", 12, y, 140, v => changed(Mathf.Exp(Mathf.Lerp(Mathf.Log(row.Min), Mathf.Log(row.Max), v))));
+        row.Value = Label(t, "Value", PanelW / 2f - 30, y, 60, 28, 18, "", Faint);
+        return row;
+    }
+
+    /// <summary>A row's slider and value from the selection (not while a slider is being dragged).</summary>
+    private void Sync(ValueRow row, float value, float min, float max)
+    {
+        row.Min = min;
+        row.Max = max;
+        if (!sliding)
+        {
+            float v = Mathf.InverseLerp(Mathf.Log(min), Mathf.Log(max), Mathf.Log(Mathf.Max(value, 1e-4f)));
+            if (Mathf.Abs(row.Slider.value - v) > 0.002f)
+            {
+                syncingSliders = true;
+                row.Slider.value = v;
+                syncingSliders = false;
+            }
+        }
+        int hundredths = Mathf.RoundToInt(value * 100);
+        if (hundredths != row.ShownHundredths)
+        {
+            row.ShownHundredths = hundredths;
+            SetText(row.Value, "×" + F(value));
+        }
+    }
+
+    private static void Check(KAToggleButton toggle, bool on)
+    {
+        if (toggle.IsChecked() != on)
+            toggle.SetChecked(on);
+    }
+
+    /// <summary>The left panel for what's selected now: the selected part, else the bone editor's control or bone, else
+    /// nothing. Texts only when something they show changed (garbage every frame means more frequent collections, which
+    /// stall); sliders and ticks every frame (they follow the handles, the wheel and the keys).</summary>
+    private void RefreshSelection()
+    {
+        BoneEditor editor = DevScene.Editor;
+        Parts parts = DevScene.Parts;
+        Selection kind = parts is { HasSelection: true } ? Selection.Part
+            : editor is { SelectedIsControl: true } ? Selection.Control
+            : editor is { HasSelection: true } ? Selection.Bone
+            : Selection.None;
+        if (kind != shownKind)
+        {
+            shownKind = kind;
+            noneGroup.SetActive(kind == Selection.None);
+            boneGroup.SetActive(kind == Selection.Bone);
+            controlGroup.SetActive(kind == Selection.Control);
+            partGroup.SetActive(kind == Selection.Part);
+            controlName.gameObject.SetActive(kind == Selection.Control);
+            headerShown = false;
+        }
+        if (editor != null)
+            RefreshControlName(editor, kind == Selection.Control);
+
+        switch (kind)
+        {
+            case Selection.Bone:
+                Sync(boneLength, editor.SelectedLength, BoneEditor.FactorMin, BoneEditor.FactorMax);
+                Sync(boneThickness, editor.SelectedRadius, BoneEditor.FactorMin, BoneEditor.FactorMax);
+                Check(boneMirror, editor.Mirror);
+                Header((kind, editor.SelectedLabel, editor.InsideName, 0, editor.Mirror && editor.SelectedHasTwin, editor.CanAddControl), () =>
+                {
+                    SetText(selTitle, editor.SelectedLabel);
+                    SetText(selSub, (editor.InsideName is { } inside ? "a bone of " + inside : "a bone in no control") +
+                                    (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : ""));
+                    makeControl.SetDisabled(!editor.CanAddControl);
+                });
+                break;
+            case Selection.Control:
+                Sync(controlLength, editor.SelectedLength, BoneEditor.FactorMin, BoneEditor.FactorMax);
+                Sync(controlThickness, editor.SelectedRadius, BoneEditor.FactorMin, BoneEditor.FactorMax);
+                Sync(controlSize, editor.SelectedSize, editor.SelectedSizeMin, editor.SelectedSizeMax);
+                Check(controlMirror, editor.Mirror);
+                Header((kind, editor.SelectedControlKey, null, editor.SelectedControlBones, editor.Mirror && editor.SelectedControlHasTwin,
+                        editor.SelectedControlIsDefault), () =>
+                {
+                    SetText(selTitle, "");
+                    SetText(selSub, $"a control of {editor.SelectedControlBones} bones" +
+                                    (editor.Mirror && editor.SelectedControlHasTwin ? "\nand the other side" : ""));
+                    SetText(deleteControlText, editor.SelectedControlIsDefault ? "Turn this control off" : "Delete control");
+                });
+                break;
+            case Selection.Part:
+                Sync(partSize, parts.SelectedSize, Parts.SizeSliderMin, Parts.SizeSliderMax);
+                if (parts.SelectedCanLengthen)
+                    Sync(partLength, parts.SelectedLength, Parts.LengthMin, Parts.LengthMax);
+                // A click on a ticked one unticks it: the part's own setting decides, every frame.
+                bool keeps = parts.SelectedKeepsAngle;
+                Check(alongSkin, !keeps);
+                Check(keepsAngle, keeps);
+                Check(otherSide, parts.SelectedOtherSide);
+                Check(partMirror, parts.SelectedMirroring);
+                Header((kind, parts.SelectedKey, parts.SelectedBone, 0, parts.SelectedHasTwin, parts.SelectedHasSides), () =>
+                {
+                    SetText(selTitle, parts.SelectedName);
+                    SetText(selSub, "a part on " + parts.SelectedBone + (parts.SelectedHasTwin ? "\nand its twin" : ""));
+                    partLength.Go.SetActive(parts.SelectedCanLengthen);
+                    otherSide.SetDisabled(!parts.SelectedHasSides);
+                });
+                break;
+            default:
+                Header((kind, null, editor?.InsideName, parts?.Count ?? 0, false, false), () =>
+                {
+                    bool inside = editor?.InsideName != null;
+                    SetText(selTitle, inside ? "Inside: " + editor.InsideName : "Nothing selected");
+                    SetText(selSub, inside ? "its bones and controls\nEsc: back out" : "Click a control, a bone or a part\non the dragon");
+                });
+                break;
+        }
+    }
+
+    /// <summary>Runs <paramref name="show"/> when what the header shows has changed.</summary>
+    private void Header((Selection, object, string, int, bool, bool) now, Action show)
+    {
+        if (headerShown && shownHeader.Equals(now))
+            return;
+        headerShown = true;
+        shownHeader = now;
+        show();
+    }
+
+    /// <summary>The control's name field: while it's typed into, it's left alone. Once it isn't (Enter, a click
+    /// elsewhere), what it holds names the control it was filled for: still the selected one, as the editor handles a
+    /// click on another control after this, in the same frame. Then it follows the selection.</summary>
+    private void RefreshControlName(BoneEditor editor, bool control)
+    {
+        if (controlName.isSelected)
+            return;
+        if (control && nameFor == editor.SelectedControlKey && controlName.value != editor.SelectedControlName)
+        {
+            editor.RenameControl(controlName.value);
+            controlName.value = editor.SelectedControlName; // an empty name isn't taken
+        }
+        if (nameFor != editor.SelectedControlKey)
+        {
+            nameFor = editor.SelectedControlKey;
+            if (control)
+                controlName.value = editor.SelectedControlName;
+        }
+    }
+
+    private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+
+    // ------------------------------------------------------------------ Shape: the right panel's shapes and controls
+
+    private void RefreshLibrary()
+    {
+        if (DevScene.Parts is { } parts)
+            RefreshShapeTiles(parts);
+        if (DevScene.Editor is { } editor)
+        {
+            if (rowsFor != editor || rowsVersion != editor.ControlsVersion)
+            {
+                rowsFor = editor;
+                rowsVersion = editor.ControlsVersion;
+                BuildControlRows(editor);
+            }
+            for (int i = 0; i < rowNames.Count; i++)
+            {
+                bool lit = editor.ControlSelectedAt(i);
+                if (rowNames[i].IsChecked() == lit) // the row's own look: light when unchecked
+                    rowNames[i].SetChecked(!lit);
+            }
+        }
+        float wheel = Input.mouseScrollDelta.y;
+        if (HasMouse && wheel != 0 && Input.mousePosition.x >= ViewRight)
+            libraryPanel.Scroll.Scroll(wheel * 0.1f);
+    }
 
     private const int RowHeight = 40, RowGap = 4;
     private const string CloseButtonPath = "PfUiHotKeysPopUp/Anchor-Center/BtnClose"; // Settings: the hotkeys popup's
@@ -541,7 +895,8 @@ internal sealed class StudioUi
             if (DevScene.Editor == editor && editor.ControlsVersion == version)
                 a(editor);
         }
-        const float left = -SectionWidth / 2f;
+        int width = libraryPanel.W - 12;
+        float left = -width / 2f;
         for (int i = 0; i < n; i++)
         {
             int index = i;
@@ -552,7 +907,7 @@ internal sealed class StudioUi
             row.transform.localPosition = new Vector3(0, -4 - RowHeight / 2f - i * (RowHeight + RowGap), 0);
             controlRows.Add(row);
             TickBox(row.transform, left + RowHeight / 2f, isOn, value => Act(e => e.SetControlOn(index, value)));
-            float from = left + RowHeight + 4, to = SectionWidth / 2f - (mine ? RowHeight : 0);
+            float from = left + RowHeight + 4, to = width / 2f - (mine ? RowHeight : 0);
             KAToggleButton name = NameRow(row.transform, (from + to) / 2, Mathf.RoundToInt(to - from), editor.ControlNameAt(i),
                 editor.ControlDepthAt(i), isOn, () => Act(e => e.SelectControlAt(index)));
             rowNames.Add(name);
@@ -563,11 +918,11 @@ internal sealed class StudioUi
         {
             GameObject row = Child(body, "None");
             controlRows.Add(row);
-            Label(row.transform, "Text", 0, -26, SectionWidth - 20, 44, 17, "None yet: pick a bone, then Add control", Faint);
+            Label(row.transform, "Text", 0, -26, width - 10, 44, 16, "None yet: select a bone, then\nMake this bone a control", Faint, lines: 2);
         }
         controlsSection.BodyHeight = n == 0 ? 52 : 4 + n * (RowHeight + RowGap);
         Show(controlsSection.Summary, n == 0 ? "" : n - on == 0 ? $"{n}" : $"{on} on, {n - on} off");
-        LayoutSections(shapePanel);
+        LayoutSections(libraryPanel);
     }
 
     /// <summary>A square tick box (Settings' toggle row, without its label).</summary>
@@ -673,119 +1028,17 @@ internal sealed class StudioUi
         return input;
     }
 
-    private (bool, bool, string, float, float, float, int, bool, string, bool) shownBone;
-    private bool boneShown;
-
-    private void RefreshShape()
-    {
-        BoneEditor editor = DevScene.Editor;
-        if (editor == null)
-            return;
-        bool control = editor.SelectedIsControl;
-        if (rowsFor != editor || rowsVersion != editor.ControlsVersion)
-        {
-            rowsFor = editor;
-            rowsVersion = editor.ControlsVersion;
-            BuildControlRows(editor);
-        }
-        for (int i = 0; i < rowNames.Count; i++)
-        {
-            bool lit = editor.ControlSelectedAt(i);
-            if (rowNames[i].IsChecked() == lit) // the row's own look: light when unchecked
-                rowNames[i].SetChecked(!lit);
-        }
-        float wheel = Input.mouseScrollDelta.y;
-        if (HasMouse && wheel != 0)
-            shapePanel.Scroll.Scroll(wheel * 0.1f);
-        // The name field: while it's typed into, it's left alone. Once it isn't (Enter, a click elsewhere), what it
-        // holds names the control it was filled for: still the selected one, as the editor handles a click on another
-        // control after this, in the same frame. Then it follows the selection.
-        if (!controlName.isSelected)
-        {
-            if (control && nameFor == editor.SelectedControlKey && controlName.value != editor.SelectedControlName)
-            {
-                editor.RenameControl(controlName.value);
-                controlName.value = editor.SelectedControlName; // an empty name isn't taken
-            }
-            if (nameFor != editor.SelectedControlKey)
-            {
-                nameFor = editor.SelectedControlKey;
-                if (control)
-                    controlName.value = editor.SelectedControlName;
-            }
-        }
-        // Strings only when something changed (garbage every frame means more frequent collections, which stall).
-        var now = (editor.HasSelection, control, control ? editor.SelectedControlName : editor.SelectedLabel,
-                   editor.SelectedLength, editor.SelectedRadius, editor.SelectedSize, editor.SelectedControlBones,
-                   editor.Mirror && (control ? editor.SelectedControlHasTwin : editor.SelectedHasTwin), editor.InsideName,
-                   editor.CanAddControl);
-        if (!shownBone.Equals(now) || !boneShown)
-        {
-            boneShown = true;
-            shownBone = now;
-            bool twin = now.Item8;
-            string title, info;
-            if (control)
-            {
-                title = "";
-                info = $"size ×{F(editor.SelectedSize)}    {editor.SelectedControlBones} bones" +
-                       (twin ? "\nand the other side" : "\ndouble-click: its bones");
-            }
-            else if (editor.HasSelection)
-            {
-                title = editor.SelectedLabel;
-                info = $"length ×{F(editor.SelectedLength)}    radius ×{F(editor.SelectedRadius)}" + (twin ? "\nand the other side" : "");
-            }
-            else if (editor.InsideName != null)
-            {
-                title = "Inside: " + editor.InsideName;
-                info = "Esc, or double-click\nempty space: back out";
-            }
-            else
-            {
-                title = "Click a bone";
-                info = "or a control, to pick it here";
-            }
-            SetText(boneTitle, title);
-            SetText(boneInfo, info);
-            if (controlName.gameObject.activeSelf != control)
-                controlName.gameObject.SetActive(control);
-            resetBone.SetDisabled(!editor.HasAnySelection);
-            SetText(controlButtonText, !control ? "Add control" : editor.SelectedControlIsDefault ? "Turn control off" : "Delete control");
-            controlButton.SetDisabled(!control && !editor.CanAddControl);
-        }
-        if (mirrorToggle.IsChecked() != editor.Mirror) // M on the keyboard
-            mirrorToggle.SetChecked(editor.Mirror);
-    }
-
-    private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
-
-    // ------------------------------------------------------------------ Shape > Parts
-
-    private Panel partsPanel;
-    private Section shapesSection;
-    private UILabel partTitle, partInfo;
-    private KAButton removePart;
     private readonly List<Texture2D> icons = new();
     private readonly Dictionary<string, Texture2D> iconOf = new(); // by shape key and mesh (made once per cut)
     private readonly List<GameObject> shapeTiles = new();
     private Parts tilesFor;
     private string tilesShown;
-
-    private void BuildParts(Transform page)
-    {
-        Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
-        shapesSection = AddSection(panel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
-        AddSection(panel, "Selected part", 356, BuildSelectedPart);
-        LayoutSections(panel);
-        panel.Scroll.ResetPosition();
-    }
-
-    private const int TileColumns = 3, TileStep = 88, TileRow = 108;
+    private const int TileColumns = 3, TileRow = 104;
+    private const float TileScale = 0.6f;
 
     /// <summary>The shapes to add, as tiles (the customisation window's cells), three to a row: the mod's own (the
-    /// spike), then the player's (cut at a bone in Add new part). Press one and drag it onto the dragon. Then Add new
-    /// part. Made again when the parts are (a part was saved) or the shapes change.</summary>
+    /// spike), then the player's (cut at a bone with New part), then New part itself. Press a shape and drag it onto the
+    /// dragon. Made again when the parts are (a part was saved) or the shapes change.</summary>
     private void RefreshShapeTiles(Parts parts)
     {
         var list = parts.ShapeList.ToList();
@@ -798,20 +1051,28 @@ internal sealed class StudioUi
             Object.Destroy(old);
         shapeTiles.Clear();
         Transform body = shapesSection.Body;
+        float step = libraryPanel.W / (float)TileColumns;
+        float X(int i) => -libraryPanel.W / 2f + (i % TileColumns + 0.5f) * step;
+        float Y(int i) => -50 - i / TileColumns * TileRow;
         for (int i = 0; i < list.Count; i++)
         {
             (string key, string title, bool user) = list[i];
-            float x = -SectionWidth / 2f + 46 + i % TileColumns * TileStep, y = -52 - i / TileColumns * TileRow;
-            ShapeTile(body, key, title, x, y, IconFor(parts, key, user));
+            ShapeTile(body, key, title, X(i), Y(i), IconFor(parts, key, user));
         }
-        int rows = (list.Count + TileColumns - 1) / TileColumns;
-        float below = -rows * TileRow - 18;
-        GameObject rest = Child(body, "AddNew");
-        shapeTiles.Add(rest);
-        Button(rest.transform, "AddNewPart", 0, below - 22, SectionWidth - 20, 40, "Add new part", 18, () => DevScene.Maker?.BeginPick(), scale: 0.72f);
-        Label(rest.transform, "ShapesHint", 0, below - 64, SectionWidth - 20, 26, 17, "Drag a shape onto the dragon", Faint);
-        shapesSection.BodyHeight = -below + 80;
-        LayoutSections(partsPanel);
+        int last = list.Count;
+        GameObject add = Child(body, "NewPart");
+        shapeTiles.Add(add);
+        UITexture tile = Thumb(add.transform, "Icon", X(last), Y(last));
+        tile.transform.parent.localScale = Vector3.one * TileScale;
+        NGUITools.AddWidgetCollider(tile.gameObject);
+        OnClick(tile.gameObject, () => DevScene.Maker?.BeginPick());
+        Label(add.transform, "Plus", X(last), Y(last) + 2, 60, 60, 52, "+", Gold);
+        Label(add.transform, "Name", X(last), Y(last) - 50, Mathf.RoundToInt(step), 24, 17, "New part");
+        int rows = last / TileColumns + 1;
+        float below = -rows * TileRow - 12;
+        Label(add.transform, "Hint", 0, below - 14, libraryPanel.W - 10, 26, 16, "Drag a shape onto the dragon", Faint);
+        shapesSection.BodyHeight = -below + 34;
+        LayoutSections(libraryPanel);
     }
 
     private Texture2D IconFor(Parts parts, string key, bool user)
@@ -837,6 +1098,7 @@ internal sealed class StudioUi
         GameObject holder = Child(body, "Tile " + shape);
         shapeTiles.Add(holder);
         UITexture tile = Thumb(holder.transform, "Icon", x, y);
+        tile.transform.parent.localScale = Vector3.one * TileScale;
         tile.mainTexture = icon;
         NGUITools.AddWidgetCollider(tile.gameObject);
         UIEventListener.Get(tile.gameObject).onPress += (_, down) =>
@@ -844,81 +1106,12 @@ internal sealed class StudioUi
             if (down)
                 pending.Enqueue(() => DevScene.Parts?.BeginNew(shape));
         };
-        Label(holder.transform, "Name", x, y - 58, TileStep, 26, 18, title);
+        Label(holder.transform, "Name", x, y - 50, Mathf.RoundToInt(libraryPanel.W / (float)TileColumns), 24, 17, title);
     }
 
-    private void BuildSelectedPart(Section section)
-    {
-        Transform body = section.Body;
-        const int w = SectionWidth;
-        Box(body, "PartBox", 0, -50, w, 88);
-        partTitle = Label(body, "PartName", 0, -30, w - 20, 36, 24, "");
-        partInfo = Label(body, "PartInfo", 0, -72, w - 20, 40, 18, "", Faint);
-        // Mirrored (a twin on the other side, edited with it), M too.
-        mirrorPart = Toggle(body, "Mirror", 0, -126, w, 48, "Mirror left / right", false,
-            on => pending.Enqueue(() => DevScene.Parts?.SetMirroring(on)));
-        // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own angle.
-        alongSkin = Toggle(body, "AlongSkin", 0, -176, w, 48, "Points along the skin", false,
-            _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(false)));
-        keepsAngle = Toggle(body, "KeepsAngle", 0, -226, w, 48, "Keeps its angle", false,
-            _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(true)));
-        otherSide = Toggle(body, "OtherSide", 0, -276, w, 48, "Moves with the other side", false,
-            on => pending.Enqueue(() => DevScene.Parts?.SetOtherSide(on)));
-        removePart = Button(body, "Remove", 0, -330, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
-    }
-
-    private KAToggleButton mirrorPart, alongSkin, keepsAngle, otherSide;
-    private (bool, object, string, float, float, int, bool, bool) shownPart;
-    private bool partShown;
-
-    private void RefreshParts()
-    {
-        Parts parts = DevScene.Parts;
-        if (parts == null || partTitle == null)
-            return;
-        RefreshShapeTiles(parts);
-        float wheel = Input.mouseScrollDelta.y;
-        if (HasMouse && wheel != 0)
-            partsPanel.Scroll.Scroll(wheel * 0.1f);
-        var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3),
-                   (float)Math.Round(parts.SelectedLength, 3), parts.Count, parts.SelectedHasTwin, parts.SelectedKeepsAngle);
-        // A click on a ticked one unticks it: the part's own setting decides, every frame.
-        bool keeps = parts.SelectedKeepsAngle, any = parts.HasSelection;
-        if (alongSkin.IsChecked() != (any && !keeps))
-            alongSkin.SetChecked(any && !keeps);
-        if (keepsAngle.IsChecked() != (any && keeps))
-            keepsAngle.SetChecked(any && keeps);
-        if (otherSide.IsChecked() != (any && parts.SelectedOtherSide))
-            otherSide.SetChecked(any && parts.SelectedOtherSide);
-        if (mirrorPart.IsChecked() != (any && parts.SelectedMirroring))
-            mirrorPart.SetChecked(any && parts.SelectedMirroring);
-        if (partShown && shownPart.Equals(now))
-            return;
-        partShown = true;
-        shownPart = now;
-        if (parts.HasSelection)
-        {
-            SetText(partTitle, parts.SelectedName);
-            SetText(partInfo, $"on {parts.SelectedBone}    size ×{F(parts.SelectedSize)}" +
-                              (Math.Abs(parts.SelectedLength - 1) > 0.005f ? $"    length ×{F(parts.SelectedLength)}" : "") +
-                              (parts.SelectedHasTwin ? "\nand the other side" : ""));
-        }
-        else
-        {
-            SetText(partTitle, parts.Count == 0 ? "No parts yet" : "Click a part");
-            SetText(partInfo, parts.Count == 0 ? "" : parts.Count == 1 ? "1 part on the dragon" : $"{parts.Count} parts on the dragon");
-        }
-        removePart.SetDisabled(!parts.HasSelection);
-        mirrorPart.SetDisabled(!parts.HasSelection);
-        alongSkin.SetDisabled(!parts.HasSelection);
-        keepsAngle.SetDisabled(!parts.HasSelection);
-        otherSide.SetDisabled(!parts.HasSelection || !parts.SelectedHasSides);
-    }
-
-    // ------------------------------------------------------------------ Shape > Parts > Add new part
+    // ------------------------------------------------------------------ Shape > New part (the part maker)
 
     private const string SliderPath = "Anchor-Center/TabPageAudioVisual/PfUiAudioSettings/MusicGroup/Slider";
-    private Transform shapeTabsRow;
     private GameObject newPartPage, pickGroup, fitGroup;
     private UILabel pickName, pickInfo, fitTitle, fitFrom, cutValue, sinkValue;
     private UIInput partName;
@@ -927,44 +1120,44 @@ internal sealed class StudioUi
     private (string, int, int) pickShown;
     private bool syncingSliders;
 
-    /// <summary>In place of the Parts tab while a part is being made (<see cref="PartMaker"/>): the pick step's
+    /// <summary>In place of the selection while a part is being made (<see cref="PartMaker"/>): the pick step's
     /// instructions and the bone under the mouse, then the ball step's name, sliders, Save and Cancel.</summary>
     private void BuildNewPart(Transform page)
     {
         newPartPage = Child(page, "NewPart");
-        const int w = SectionWidth;
+        const int w = PanelW;
         pickGroup = Child(newPartPage.transform, "Pick");
         Transform pick = pickGroup.transform;
-        Label(pick, "Title", ScrollX, InsetTop - 34, w, 40, 28, "New part");
-        Label(pick, "How", ScrollX, InsetTop - 120, w, 110, 18,
+        Label(pick, "Title", 0f, InsetTop - 34, w, 40, 28, "New part");
+        Label(pick, "How", 0f, InsetTop - 120, w, 110, 18,
             "Point at the dragon: the skin that moves with the bone under the mouse lights up, and everything under that bone.\nClick to take it.", Faint, lines: 6);
-        Box(pick, "BoneBox", ScrollX, InsetTop - 250, w, 104);
-        pickName = Label(pick, "Bone", ScrollX, InsetTop - 222, w - 20, 36, 24, "");
-        pickInfo = Label(pick, "Info", ScrollX, InsetTop - 270, w - 20, 50, 17, "", Faint, lines: 2);
-        Button(pick, "Cancel", ScrollX, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
+        Box(pick, "BoneBox", 0f, InsetTop - 250, w, 104);
+        pickName = Label(pick, "Bone", 0f, InsetTop - 222, w - 20, 36, 24, "");
+        pickInfo = Label(pick, "Info", 0f, InsetTop - 270, w - 20, 50, 17, "", Faint, lines: 2);
+        Button(pick, "Cancel", 0f, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
 
         fitGroup = Child(newPartPage.transform, "Fit");
         Transform fit = fitGroup.transform;
-        fitTitle = Label(fit, "Title", ScrollX, InsetTop - 34, w, 40, 28, "New part");
-        fitFrom = Label(fit, "From", ScrollX, InsetTop - 70, w, 26, 17, "", Faint);
-        Label(fit, "NameLabel", ScrollX, InsetTop - 110, w, 26, 19, "Name");
-        partName = NameField(fit, "Name", ScrollX, InsetTop - 144, w - 12);
-        Label(fit, "CutLabel", ScrollX, InsetTop - 196, w, 26, 19, "How much body comes with it");
-        cutSlider = Slider(fit, "Cut", ScrollX - 24, InsetTop - 230, w - 70, v => DevScene.Maker?.SetCut(CutAt(v)));
-        cutValue = Label(fit, "CutValue", ScrollX + w / 2f - 26, InsetTop - 230, 50, 26, 18, "");
-        Label(fit, "SinkLabel", ScrollX, InsetTop - 276, w, 26, 19, "How deep it sits in the body");
-        sinkSlider = Slider(fit, "Sink", ScrollX - 24, InsetTop - 310, w - 70, v => DevScene.Maker?.SetSink(SinkAt(v)));
-        sinkValue = Label(fit, "SinkValue", ScrollX + w / 2f - 26, InsetTop - 310, 50, 26, 18, "");
-        Label(fit, "Play", ScrollX, InsetTop - 372, w, 54, 17,
+        fitTitle = Label(fit, "Title", 0f, InsetTop - 34, w, 40, 28, "New part");
+        fitFrom = Label(fit, "From", 0f, InsetTop - 70, w, 26, 17, "", Faint);
+        Label(fit, "NameLabel", 0f, InsetTop - 110, w, 26, 19, "Name");
+        partName = NameField(fit, "Name", 0f, InsetTop - 144, w - 12);
+        Label(fit, "CutLabel", 0f, InsetTop - 196, w, 26, 19, "How much body comes with it");
+        cutSlider = Slider(fit, "Cut", 0f - 24, InsetTop - 230, w - 70, v => DevScene.Maker?.SetCut(CutAt(v)));
+        cutValue = Label(fit, "CutValue", 0f + w / 2f - 26, InsetTop - 230, 50, 26, 18, "");
+        Label(fit, "SinkLabel", 0f, InsetTop - 276, w, 26, 19, "How deep it sits in the body");
+        sinkSlider = Slider(fit, "Sink", 0f - 24, InsetTop - 310, w - 70, v => DevScene.Maker?.SetSink(SinkAt(v)));
+        sinkValue = Label(fit, "SinkValue", 0f + w / 2f - 26, InsetTop - 310, 50, 26, 18, "");
+        Label(fit, "Play", 0f, InsetTop - 372, w, 54, 17,
             "It plays the dragon's animations:\nSpace / Backspace for the next one.", Faint, lines: 2);
-        Button(fit, "Save", ScrollX, InsetBottom + 92, w - 20, 44, "Save part", 20, () =>
+        Button(fit, "Save", 0f, InsetBottom + 92, w - 20, 44, "Save part", 20, () =>
         {
             if (DevScene.Maker is not { } maker)
                 return;
             maker.SetName(partName.value);
             maker.Save();
         }, scale: 0.76f);
-        Button(fit, "Cancel", ScrollX, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
+        Button(fit, "Cancel", 0f, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
         newPartPage.SetActive(false);
     }
 
@@ -986,10 +1179,11 @@ internal sealed class StudioUi
         go.transform.localScale = new Vector3(scale, scale, 1);
         UISlider slider = go.GetComponent<UISlider>();
         slider.numberOfSteps = 0;
-        // NGUI also calls onChange on the slider's first frame: only a value set by the mouse counts.
+        // NGUI also calls onChange on the slider's first frame (when its page is shown: a new selection's, with the
+        // value the last one left): only a value set by the mouse counts.
         EventDelegate.Add(slider.onChange, () =>
         {
-            if (!syncingSliders)
+            if (!syncingSliders && Input.GetMouseButton(0))
                 changed(slider.value);
         });
         return slider;
@@ -998,15 +1192,13 @@ internal sealed class StudioUi
     private void RefreshMaker()
     {
         PartMaker maker = DevScene.Maker;
-        bool busy = maker != null && maker.Busy && Mode == StudioMode.Shape && Tab == ShapeTab.Parts;
+        bool busy = maker != null && maker.Busy && Mode == StudioMode.Shape;
         if (newPartPage == null)
             return;
         if (newPartPage.activeSelf != busy)
         {
             newPartPage.SetActive(busy);
-            shapeTabsRow.gameObject.SetActive(!busy);
-            if (shapeTabPages.TryGetValue(ShapeTab.Parts, out GameObject partsPage))
-                partsPage.SetActive(!busy && Tab == ShapeTab.Parts);
+            selectionPage.SetActive(!busy);
             fitShownFor = null;
             pickShown = default;
         }
@@ -1209,7 +1401,7 @@ internal sealed class StudioUi
     // ------------------------------------------------------------------ Paint: a scrolling panel of collapsible sections
 
     // The panel fills the inset: content (clipped) from x -156 to 124, the scrollbar right of it.
-    private const int ScrollWidth = 280, HeaderHeight = 44;
+    private const int ScrollWidth = 280, HeaderHeight = 44, SectionWidth = ScrollWidth - 12;
     private const float ScrollX = -16, ClipTop = InsetTop - 8, ClipBottom = InsetBottom + 8;
     private const string ArrowPath = "Anchor-Center/TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/BtnGraphicsDropDown/Background",
                          ScrollBarPath = "Anchor-Center/TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/Options/Panel/VScrollBar";
@@ -1232,10 +1424,11 @@ internal sealed class StudioUi
         public string Note;
     }
 
-    /// <summary>A page's scrolling panel and its sections.</summary>
+    /// <summary>A page's scrolling panel and its sections: X is its middle, W its width (the scrollbar right of it).</summary>
     private sealed class Panel
     {
-        public float Top;
+        public float Top, X;
+        public int W;
         public Transform Content;
         public UIScrollView Scroll;
         public readonly List<Section> Sections = new();
@@ -1255,13 +1448,13 @@ internal sealed class StudioUi
 
     /// <summary>A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the
     /// palette takes drags).</summary>
-    private Panel BuildPanel(Transform page, float top = ClipTop)
+    private Panel BuildPanel(Transform page, float top = ClipTop, float x = ScrollX, int width = ScrollWidth)
     {
         GameObject content = Child(page, "Scroll");
         UIPanel clip = content.AddComponent<UIPanel>();
         clip.depth = 21;
         clip.clipping = UIDrawCall.Clipping.SoftClip;
-        clip.baseClipRegion = new Vector4(ScrollX, (top + ClipBottom) / 2, ScrollWidth, top - ClipBottom);
+        clip.baseClipRegion = new Vector4(x, (top + ClipBottom) / 2, width, top - ClipBottom);
         clip.clipSoftness = new Vector2(0, 6);
         UIScrollView scroll = content.AddComponent<UIScrollView>();
         scroll.movement = UIScrollView.Movement.Vertical;
@@ -1270,16 +1463,16 @@ internal sealed class StudioUi
         scroll.disableDragIfFits = true;
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale (ModSettings)
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
-        AddScrollBar(page, scroll, top);
-        return new Panel { Top = top, Content = content.transform, Scroll = scroll };
+        AddScrollBar(page, scroll, top, x + width / 2f + 16);
+        return new Panel { Top = top, X = x, W = width, Content = content.transform, Scroll = scroll };
     }
 
     /// <summary>The Graphics settings' scrollbar, right of the panel (in the sidebar's panel, which isn't clipped).</summary>
-    private void AddScrollBar(Transform page, UIScrollView scroll, float top)
+    private void AddScrollBar(Transform page, UIScrollView scroll, float top, float x)
     {
         const float inset = 26; // room for the arrows at either end
         float height = top - ClipBottom - 2 * inset;
-        GameObject bar = Copy(options, ScrollBarPath, page, "ScrollBar", ScrollX + ScrollWidth / 2f + 16, top - inset, g =>
+        GameObject bar = Copy(options, ScrollBarPath, page, "ScrollBar", x, top - inset, g =>
         {
             foreach (string part in new[] { "Background", "Foreground" })
             {
@@ -1300,8 +1493,8 @@ internal sealed class StudioUi
     {
         Transform content = panel.Content;
         Section s = new() { BodyHeight = bodyHeight };
-        int w = ScrollWidth - 4;
-        GameObject header = Copy(options, TogglePath, content, "Header" + title, ScrollX, 0, g =>
+        int w = panel.W - 4;
+        GameObject header = Copy(options, TogglePath, content, "Header" + title, panel.X, 0, g =>
         {
             g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
             g.transform.Find("IcoCheckmark")?.gameObject.SetActive(false);
@@ -1352,7 +1545,7 @@ internal sealed class StudioUi
         float y = panel.Top - 4;
         foreach (Section s in panel.Sections)
         {
-            s.Header.localPosition = new Vector3(ScrollX, y - HeaderHeight / 2f, 0);
+            s.Header.localPosition = new Vector3(panel.X, y - HeaderHeight / 2f, 0);
             s.Arrow.localRotation = Quaternion.Euler(0, 0, s.Open ? 0 : 90); // down when open, right when closed
             if (s.Header.GetComponent<KAToggleButton>() is { } toggle && toggle.IsChecked() == s.Open)
                 toggle.SetChecked(!s.Open); // the row's own look: light when unchecked (open), dark when checked
@@ -1360,7 +1553,7 @@ internal sealed class StudioUi
             s.Body.gameObject.SetActive(s.Open);
             if (s.Open)
             {
-                s.Body.localPosition = new Vector3(ScrollX, y, 0);
+                s.Body.localPosition = new Vector3(panel.X, y, 0);
                 y -= s.BodyHeight;
             }
             y -= 6;
@@ -1618,7 +1811,7 @@ internal sealed class StudioUi
             string c = Categories[i];
             categoryTabs[c] = TabButton(column, "Cat" + c, -112, InsetTop - 36 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
         }
-        loopToggle = Toggle(page, "Loop", 0, -264, Width - 64, 50, "Loop", DevScene.Loop, on => DevScene.SetLoop(on));
+        loopToggle = Toggle(page, "Loop", 0, InsetBottom + 46, Width - 64, 50, "Loop", DevScene.Loop, on => DevScene.SetLoop(on));
         BuildClipLists();
         ShowCategory(category);
     }

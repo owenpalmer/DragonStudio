@@ -5,7 +5,7 @@ does for players, and how to install it, is in `README.md`; the decisions, what'
 the build order are in `PLAN.md`.
 
 Status: **development boot**, **bone scaling**, **parts**, **paint** (colours; Detail, Mask and Normal images) and
-**animations**, in the dev scene behind a sidebar made of the game's own widgets. The studio also opens from inside
+**animations**, in the dev scene behind panels made of the game's own widgets. The studio also opens from inside
 the game (the **Studio** button on the dragon customization screen, see below), and the design shows on your own
 Broad Wing Nadders in the game.
 
@@ -19,14 +19,14 @@ Broad Wing Nadders in the game.
   comes through a postfix on the window's `OnClick`: the copy is the window's widget, and the game's UI camera
   (`KAUICamera.NotifyEvent`) hands a window's widgets' clicks to the window (`pEvents.ProcessClickEvent` →
   `KAUI.OnClick`) instead of sending `OnClick` to the widget, so a `UIEventListener` on it never hears one (sending
-  `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The sidebar's widgets belong to no window, so
+  `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The studio UI's widgets belong to no window, so
   theirs come through as plain NGUI events.
 - **Over the game**: the button opens the same studio as the dev boot, as a second scene (`DragonStudio`) next to the
   level, its stage 5000 below the level's origin (its camera reaches 500, so nothing of the level is in view), the
   level still loaded and running underneath. While it's open: every camera of the game is off (checked every frame:
   the customization window's preview camera comes back on otherwise) along with their `UICamera`s and every light of
-  the level (they'd light the studio's dragon); the game's UI camera (`PfKAUIManager`, which the sidebar shares) draws
-  and sends clicks to only the sidebar's own layer (`StudioUi.Layer`, 20, unused by the game), so the game's windows
+  the level (they'd light the studio's dragon); the game's UI camera (`PfKAUIManager`, which the studio UI shares) draws
+  and sends clicks to only the studio UI's own layer (`StudioUi.Layer`, 20, unused by the game), so the game's windows
   are hidden and inert without being touched; the system cursor is shown. Not done over the game: the dev boot's
   lighter settings (no physics, 30 fps) and its audio listener (the level's camera's stays). The studio's dragon is
   made kinematic (physics runs). **Back to game** (top right, a copy of the Settings window's button) closes it at the
@@ -74,15 +74,15 @@ Broad Wing Nadders in the game.
 A hidden launch option, `-dragonstudio` on the game's command line: the game starts as usual until its config, main
 bundle and startup data are ready (`ProductStartup.pIsReady`), and then, instead of the login screen, opens an empty
 scene with the adult Deadly Nadder (animation set Full, 41 clips, standing idle), three lights, a 1 m checker ground
-and an orbiting camera. The camera's centre is the middle of the view right of the sidebar (`PlaceCamera`: an
-off-centre projection, `m[0,2]` = minus the sidebar's share of the width, so the pivot stays there as you orbit and
-zoom; picking and gizmos use the same camera, so they follow). F frames the selected part (Parts tab) or bone or
-control (Bones tab) with a little round it, else the whole dragon; framing fits the height and the width right of the
-sidebar (`Fit`). Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
+and an orbiting camera. The camera's centre is the middle of the view the UI leaves free, between the panels and below
+the top bar (`PlaceCamera`: an off-centre projection, `m[0,2]` and `m[1,2]` = minus that middle in -1..1, from
+`StudioUi.ViewLeft` / `ViewRight` / `ViewTop`, so the pivot stays there as you orbit and zoom; picking and gizmos use
+the same camera, so they follow). F frames the selection (a part, a bone or a control) with a little round it, else
+the whole dragon; framing fits the free height and width (`Fit`). Kept cheap for a slow, hot laptop: no shadows, no HDR or MSAA, one per-pixel light (fill and rim
 are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR alone halved the frame rate); no
 physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
 raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
-dropped every core to 200 MHz for seconds at a time, about every 12 s). The sidebar makes its strings only when they
+dropped every core to 200 MHz for seconds at a time, about every 12 s). The UI makes its strings only when they
 change, and the hover test bakes the skin only near the bones, at most every 0.1 s while the mouse is still. Without the flag the plugin patches nothing for it and the game starts normally.
 
 ```bash
@@ -92,32 +92,51 @@ sod reload DragonStudio          # hot-swap a new build: the scene is rebuilt wi
 cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by hand
 ```
 
+Shape mode is one mode for bones, controls and parts (Spore-like: no switching between them). Only those objects are
+clickable, never the skin; one thing is selected at a time (the bone editor's bone or control, or a part: picking one
+lets go of the other, `BoneEditor.Selected` / `Parts.Select`), and only the selection has handles. The handles are
+the same for everything: an arrow at the end (length: bones, controls, parts), a ring (thickness: bones and
+controls), a ball (size: controls and parts), four arrows (move: parts; a part moves only by them). A handle turns
+gold while the mouse is near it (that's when it can be dragged). The ball and the length arrow are dragged along their
+object's own axis on screen (a bone's, a control's kite, a part's base to tip), not up and down. Under the mouse, in order: a drag in progress, the selection's handles,
+a part, a bone or control (`DevScene`: the editor runs first and sees last frame's `Parts.HasMouse` as
+`ObjectsBlocked`; parts run after it and see this frame's `Editor.OwnsMouse`).
+
 | Input (Shape mode) | |
 |---|---|
 | hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
-| click empty space | back to the animation (and nothing selected) |
-| drag along a bone | its length: the tip follows the mouse, out longer, in shorter; what hangs off it keeps its size |
-| scroll on a bone | its radius (6% a notch) |
-| click a bone | select it: the sidebar shows it |
-| drag a control away from / towards its pivot (the ring) | its size: the whole branch scales about the pivot |
-| scroll on a control | its size (6% a notch) |
+| hover a bone, control or part | it lights up (pale yellow; the selection is gold) |
+| click one | select it: the left panel shows it, its handles appear (a press that turns into a drag orbits instead) |
+| click empty space (not the skin) | back to the animation, nothing selected |
+| the selected bone's end arrow | its length: the tip follows the mouse along the bone; what hangs off it keeps its size |
+| the selected bone's ring (or inside it) | its thickness: away from the bone on the side it was pressed is thicker |
+| the selected control: on each of its kites, end arrow / ring / ball | its length / thickness (each of its bones', on top of their own) / its size (out along the kite: bigger, ×2 per 120 px; the whole branch scales about its pivot) |
+| the selected part: arrows / tip arrow / ball | move / length / size (out along its axis: bigger) |
+| wheel on the selection | a bone's thickness, a control's or part's size (6% a notch); elsewhere it zooms |
 | double-click a control | inside it: its own bones (and the controls inside it) are editable, the rest dimmed |
-| Esc / double-click off the bones | back out one level (the control you were in stays selected) |
-| R / Ctrl+R | reset the bone or control under the mouse (or the selected one) / everything |
-| M | mirroring on / off (on at start): a change on one side does the same to the other |
+| Esc | up a level: a part let go; inside a control, back out with it selected; at the top, nothing selected |
+| double-click off the bones | back out one level (the control you were in stays selected) |
+| R / Ctrl+R | reset the selected bone or control / everything |
+| M | the selected part's mirroring, else the bones' and controls' (on at start) |
+| Delete | remove the selected part |
 
 | Input (every mode) | |
 |---|---|
-| right drag, or left drag off the bones | orbit |
-| middle drag / wheel off the bones / F | pan / zoom / focus on the selection (none: the dragon) |
+| right drag, or left drag off a handle | orbit |
+| middle drag / wheel off the selection / F | pan / zoom / focus on the selection (none: the dragon) |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
 
-The mouse over the sidebar never reaches the dragon or the camera (nor does a press that started there).
+The mouse over the UI never reaches the dragon or the camera (nor does a press that started there).
 
-## The sidebar (`StudioUi.cs`)
+## The UI (`StudioUi.cs`)
 
-The modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`, `Paint`, `Play` in the code) are buttons at the top centre of the screen, as in Spore's editors, on the Settings
-window's base and frame; the current one is gold. On the left, the mode's page. Everything in it is a copy of the game's own widgets
+Laid out from `docs/mockups/studio-layout.html` (the wireframe the user picked, 2026-12-11). A **top bar** the width of
+the screen (the Settings window's base and frame, resized to the window's width in UI units): the title and species
+on the left; the modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`, `Paint`, `Play` in the code) in
+the middle, as in Spore's editors, the current one gold; **Show bones**, the **?** and, over the game, **Back to game**
+on the right. Under it, on the left, the mode's page; on the right, in Shape mode only, the shape library and the
+controls list; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
+dragon under it stays clickable). Everything is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
 base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
 (`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
@@ -125,31 +144,36 @@ item cells and their highlight). The windows' scripts don't come along (they wan
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
 settled their own state.
 
-**Help**: a **?** button bottom right (the journal's help button, `BtnDWDragonsJournalHelp*` from its atlas, through
+**Help**: the **?** on the top bar (the journal's help button, `BtnDWDragonsJournalHelp*` from its atlas, through
 a sprite of the customisation window's that uses it; lit on hover, pressed on press) opens a window over everything
 (its own panel, depth 40): the Settings window's base, frame and inset, the hotkeys popup's close button, and in two
-columns what each mouse move and key does (Camera, Shape: Bones, Saving; Shape: Parts, Texture, Animations), the
-action in white, what it does in the sidebar's faint text, section titles in gold. ✕, **?** again or Esc closes it;
-while it's open the studio's own keys are off (Esc only closes it). It replaced a help line along the bottom.
+columns what each mouse move and key does (Camera, Shape: selecting, Shape: the handles; Shape: adding parts,
+Texture, Animations, Saving), the action in white, what it does in the panels' faint text, section titles in gold. ✕,
+**?** again or Esc closes it; while it's open the studio's own keys are off (Esc only closes it).
 
-- **Shape**: two tabs over the page (the game's tabs, faded downwards): **Bones** and **Parts** (see Parts below).
-  Bones: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
-  - **Selected**: the selected bone (name, length, radius, "and the other side" while mirroring) or control (its
-    name in a text field to type over: the customisation window's dragon name box, without its window's script; its
-    size and bones), or "Inside: <control>"; **Add control** on the selected bone, or for a control **Delete
-    control** (the player's own) / **Turn control off** (the mod's); Reset, Reset all. While the name field has the
-    keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
-  - **Controls**: a row per control, nested ones indented under the control they're in: a tick box (on / off), its
-    name (click: selects it, going inside the control above it if it's nested; light while selected), and for the
-    player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own control only, mirroring
-    or not (the Selected section's button, like edits on the dragon, does both sides while mirroring). The header
-    says how many are on / off.
-  - **View**: Mirror left / right, Show bones.
-
-  Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
-  mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; their icons are
-  drawn flat-shaded by `Icon`: `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
-  it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
+- **Shape**, the left panel: what's selected. A box naming it (a bone: "Neck_J > Head_J", "a bone of Head" or "in no
+  control"; a control: its name in a text field to type over, the customisation window's dragon name box without its
+  window's script, and how many bones it holds; a part: its shape and the bone it's on; "and the other side" / "and
+  its twin"), then its values as sliders (the Audio settings' Music slider, on a log scale, the factor beside it:
+  bone and control Length and Thickness ×0.25 to ×4, control Size within its limits, part Size ×0.1 to ×5 and Length
+  ×0.2 to ×6;
+  set while dragging, saved when the button comes up; set from the selection every frame otherwise), its options and
+  actions, rarer ones under **More**:
+  - bone: Mirror left / right (the bone editor's, for bones and controls), Reset; More: **Make this bone a control**;
+  - control: Mirror left / right, Reset, **Edit its bones** (inside it); More: **Delete control** (the player's own) /
+    **Turn this control off** (the mod's; on again from the list);
+  - part: Mirror left / right (its own), **Points** along the skin / keeps its angle, **Moves with the other side**
+    (cut from a side's bone only), **Remove part** (no Length row for a part with a skeleton of its own);
+  - nothing: a hint (or "Inside: <control>", Esc backs out) and **Reset all proportions**.
+  While the name field has the keyboard, the studio's keys (R, M, Esc, F, Space) do nothing. Strings are made only
+  when what they show changes. The part maker's steps take the panel's place while a part is being made.
+- **Shape**, the right panel (a scrolling panel of sections, like Paint's, its own `Panel.X` / `W`): **Shapes**, tiles
+  to press and drag onto the dragon (the customisation window's cells at 0.6, three to a row; their icons drawn
+  flat-shaded: `SpikeIcon`, `MeshIcon`), then **New part** (the part maker); dropped back on a panel, a new part is
+  gone. **Controls** (folded at first): a row per control, nested ones indented under the control they're in: a tick
+  box (on / off), its name (click: selects it, going inside the control above it if it's nested; light while
+  selected), and for the player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own
+  control only, mirroring or not. The header says how many are on / off.
 - **Texture** (`Paint`): bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -161,7 +185,7 @@ while it's open the studio's own keys are off (Esc only closes it). It replaced 
 - **Animations** (`Play`): bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
   the playing one in gold (made again if the clips change); **Loop** off plays a clip once and goes back to the idle.
 
-Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the category tabs have that side
+UI gotchas: the game's tabs fade out on one side into the page beside them (the category tabs have that side
 turned down); the brown ovals can't be drawn shorter than their rims (61 units), so a small one is a scaled copy
 (`Button(..., scale:)`, sizes as seen); in NGUI 3, changing a widget's pivot moves it to stay in place, so position after setting the pivot; the
 Settings window's own script ticks its toggle rows (swap the tick's sprite); the UI camera shows 768 units from top to
@@ -223,7 +247,10 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Adding**: press a shape's tile and drag. Over the dragon the part sits on the skin under the mouse, up along the
   skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
   for wing membranes), forward along the dragon's own forward flattened onto the surface, its base a little into the
-  skin (curved skin leaves no gap under the edges). That's **Points along the skin**; a part set to **Keeps its
+  skin (curved skin leaves no gap under the edges). Only the skin's main piece counts (`MainPiece`: its biggest
+  connected piece, texture seams joined): not the Nadder's eyes, eyelids, tongue or the 60 small spikes on its head,
+  jaw and back, which are pieces of their own; over a spike's sides the normal swung about with the mouse and the
+  part jittered (the user, 2026-12-11). Parts already on the dragon were never hit (only the dragon's skins). That's **Points along the skin**; a part set to **Keeps its
   angle** isn't turned by the skin: a part cut at a bone has the angle it had on the dragon (a leg hangs down on the
   chest, as the real legs do), any other stands upright; its base goes on the skin just the same. Both are worked
   out from the bone it lands on *as it would be at rest* (`Carried`: the bone's rotation now against its rest
@@ -231,11 +258,13 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   point along the skin; the **Selected part** section switches the selected one (and its twin, while mirroring),
   turning it about its base where it is. Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
-  dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
-- **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
-  the dragon, it goes back where it was); wheel on the **selected** part (or its twin): its size (6% a notch, about its
-  base; on any other part the wheel zooms); Delete or **Remove part**: removes the selected one; a click off the parts
-  deselects. The camera's left drag is left alone while it's on a part. Parts are picked after the bone editor has
+  dropped anywhere else (on a panel or the top bar) it's gone. The dragon holds its default pose while a part is carried.
+- **Editing**: a click on a part selects it (a press that turns into a drag orbits the camera instead: handles come
+  only with a click; a drag from the selected part itself orbits too: parts move only by their arrows, the user's
+  call, 2026-12-11); its ball or the wheel on it: its size (the ball: ×2 per 120 px out along its axis; the wheel: 6%
+  a notch, about its base; on any other part the wheel zooms); Delete or **Remove part**: removes it; a click on
+  empty space or Esc lets it go (a click on the skin doesn't). The camera's left drag is left alone while a handle
+  has it. Parts are picked after the bone editor has
   posed the dragon: before that, the bones hold the animation's pose, not the default pose the dragon shows under the
   mouse, and clicks missed.
 - **Picking** (`PickPart`): the nearest part whose own triangles the mouse ray goes through; else the part hovered so
@@ -245,18 +274,28 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   be each shape's box (at least a third as wide as tall): on a grid of points over 18 spikes, the boxes picked a
   different spike than the one under the mouse 48 times in 104, and some spike at 420 points on no spike; the mesh
   picks the one under it 45 times in 47 (the other 2 behind the skin) and never another.
-- **Handles** (`PartGizmo.cs`): the selected part gets white 3D arrows, the same size on screen at any zoom (30 px
+- **Handles** (`PartGizmo.cs`): the selected part gets the studio's standard handles, the same size on screen at any
+  zoom. A white **ball** in its middle (on its axis, halfway from base to tip; 7 px at 600 high, a dark rim, flat
+  `Hidden/Internal-Colored` with `ZTest Always`: it's inside the part), picked first, within 13 px: drag it out along
+  the part's axis (base to tip, on screen; straight up when it points at the camera) for bigger. White 3D arrows (30 px
   long at 600 high; the tip's 42). Four at its base, just off the skin, pointing out along its own right / forward:
-  drag one to move the part over the skin (as dragging the part does, but the base keeps its offset from the mouse,
-  so it doesn't jump). A two-headed arrow just past its tip, along its axis: drag it for the part's **length** (the
-  tip follows the mouse's nearest point on the axis; the base stays put; ×0.2 to ×6; the twin does the same). The
-  handle under the mouse (or held) turns yellow, and handles win over parts under them. Picked on screen: within 9 px
+  drag one to move the part over the skin (dropped off the dragon, it goes back where it was; the base keeps its
+  offset from the mouse, so it doesn't jump). A two-headed arrow just past its tip, along its axis: drag it for the part's **length** (the
+  tip follows the mouse's nearest point on the axis; the base stays put; ×0.2 to ×6; the twin does the same). On a
+  part with a skeleton of its own the tip is its farthest joint as posed now (`PartRig.Far`: a wing's tip, a leg's
+  toe) and the axis runs base to tip, so the tip arrow, the ball and its drag follow the wing or leg: its own y points
+  out of the body at the cut, and the handles stood off to the side (the user, 2026-12-11). The
+  handle under the mouse (or held) turns gold, and handles win over parts under them. Picked on screen: within 12 px
   of the line between a handle's ends. Each is one mesh drawn with two materials: lit (`Legacy Shaders/VertexLit`,
-  white with grey emission so the far side stays light) and, at 30%, `Hidden/Internal-Colored` with `ZTest Greater`
-  (only where the skin or the part is in front: the base arrows sit half in the skin).
-- **Length** is a stretch along the part's own y on top of its size (scale = size, size × length, size); the sidebar
-  shows it when it isn't ×1.
-- **Mirroring**, per part (`Part.Mirroring`; Selected part's **Mirror left / right**, or M): on for parts dragged in
+  white with grey emission so the far side stays light; lit: orange with an amber glow, since lighting adds to both:
+  the ball's gold with the grey glow came out nearly white) and, at 30% (60% lit), `Hidden/Internal-Colored` with
+  `ZTest Greater` (only where the skin or the part is in front: the base arrows sit half in the skin).
+- **Length** is a stretch along the part's own y on top of its size (scale = size, size × length, size); the left
+  panel's Length slider. A part with a skeleton of its own (cut at a bone) keeps a plain scale, which would shear once
+  its bones turn: its skeleton takes the length instead (`PartRig.Length`: each joint below the cut one sits that
+  much farther from its parent, and each bone's skin is stretched along the bone through its bind pose, on a copy of
+  the shape's mesh, which the shape's other parts share).
+- **Mirroring**, per part (`Part.Mirroring`; the part's **Mirror left / right**, or M while it's selected): on for parts dragged in
   from the shapes, off for the dragon's own spikes (moving one made a twin at once, when it was the bone editor's
   Mirror for every part). Switched on, a part off the centre line with no twin gets one at once, worked out at rest
   (`MirrorAtRest`: each bone where the prefab has it, so the same in any pose); a pair it already has (a left and
@@ -323,7 +362,7 @@ like added ones (and saved with them).
 ## Parts cut at a bone (`BonePart.cs`, `PartMaker.cs`)
 
 Parts the player makes: a bone's branch of the dragon's own skin, with a skeleton of its own that plays the dragon's
-animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code needed (Parts tab > **Add new part**).
+animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code needed (the shape library's **New part**).
 
 - **Cutting** (`BoneShape.CutFrom`): from the **prefab** (`m3DData._Prefab` in the studio, the pet's `Geometry`
   bundle asset in the game): its transforms are the rig at rest (within 0.006 of the mesh's bind poses) and its mesh
@@ -364,9 +403,9 @@ animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code ne
   one's mirror (`PartShape.Mirror`), not the left one reflected. A part takes the cut for the side it's on (dragged
   across the middle, its object is rebuilt: `Rebuild`); its twin takes the other. Saved as `"mirrored": true` when
   it's the second cut.
-- No length arrow on these (a non-uniform scale over a turning skeleton would shear it); size and moving work.
+- Length along their own skeleton (see Length above), size and moving all work.
 - **Picking** a placed one: its skin is baked (as posed) and ray-tested like the spike's mesh.
-- **Add new part** (`PartMaker`): two steps, in place of the Parts tab.
+- **New part** (`PartMaker`): two steps, in place of the left panel's selection.
   - **Pick**: the dragon holds its default pose and the parts already on it are hidden. The bone under the mouse
     (`Parts.BoneUnder`: the heaviest bone of the skin hit) is lit: an overlay skinned mesh on the dragon's own bones
     (a copy of the drawn mesh, vertices pushed 0.004 out along their normals, the additive glow, only the triangles
@@ -377,12 +416,12 @@ animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code ne
     whole dragon for good; and the wheel took more or less of the branch, which the user dropped: 2026-12-11.)
   - **Fit**: the dragon's renderers are switched off (its animation set to `AlwaysAnimate`, or hidden it would stop),
     and the part and its mirror stand on a clay ball (Unity's sphere) as big as the body where it was cut (the cut to
-    the bone it hung from), at the angle the cut faced on the dragon, playing the dragon's animation. The sidebar:
+    the bone it hung from), at the angle the cut faced on the dragon, playing the dragon's animation. The left panel:
     name, "how much body comes with it" (the cut, re-cut live), "how deep it sits in the body" (sink, of the cut's
-    radius, 0 to 1.5), Save part / Cancel (Esc). Leaving the Parts tab drops it.
+    radius, 0 to 1.5), Save part / Cancel (Esc). Leaving Shape mode drops it.
   - **Saved** to `BepInEx/config/DragonStudio/<Species>.part-shapes.json` (`name`, `bone`, `cut`, `sink`; the same
     name replaces), cut again whenever the parts are made (scene load, after a save: `DevScene.ReloadParts`). The
-    sidebar lists them as tiles after the spike, each icon drawn from its mesh (a small rasterizer: seen along the
+    shape library lists them as tiles after the spike, each icon drawn from its mesh (a small rasterizer: seen along the
     vertices' least-spread axis, shaded by facing, outlined).
 - `StudioDev` (Plugin.cs): helpers for `sod eval`: `AddAtOrigin(shape)` puts a part exactly over the bone it was
   cut from (to compare with the original), `Point(x, y)` / `Picked()` / `Take()` / `Unpoint()` drive
@@ -447,7 +486,14 @@ animation wrote this frame (the base); one that doesn't is an unanimated transfo
 blended towards the default pose (the prefab's own transforms), then the lengths go on top. Hovering is a ray test
 against the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis).
 Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); no label
-by the mouse (the sidebar shows the selected bone). The wheel zooms only off the bones. Outside Shape mode the editor draws and
+by the mouse (the left panel shows the selection). The selection's handles are drawn there too, white with a dark
+outline, gold while under the mouse or held: the bone's arrow past its end (picked within 11 px of its shaft) and its
+ring round its middle (an ellipse across the bone, 0.65 × the kite's width + 11 px; picked within 9 px of it or
+inside it); on each of a control's kites (a both-wings control has one per wing) the same, a little wider, with a
+ball inside the ring (8 px; picked first, within 14 px). A control's length and thickness multiply those of every
+bone folded into it, nested controls' bones included (`LengthOf` / `RadiusOf`: the bone's own times each control on
+above it), wherever the bind poses and joints are shaped; its size still scales the branch. They're saved with its
+size in the design file (`length`, `radius`; older files have only `size`). The wheel zooms off the selection. Outside Shape mode the editor draws and
 handles nothing, and the design still applies.
 
 **Feet on the ground:** with any bone shaped or control sized, each frame poses the dragon twice, without the design
@@ -513,9 +559,10 @@ component plays on its own.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the sidebar (modes, pages, the help button and window), copies of the game's widgets.
+- `StudioUi.cs`: the UI (top bar, the left panel's pages, the right panel, the hint line, the help window), copies
+  of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
-- `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
+- `PartGizmo.cs`: the selected part's handles (arrows and ball: their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
 - **Releasing**: the version in `DragonStudio.csproj` and `Plugin.cs`, a `## <version>` section in `CHANGELOG.md`
@@ -526,7 +573,8 @@ component plays on its own.
 - `README.md`: for players (features, install, use, limitations); `docs/*.webp` and `docs/*.jpg` its screenshots
   (the JPGs taken with `ScreenCapture.CaptureScreenshot(path, 2)` in `sod eval`, made JPG with
   `ImageConversion.EncodeToJPG`).
-- `docs/editor-ui-mockup.svg`: the sidebar's mockup.
+- `docs/editor-ui-mockup.svg`: the first sidebar's mockup; `docs/mockups/studio-layout.html`: the wireframe of the
+  current layout (one Shape mode, the selection on the left, the library on the right, the standard handles).
 - `tools/export-textures.cs`: texture export (see Textures).
 - `PLAN.md`: the project brief.
 - `Directory.Build.props`: game, Unity and BepInEx references (shared settings, copied from the other mods; `GameDir`
