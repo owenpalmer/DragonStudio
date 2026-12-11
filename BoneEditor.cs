@@ -10,9 +10,11 @@ using UnityEngine;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// Bone scaling, Spore style. Every bone the mesh is weighted to is drawn over the dragon (x-ray). Hovering the dragon
-/// blends it into its default pose (the prefab's own transforms: the rig's bind pose) and a click on empty space blends
-/// it back to its animation. Dragging a joint away from its centre makes it bigger, towards it smaller:
+/// Bone scaling, Spore style. Every bone the mesh is weighted to is drawn over the dragon (x-ray) as a tapered line
+/// from its joint to each of its child joints (a short stub along its direction when it has none): in the rig a bone
+/// is a joint transform, and the stretch of body towards its children is what it moves. Hovering the dragon blends it
+/// into its default pose (the prefab's own transforms: the rig's bind pose) and a click on empty space blends it back
+/// to its animation. Grab a bone anywhere along it and drag up to make it bigger, down to make it smaller:
 /// <list type="bullet">
 /// <item>plain drag: the bone and everything attached to it (<see cref="Bone.Scale"/>), like the game's own
 /// growth-stage bones (Head_Scale, Wing_Scale);</item>
@@ -27,19 +29,22 @@ namespace SoDMods.DragonStudio;
 internal sealed class BoneEditor
 {
     private const float BlendSeconds = 0.3f, MinFactor = 0.25f, MaxFactor = 4f;
+    private const float PixelsPerDoubling = 150; // vertical drag, at the 600 px render height
 
     private sealed class Bone
     {
         public Transform T;
         public string Name;
         public Bone Parent;      // managed parent transform (null right under the top)
-        public Bone JointParent; // nearest joint above (the drawn bone runs from it)
+        public Bone JointParent; // nearest joint above
+        public readonly List<Bone> JointChildren = new();
         public bool Joint;       // weighted in the mesh: drawn and editable
         public Vector3 RestPos, RestScale, BasePos, BaseScale, WrotePos, WroteScale;
         public Quaternion RestRot, BaseRot, WroteRot;
         public bool Wrote;
         public float Scale = 1, Own = 1;
-        public Vector3 Screen; // pixels; z: depth in front of the camera
+        public Vector3 Screen;                         // the joint, in pixels; z: depth in front of the camera
+        public readonly List<Vector3> Ends = new();    // where its drawn lines end (child joints, or the stub's tip)
         public bool Edited => Scale != 1 || Own != 1;
     }
 
@@ -51,14 +56,14 @@ internal sealed class BoneEditor
     private float pose, poseTarget; // 0: the animation, 1: the default pose
     private Bone hover, drag;
     private bool dragOwn, hoverDragon, pressed, pressOnNothing;
-    private float dragStartFactor, dragStartDistance;
-    private Vector2 dragCenter, pressAt;
+    private float dragStartFactor;
+    private Vector2 dragStart, pressAt;
     private Material lineMaterial;
     private GUIStyle labelStyle, helpStyle;
 
     public int JointCount => joints.Count;
 
-    /// <summary>The left button is dragging a joint, so it doesn't turn the camera.</summary>
+    /// <summary>The left button is dragging a bone, so it doesn't turn the camera.</summary>
     public bool OwnsLeftButton => drag != null;
 
     public BoneEditor(SanctuaryPet pet, Transform prefab, string species)
@@ -71,6 +76,8 @@ internal sealed class BoneEditor
         Transform top = Find(pet.transform, "Main_Root") ?? body.rootBone?.parent ?? pet.transform;
         Transform prefabTop = prefab == null ? null : Find(prefab, top.name);
         Collect(top, prefabTop, null, null, weighted);
+        foreach (Bone b in joints)
+            b.JointParent?.JointChildren.Add(b);
         triangles = skins.Select(s => s.sharedMesh.isReadable ? s.sharedMesh.triangles : new int[0]).ToArray();
         designPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".json");
         Load();
@@ -165,10 +172,24 @@ internal sealed class BoneEditor
         }
     }
 
+    /// <summary>Joints and the ends of their lines on screen. A joint without child joints gets a stub half as long
+    /// as the bone leading to it, pointing the same way.</summary>
     private void Project(Camera camera)
     {
         foreach (Bone b in joints)
             b.Screen = camera.WorldToScreenPoint(b.T.position);
+        foreach (Bone b in joints)
+        {
+            b.Ends.Clear();
+            foreach (Bone c in b.JointChildren)
+                if ((c.T.position - b.T.position).sqrMagnitude > 1e-6f)
+                    b.Ends.Add(c.Screen);
+            if (b.Ends.Count == 0 && b.JointParent != null)
+            {
+                Vector3 along = b.T.position - b.JointParent.T.position;
+                b.Ends.Add(camera.WorldToScreenPoint(b.T.position + along * 0.5f));
+            }
+        }
     }
 
     private static float Px => Screen.height / 600f; // sizes are designed at the 600 px render height
@@ -182,7 +203,7 @@ internal sealed class BoneEditor
 
         if (drag == null)
         {
-            hover = PickJoint(mouse);
+            hover = PickBone(mouse);
             hoverDragon = hover == null && !anyButton && HitDragon(camera, mouse);
             if (!anyButton && (hover != null || hoverDragon))
                 poseTarget = 1; // hovering the dragon: its default pose
@@ -197,17 +218,16 @@ internal sealed class BoneEditor
             {
                 drag = hover;
                 dragOwn = shift;
-                dragCenter = hover.Screen;
-                dragStartDistance = Mathf.Max(Vector2.Distance(mouse, dragCenter), 6 * Px);
+                dragStart = mouse;
                 dragStartFactor = dragOwn ? hover.Own : hover.Scale;
                 poseTarget = 1;
             }
         }
         if (drag != null && Input.GetMouseButton(0))
         {
-            // Out from the joint: bigger; 1/5 of the screen height doubles (or halves) it.
-            float d = Vector2.Distance(mouse, dragCenter);
-            float f = Mathf.Clamp(dragStartFactor * Mathf.Pow(2, (d - dragStartDistance) / (120 * Px)), MinFactor, MaxFactor);
+            // Up: bigger, down: smaller; a quarter of the screen height doubles (or halves) it.
+            float f = dragStartFactor * Mathf.Pow(2, (mouse.y - dragStart.y) / (PixelsPerDoubling * Px));
+            f = Mathf.Clamp(f, MinFactor, MaxFactor);
             if (dragOwn)
                 drag.Own = f;
             else
@@ -241,23 +261,38 @@ internal sealed class BoneEditor
         }
     }
 
-    private Bone PickJoint(Vector2 mouse)
+    /// <summary>The bone whose line is under the mouse. Where lines meet at a joint, the bone starting there wins
+    /// over the one ending there; overlapping lines: the nearer one.</summary>
+    private Bone PickBone(Vector2 mouse)
     {
-        float radius = 10 * Px, best = float.MaxValue;
+        float reach = 7 * Px, best = float.MaxValue;
         Bone pick = null;
         foreach (Bone b in joints)
         {
             if (b.Screen.z <= 0)
                 continue;
-            float d = Vector2.Distance(mouse, b.Screen);
-            float score = d + b.Screen.z * 0.01f; // overlapping joints: the nearer one
-            if (d <= radius && score < best)
+            foreach (Vector3 end in b.Ends)
             {
-                best = score;
-                pick = b;
+                if (end.z <= 0)
+                    continue;
+                float d = DistanceToSegment(mouse, b.Screen, end, out float t);
+                float score = d + t * 3 * Px + b.Screen.z * 0.001f;
+                if (d <= reach && score < best)
+                {
+                    best = score;
+                    pick = b;
+                }
             }
         }
         return pick;
+    }
+
+    private static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b, out float t)
+    {
+        Vector2 ab = b - a;
+        float len2 = ab.sqrMagnitude;
+        t = len2 < 1e-4f ? 0 : Mathf.Clamp01(Vector2.Dot(p - a, ab) / len2);
+        return Vector2.Distance(p, a + ab * t);
     }
 
     /// <summary>Is the mouse over the dragon's skin, as posed now? (The skinned meshes baked, and a ray test.)</summary>
@@ -321,88 +356,105 @@ internal sealed class BoneEditor
             lineMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
         }
         Project(camera); // the camera moved after Tick
-        float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.3f, 1f, k), px = Px;
+        float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
         Bone lit = drag ?? hover;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
-        GL.Begin(GL.QUADS);
-        foreach (Bone b in joints)
-            if (b.JointParent is { } p && b.Screen.z > 0 && p.Screen.z > 0)
-                Segment(p.Screen, b.Screen, 1.6f * px, Fade(Plain, 0.65f * alpha));
-        if (lit != null)
-            Arrows(lit.Screen, drag != null ? Mathf.Max(Vector2.Distance(Input.mousePosition, dragCenter), 18 * px) : 30 * px, px);
-        GL.End();
-
         GL.Begin(GL.TRIANGLES);
         foreach (Bone b in joints)
-        {
-            if (b.Screen.z <= 0 || b == lit)
-                continue;
-            float r = (b.Edited ? 5.5f : 4.5f) * px;
-            Disc(b.Screen, r + 1.5f * px, Fade(Outline, alpha));
-            Disc(b.Screen, r, Fade(b.Edited ? Edited : Plain, alpha));
-        }
+            if (b != lit)
+                DrawBone(b, b.Edited ? Edited : Plain, alpha, px);
+        foreach (Bone b in joints)
+            if (b.Screen.z > 0)
+                Disc(b.Screen, 2.2f * px, Fade(Outline, 0.8f * alpha));
         if (lit != null && lit.Screen.z > 0)
         {
-            Disc(lit.Screen, 9.5f * px, Outline);
-            Disc(lit.Screen, 8 * px, Lit);
+            DrawBone(lit, Lit, 1, px);
+            SizeGizmo(lit, px);
         }
         GL.End();
         GL.PopMatrix();
     }
 
+    /// <summary>A bone: a kite from its joint to each end, widest near the joint (like Blender's bones).</summary>
+    private static void DrawBone(Bone b, Color color, float alpha, float px)
+    {
+        if (b.Screen.z <= 0)
+            return;
+        foreach (Vector3 end3 in b.Ends)
+        {
+            if (end3.z <= 0)
+                continue;
+            Vector2 a = b.Screen, e = end3, d = e - a;
+            float len = d.magnitude;
+            if (len < 1)
+                continue;
+            Vector2 dir = d / len, n = new(-dir.y, dir.x);
+            float w = Mathf.Clamp(len * 0.11f, 2.5f * px, 8 * px);
+            Vector2 m = a + dir * Mathf.Min(len * 0.2f, 16 * px), left = m + n * w, right = m - n * w;
+            Color fill = Fade(color, (color == Lit ? 0.9f : 0.55f) * alpha), edge = Fade(Outline, 0.9f * alpha);
+            Triangle(a, left, e, fill);
+            Triangle(a, e, right, fill);
+            float t = 1.2f * px;
+            Line(a, left, t, edge);
+            Line(left, e, t, edge);
+            Line(e, right, t, edge);
+            Line(right, a, t, edge);
+        }
+    }
+
+    /// <summary>On the lit bone's joint: a ring as big as its scale (20 px at ×1) and the up / down arrows.</summary>
+    private void SizeGizmo(Bone b, float px)
+    {
+        Vector2 c = b.Screen;
+        float factor = drag != null ? (dragOwn ? b.Own : b.Scale) : b.Scale * b.Own;
+        float r = 20 * px * factor;
+        const int dashes = 32;
+        for (int i = 0; i < dashes; i += 2)
+        {
+            float a0 = i * Mathf.PI * 2 / dashes, a1 = (i + 1) * Mathf.PI * 2 / dashes;
+            Line(c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, 1.8f * px, Lit);
+        }
+        foreach (float up in new[] { 1f, -1f })
+        {
+            Vector2 baseCenter = c + new Vector2(0, up * (r + 6 * px)), tip = baseCenter + new Vector2(0, up * 11 * px);
+            Vector2 l = baseCenter + new Vector2(-7 * px, 0), rr = baseCenter + new Vector2(7 * px, 0);
+            Triangle(l + new Vector2(-1.5f * px, -up * 1.5f * px), rr + new Vector2(1.5f * px, -up * 1.5f * px), tip + new Vector2(0, up * 2 * px), Outline);
+            Triangle(l, rr, tip, Lit);
+        }
+        Disc(c, 4 * px, Outline);
+        Disc(c, 2.8f * px, Lit);
+    }
+
     private static Color Fade(Color c, float a) => new(c.r, c.g, c.b, c.a * a);
 
-    private static void Segment(Vector2 a, Vector2 b, float width, Color color)
+    private static void Triangle(Vector2 a, Vector2 b, Vector2 c, Color color)
+    {
+        GL.Color(color);
+        GL.Vertex3(a.x, a.y, 0);
+        GL.Vertex3(b.x, b.y, 0);
+        GL.Vertex3(c.x, c.y, 0);
+    }
+
+    private static void Line(Vector2 a, Vector2 b, float width, Color color)
     {
         Vector2 d = b - a;
         if (d.sqrMagnitude < 0.01f)
             return;
         Vector2 n = new Vector2(-d.y, d.x).normalized * (width * 0.5f);
-        GL.Color(color);
-        GL.Vertex3(a.x + n.x, a.y + n.y, 0);
-        GL.Vertex3(b.x + n.x, b.y + n.y, 0);
-        GL.Vertex3(b.x - n.x, b.y - n.y, 0);
-        GL.Vertex3(a.x - n.x, a.y - n.y, 0);
+        Triangle(a + n, b + n, b - n, color);
+        Triangle(a + n, b - n, a - n, color);
     }
 
     private static void Disc(Vector2 c, float r, Color color)
     {
-        const int n = 18;
-        GL.Color(color);
+        const int n = 14;
         for (int i = 0; i < n; i++)
         {
             float a0 = i * Mathf.PI * 2 / n, a1 = (i + 1) * Mathf.PI * 2 / n;
-            GL.Vertex3(c.x, c.y, 0);
-            GL.Vertex3(c.x + Mathf.Cos(a0) * r, c.y + Mathf.Sin(a0) * r, 0);
-            GL.Vertex3(c.x + Mathf.Cos(a1) * r, c.y + Mathf.Sin(a1) * r, 0);
-        }
-    }
-
-    /// <summary>A dashed ring at <paramref name="radius"/> with four arrows pointing out (quads; heads as thin quads).</summary>
-    private static void Arrows(Vector2 c, float radius, float px)
-    {
-        const int dashes = 28;
-        for (int i = 0; i < dashes; i += 2)
-        {
-            float a0 = i * Mathf.PI * 2 / dashes, a1 = (i + 1) * Mathf.PI * 2 / dashes;
-            Segment(c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * radius, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * radius,
-                    1.5f * px, Fade(Lit, 0.8f));
-        }
-        foreach (Vector2 dir in new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right })
-        {
-            Vector2 n = new(-dir.y, dir.x);
-            Vector2 from = c + dir * (radius - 9 * px), tip = c + dir * (radius + 13 * px), neck = c + dir * (radius + 5 * px);
-            Segment(from, neck, 3.6f * px, Outline);
-            Segment(from, neck, 2.2f * px, Lit);
-            // arrow head: a quad with two corners at the tip
-            GL.Color(Lit);
-            GL.Vertex3(neck.x + n.x * 6 * px, neck.y + n.y * 6 * px, 0);
-            GL.Vertex3(tip.x, tip.y, 0);
-            GL.Vertex3(tip.x, tip.y, 0);
-            GL.Vertex3(neck.x - n.x * 6 * px, neck.y - n.y * 6 * px, 0);
+            Triangle(c, c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, color);
         }
     }
 
@@ -414,7 +466,7 @@ internal sealed class BoneEditor
             return;
         float px = Px;
         labelStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleLeft, richText = true };
-        helpStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, richText = true };
+        helpStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
         labelStyle.fontSize = Mathf.RoundToInt(13 * px);
         helpStyle.fontSize = Mathf.RoundToInt(11 * px);
 
@@ -427,11 +479,12 @@ internal sealed class BoneEditor
                 text += dragOwn ? "   <i>this bone only</i>" : "   <i>and what's attached</i>";
             Vector2 size = labelStyle.CalcSize(new GUIContent(text));
             float x = b.Screen.x + 40 * px, y = Screen.height - b.Screen.y - 46 * px;
-            GUI.Box(new Rect(Mathf.Min(x, Screen.width - size.x - 4), Mathf.Max(y, 4), size.x + 8 * px, size.y + 4 * px), text, labelStyle);
+            GUI.Box(new Rect(Mathf.Min(x, Screen.width - size.x - 12 * px), Mathf.Max(y, 4), size.x + 8 * px, size.y + 4 * px), text, labelStyle);
         }
 
-        string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag a joint: scale  ·  Shift: this bone only" +
-                      "  ·  R: reset joint  ·  Ctrl+R: reset all  ·  right drag: orbit  ·  F: frame  ·  Space: next animation";
+        string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag a bone up / down: bigger / smaller" +
+                      "  ·  Shift: this bone only  ·  R: reset bone  ·  Ctrl+R: reset all  ·  right drag: orbit  ·  F: frame" +
+                      "  ·  Space: next animation";
         float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
         GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);
     }

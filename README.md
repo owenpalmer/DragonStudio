@@ -24,10 +24,10 @@ cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by han
 |---|---|
 | hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
 | click empty space | back to the animation |
-| drag a joint | out from the joint: bigger, in: smaller (a fifth of the screen height doubles it); the bone and everything attached |
-| Shift + drag a joint | only that bone's own skin: what's beyond keeps its size and place |
-| R / Ctrl+R | reset the joint under the mouse / every joint |
-| right drag, or left drag off the joints | orbit |
+| drag a bone | up: bigger, down: smaller (a quarter of the screen height doubles or halves it); the bone and everything attached |
+| Shift + drag a bone | only that bone's own skin: what's beyond keeps its size and place |
+| R / Ctrl+R | reset the bone under the mouse / every bone |
+| right drag, or left drag off the bones | orbit |
 | middle drag / wheel / F | pan / zoom / frame the dragon |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
 
@@ -43,7 +43,11 @@ the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 
 
 ## Bone scaling (`BoneEditor.cs`)
 
-Every bone the mesh is weighted to (47 on the Nadder) is drawn over the dragon, faint while it animates. The design
+Every bone the mesh is weighted to (47 on the Nadder) is drawn over the dragon, faint while it animates. In the rig a
+bone is a joint transform, and the stretch of body towards its child joints is what it moves, so each is drawn as a
+tapered kite from its joint to each child joint (Blender style), or as a short stub along the bone before it when it has
+none (toes, wing tips, eyes, the tail tip). The whole kite is the handle; where kites meet, the one starting at that
+joint wins. The lit bone shows a ring as big as its scale and up / down arrows. The design
 is two factors per bone, `scale` (the bone and its subtree, like the game's growth-stage bones) and `own` (its children
 get the inverse, uniform scale and position, so only the bone's own skin changes), saved after every change to
 `BepInEx/config/DragonStudio/<Species>.json` and loaded on every build, so hot reloads and restarts keep it.
@@ -52,7 +56,7 @@ The animations key every joint's scale, so the pose is rebuilt every frame in th
 legacy animation, before skinning): a transform value that differs from what we wrote last frame is what the
 animation wrote this frame (the base); one that doesn't is an unanimated bone, whose base stays. The base is blended
 towards the default pose (the prefab's own transforms), then the factors go on top. Hovering is a ray test against
-the skinned meshes baked in their current pose; joints are picked on screen (10 px). Drawing: GL quads in pixel space
+the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis). Drawing: GL triangles in pixel space
 after the camera renders (`Hidden/Internal-Colored`, no depth test); labels and the help line: IMGUI.
 
 The plugin component has three hooks (`LateUpdateHook`, `GuiHook`, `PostRenderHook`) that every build plugs into
