@@ -641,8 +641,7 @@ internal sealed class StudioUi
     private void BuildShapes(Section section)
     {
         Transform body = section.Body;
-        ShapeTile(body, "cube", "Cube", -SectionWidth / 2f + 56, CubeIcon(128));
-        ShapeTile(body, "spike", "Spike", -SectionWidth / 2f + 56 + 96, SpikeIcon(128));
+        ShapeTile(body, "spike", "Spike", -SectionWidth / 2f + 56, SpikeIcon(128));
         Label(body, "ShapesHint", 0, -144, SectionWidth - 20, 26, 17, "Drag a shape onto the dragon", Faint);
     }
 
@@ -703,16 +702,6 @@ internal sealed class StudioUi
             SetText(partInfo, parts.Count == 0 ? "" : parts.Count == 1 ? "1 part on the dragon" : $"{parts.Count} parts on the dragon");
         }
         removePart.SetDisabled(!parts.HasSelection);
-    }
-
-    /// <summary>An isometric cube, three shades of the parts' colour, outlined.</summary>
-    private static Texture2D CubeIcon(int n)
-    {
-        float c = n / 2f, r = n * 0.4f;
-        Vector2 top = new(c, c + r), left = new(c - r * 0.87f, c + r * 0.5f), right = new(c + r * 0.87f, c + r * 0.5f), mid = new(c, c),
-                down = new(0, -r);
-        return Icon(n, "Cube icon", new[] { new[] { top, right, mid, left }, new[] { left, mid, mid + down, left + down }, new[] { mid, right, right + down, mid + down } },
-            new[] { 1f, 0.74f, 0.55f });
     }
 
     /// <summary>A spike, a little tilted: its lit side and its shaded side.</summary>

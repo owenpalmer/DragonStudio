@@ -11,8 +11,8 @@ using Object = UnityEngine.Object;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// Parts added onto the dragon (Shape > Parts). Shapes so far: a cube, and a spike cut from the dragon's own mesh (its
-/// biggest tail spike). Dragged from the sidebar onto the dragon, a part sits on the skin under the mouse, its base on
+/// Parts added onto the dragon (Shape > Parts). Shapes so far: a spike cut from the dragon's own mesh (its biggest
+/// tail spike). Dragged from the sidebar onto the dragon, a part sits on the skin under the mouse, its base on
 /// the surface (up = the skin's normal there), and on
 /// release it's attached to the bone that moves that bit of skin most, so it follows the animation (and grows with a
 /// control above it). Saved per species to <c>BepInEx/config/DragonStudio/&lt;Species&gt;.parts.json</c>: each part's
@@ -68,7 +68,6 @@ internal sealed class Parts
     private readonly List<Vector3> vertices = new(), normals = new();
     private readonly Dictionary<string, Transform> boneNamed = new();
     private readonly List<Part> parts = new();
-    private readonly float defaultSize;
     private readonly int layer;
     private readonly Shader shader;
     private readonly Transform loose; // where a part being dragged off the dragon hangs
@@ -133,21 +132,6 @@ internal sealed class Parts
                 if (b != null && !boneNamed.ContainsKey(b.name))
                     boneNamed[b.name] = b;
         SkinnedMeshRenderer body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
-        // A new part: 2% of the skeleton's size in its bind pose (whatever pose it loads in; the renderer's bounds are
-        // much bigger than the dragon): 0.21 on the Nadder (10.4 corner to corner), a fifth of its head.
-        Matrix4x4[] bind = body.sharedMesh.bindposes;
-        Matrix4x4 toWorld = body.transform.localToWorldMatrix;
-        Bounds skeleton = new(toWorld.MultiplyPoint3x4(bind[0].inverse.GetColumn(3)), Vector3.zero);
-        foreach (Matrix4x4 b in bind)
-            skeleton.Encapsulate(toWorld.MultiplyPoint3x4(b.inverse.GetColumn(3)));
-        defaultSize = Mathf.Clamp(skeleton.size.magnitude * 0.02f, 0.02f, 1f);
-        GameObject probe = GameObject.CreatePrimitive(PrimitiveType.Cube); // for Unity's own cube mesh
-        shapes["cube"] = new PartShape
-        {
-            Mesh = probe.GetComponent<MeshFilter>().sharedMesh, BaseY = -0.5f, TopY = 0.5f, Sink = 0.2f, NewSize = defaultSize,
-            Pick = new Bounds(Vector3.zero, Vector3.one),
-        };
-        Object.DestroyImmediate(probe);
         if (SpikeFromSkin(body) is { } spike)
             shapes["spike"] = spike;
         layer = body.gameObject.layer;
@@ -421,9 +405,7 @@ internal sealed class Parts
             if (drag.OnDragon || dragIsNew && !drag.Go.activeSelf)
             {
                 Vector3 flat = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up);
-                t.rotation = drag.Shape == "cube"
-                    ? Quaternion.LookRotation(flat + Vector3.down * 0.3f) * Quaternion.Euler(0, 35, 0) // a corner towards the camera: it reads as a cube
-                    : Quaternion.LookRotation(flat); // upright
+                t.rotation = Quaternion.LookRotation(flat); // upright
             }
             drag.OnDragon = false;
         }
@@ -609,7 +591,7 @@ internal sealed class Parts
     /// <summary>Its size (relative to its bone) and its length on top: the part's scale.</summary>
     private static void SetLocalSize(Part p, float size) => p.T.localScale = new Vector3(size, size * p.Length, size);
 
-    /// <summary>How far its base reaches out from its axis (world): half a cube's width, a spike's base radius.</summary>
+    /// <summary>How far its base reaches out from its axis (world): a spike's base radius.</summary>
     private static float Reach(Part p)
     {
         Bounds b = p.Kind.Mesh.bounds;

@@ -76,7 +76,7 @@ settled their own state. The help line along the bottom is the same game text on
 
   Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
   mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; their icons are
-  drawn flat-shaded by `Icon`: `CubeIcon`, `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
+  drawn flat-shaded by `Icon`: `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
   it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
@@ -131,9 +131,9 @@ the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 
 
 ## Parts (`Parts.cs`)
 
-Things added onto the dragon (later: tails, legs, wings). Shapes so far:
+Things added onto the dragon (later: tails, legs, wings). Shapes so far (the first, a test cube, is gone; a saved
+part of a shape that no longer exists is skipped):
 
-- **Cube**: Unity's cube, centred on its origin (base at y −0.5, 20% of it in the skin).
 - **Spike**: cut out of the dragon's own mesh when the scene loads (`SpikeFromSkin`). The skin is one mesh, but its
   spikes are pieces of their own in it, not joined to the body (welding vertices at the same place, the Nadder's mesh
   is 122 pieces: the body, eyes, eyelids, tongue, and the rest spikes and teeth; 54 on the tail, 9 vertices each:
@@ -144,11 +144,10 @@ Things added onto the dragon (later: tails, legs, wings). Shapes so far:
 
 A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks, a new one's size, and its pick box.
 
-- **Adding**: press the Cube tile and drag. Over the dragon the cube sits on the skin under the mouse, up along the
+- **Adding**: press a shape's tile and drag. Over the dragon the part sits on the skin under the mouse, up along the
   skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
-  for wing membranes), forward along the dragon's own forward flattened onto the surface, its bottom face 20% of its
-  size into the skin (curved skin leaves no gap under the edges). Elsewhere it hangs under the mouse, a corner
-  towards the camera. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
+  for wing membranes), forward along the dragon's own forward flattened onto the surface, its base a little into the
+  skin (curved skin leaves no gap under the edges). Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
   dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
 - **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
@@ -170,15 +169,14 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
   across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
   other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
-  centre line. Near the centre line (closer than its base reaches out, half a cube's width or a spike's base
-  radius, where it would overlap its twin, or 12 px on screen if that's more) a carried part **snaps onto it**:
+  centre line. Near the centre line (closer than its base reaches out, a spike's base radius, where it would overlap its twin, or 12 px on screen if that's more) a carried part **snaps onto it**:
   the point goes onto the centre plane, onto the skin there (a ray down the middle along the surface's normal), its
   up upright in the plane, so it's symmetric; it has no twin there (its twin hides, and dropped there, is removed).
   Moving, sizing and removing one does the same to its twin; with mirroring off they're
   edited apart, still paired (removing one then leaves the other on its own). A twin's rotation is the reflection's
-  (forward and up reflected): fine for a cube; a shape with a handedness will need its mesh flipped too.
-- **Size**: a new part is 2% of the skeleton's bind-pose box diagonal (0.21 on the Nadder, a fifth of its head). The
-  skin renderer's bounds are no use for this (twice the dragon).
+  (forward and up reflected): fine for a spike; a shape with a handedness will need its mesh flipped too.
+- **Size**: a new part is its shape's own size (a spike: as tall as the one it was cut from). The skin renderer's
+  bounds are no use for sizing (twice the dragon).
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
