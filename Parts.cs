@@ -21,6 +21,9 @@ namespace SoDMods.DragonStudio;
 internal sealed class Parts
 {
     private const float MinSize = 0.02f, MaxSize = 4f, SizePerNotch = 1.06f, MinLength = 0.2f, MaxLength = 6f;
+    // Picking, in pixels at 600 high: a part this near the mouse is under it (thin and small ones are hard to hit),
+    // and the hovered part stays hovered while the mouse is this near it.
+    private const float NearPx = 6, StickPx = 10;
     private static readonly Color Plain = new(0.85f, 0.83f, 0.78f), Lit = new(1f, 0.8f, 0.3f);
 
     /// <summary>A shape parts can have: its mesh in the part's own space (size 1: the part's scale is its size), where
@@ -30,8 +33,9 @@ internal sealed class Parts
     {
         public Mesh Mesh;
         public float BaseY, TopY, Sink, NewSize;
-        public Bounds Pick;
         public bool Ours; // built here (destroyed with the editor), not Unity's own
+        public Vector3[] Vertices; // the mesh's, for picking (read once)
+        public int[] Triangles;
         public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
     }
 
@@ -103,7 +107,10 @@ internal sealed class Parts
 
     public bool Dragging => drag != null;
     public bool OwnsLeftButton => drag != null || grabbed != null || stretching;
-    public bool OwnsWheel => (drag ?? hover) != null;
+    public bool OwnsWheel => drag != null || SizedByWheel != null;
+    /// <summary>The part the wheel sizes: one being dragged in, or the selected one (or its twin) under the mouse; the
+    /// wheel on any other part zooms.</summary>
+    private Part SizedByWheel => hover != null && (hover == selected || Mirror && selected?.Twin == hover) ? hover : null;
     /// <summary>On a part or a handle (as of the last frame: the bone editor, which runs first, leaves the mouse alone).</summary>
     public bool HasMouse => drag != null || grabbed != null || hover != null || stretching || handleHover != PartGizmo.None;
     public int Count => parts.Count;
@@ -185,7 +192,7 @@ internal sealed class Parts
         PlaceGizmo(camera); // where the pose put the part this frame
         bool free = drag == null && grabbed == null && !stretching && !MouseBlocked;
         handleHover = free ? gizmo.Pick(camera, mouse) : PartGizmo.None;
-        hover = free && handleHover == PartGizmo.None ? PickPart(ray) : null;
+        hover = free && handleHover == PartGizmo.None ? PickPart(camera, mouse, ray) : null;
         if (Input.GetMouseButtonDown(0) && free)
         {
             if (handleHover == PartGizmo.Tip)
@@ -250,7 +257,7 @@ internal sealed class Parts
         }
 
         float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0 && (drag ?? (MouseBlocked ? null : hover)) is { } sized)
+        if (wheel != 0 && (drag ?? (MouseBlocked ? null : SizedByWheel)) is { } sized)
         {
             ResizePair(sized, Mathf.Pow(SizePerNotch, wheel));
             if (drag == null)
@@ -623,52 +630,94 @@ internal sealed class Parts
 
     private static string Title(string shape) => shape.Length == 0 ? shape : char.ToUpperInvariant(shape[0]) + shape.Substring(1);
 
-    /// <summary>The nearest part the ray goes through (each by its shape's box, in its own space).</summary>
-    private Part PickPart(Ray ray)
+    /// <summary>The part under the mouse: the nearest one whose mesh the ray goes through; else the one hovered so far,
+    /// while the mouse stays near it; else the nearest within a few pixels of one. Not one the skin hides.</summary>
+    private Part PickPart(Camera camera, Vector2 mouse, Ray ray)
     {
+        skinChecked = false;
         Part best = null;
         float nearest = float.MaxValue;
+        foreach (Part p in parts)
+            if (p.Go.activeInHierarchy && HitsMesh(p, ray, out float distance) && distance < nearest && !Hidden(ray, distance))
+            {
+                nearest = distance;
+                best = p;
+            }
+        if (best != null)
+            return best;
+        float px = Screen.height / 600f;
+        if (hover != null && parts.Contains(hover) && hover.Go.activeInHierarchy &&
+            OffPart(camera, hover, mouse, ray, out _) <= StickPx * px)
+            return hover;
+        float closest = NearPx * px;
         foreach (Part p in parts)
         {
             if (!p.Go.activeInHierarchy)
                 continue;
-            Transform t = p.T;
-            Bounds box = p.Kind.Pick;
-            Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformVector(ray.direction);
-            if (!RayHitsBox(o - box.center, d, box.extents, out float k))
-                continue;
-            float distance = (t.TransformPoint(o + d * k) - ray.origin).magnitude;
-            if (distance < nearest)
+            float off = OffPart(camera, p, mouse, ray, out float depth);
+            if (off <= closest && !Hidden(ray, depth - Reach(p)))
             {
-                nearest = distance;
+                closest = off;
                 best = p;
             }
         }
         return best;
     }
 
-    private static bool RayHitsBox(Vector3 o, Vector3 d, Vector3 half, out float near)
+    /// <summary>Where the ray first meets the part's own mesh (its triangles, in its space), as a distance.</summary>
+    private static bool HitsMesh(Part p, Ray ray, out float distance)
     {
-        near = float.MinValue;
-        float far = float.MaxValue;
-        for (int i = 0; i < 3; i++)
+        distance = float.MaxValue;
+        PartShape kind = p.Kind;
+        if (kind.Vertices == null)
         {
-            if (Mathf.Abs(d[i]) < 1e-9f)
-            {
-                if (o[i] < -half[i] || o[i] > half[i])
-                    return false;
-                continue;
-            }
-            float a = (-half[i] - o[i]) / d[i], b = (half[i] - o[i]) / d[i];
-            if (a > b)
-                (a, b) = (b, a);
-            near = Mathf.Max(near, a);
-            far = Mathf.Min(far, b);
+            kind.Vertices = kind.Mesh.vertices;
+            kind.Triangles = kind.Mesh.triangles;
         }
-        if (far < 0 || near > far)
+        Transform t = p.T;
+        Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformVector(ray.direction);
+        Vector3[] v = kind.Vertices;
+        int[] tri = kind.Triangles;
+        float nearest = float.MaxValue;
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+            if (RayHitsTriangle(o, d, v[tri[i]], v[tri[i + 1]], v[tri[i + 2]], out float k, out _, out _) && k < nearest)
+                nearest = k;
+        if (nearest == float.MaxValue)
             return false;
-        near = Mathf.Max(near, 0);
+        distance = (t.TransformPoint(o + d * nearest) - ray.origin).magnitude;
         return true;
+    }
+
+    /// <summary>How far the mouse is from the part on screen (pixels; 0 on it), taking it as a cone from its base
+    /// (as wide as it reaches) to its tip; <paramref name="depth"/>: how far along the ray that nearest point is.</summary>
+    private static float OffPart(Camera camera, Part p, Vector2 mouse, Ray ray, out float depth)
+    {
+        depth = float.MaxValue;
+        Vector3 basePoint = BasePoint(p), tip = Tip(p);
+        Vector3 a = camera.WorldToScreenPoint(basePoint), b = camera.WorldToScreenPoint(tip);
+        if (a.z <= 0 || b.z <= 0)
+            return float.MaxValue;
+        Vector2 ab = (Vector2)b - (Vector2)a;
+        float k = ab.sqrMagnitude < 1e-6f ? 0 : Mathf.Clamp01(Vector2.Dot(mouse - (Vector2)a, ab) / ab.sqrMagnitude);
+        float radius = Reach(p) / PartGizmo.WorldPerPixel(camera, basePoint) * (1 - k);
+        depth = Vector3.Dot(Vector3.Lerp(basePoint, tip, k) - ray.origin, ray.direction);
+        return Mathf.Max(0, (mouse - ((Vector2)a + ab * k)).magnitude - radius);
+    }
+
+    // The skin's distance along this frame's ray (baked once a frame, and only when a part is near the mouse).
+    private bool skinChecked, skinHit;
+    private float skinDistance;
+
+    /// <summary>The skin is in front of this point of the ray (a part on the far side, or a spike's sunken base).</summary>
+    private bool Hidden(Ray ray, float distance)
+    {
+        if (!skinChecked)
+        {
+            skinChecked = true;
+            skinHit = HitSkin(ray, out Vector3 point, out _, out _);
+            skinDistance = skinHit ? (point - ray.origin).magnitude : float.MaxValue;
+        }
+        return skinHit && skinDistance < distance - 0.005f;
     }
 
     // ------------------------------------------------------------------ the spike, from the dragon's own mesh
@@ -773,11 +822,9 @@ internal sealed class Parts
         made.SetUVs(0, uvs);
         made.SetTriangles(own.Select(i => index[i]).ToList(), 0);
         made.RecalculateBounds();
-        Bounds pick = made.bounds; // a thin spike is hard to hit: at least a third as wide as it's tall
-        pick.size = Vector3.Max(pick.size, new Vector3(0.35f, 0, 0.35f));
         float scale = skin.transform.lossyScale.x;
         Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
-        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Pick = pick, Ours = true };
+        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Ours = true };
     }
 
     // ------------------------------------------------------------------ the skin under the mouse

@@ -54,8 +54,7 @@ internal sealed class StudioUi
                          LabelPath = "Anchor-Center/TabPageGameplay/PfUINamesVisibilitySettings/TxtNameSettings/Label";
 
     // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size.
-    // The sidebar's origin is the screen's left middle plus (Margin + Width / 2, 0). It spans 374 (top) to -326:
-    // the help line takes the bottom. Pages draw inside the inset: x within ±158, y from 300 to -296.
+    // The sidebar's origin is the screen's left middle plus (Margin + Width / 2, 0). It spans 374 (top) to -326. Pages draw inside the inset: x within ±158, y from 300 to -296.
     private const int Width = 352, Height = 700, Margin = 12;
     private const float Top = 374, InsetTop = Top - 16, InsetBottom = -310;
 
@@ -154,7 +153,7 @@ internal sealed class StudioUi
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
-        BuildOverlay();
+        BuildHelp();
         if (GameSession.Active)
             BuildBackButton();
         SetMode(Mode);
@@ -170,52 +169,166 @@ internal sealed class StudioUi
         Button(corner.transform, "BackToGame", -120, -40, 200, 54, "Back to game", 22, DevScene.RequestClose);
     }
 
-    // ------------------------------------------------------------------ the bone label and the help line
+    // ------------------------------------------------------------------ help: a ? button and its window
 
-    private UILabel helpText;
-    private UISprite helpBack;
-    private string shownHelp;
+    // The journal's help button (its atlas, through a sprite of the customization window's that uses it).
+    private const string HelpSpritePath = "UiCategoryMenu/Anchor-Center/Panel (Non-Clipped)/HScrollBar/ArrowLeft/Background";
+    private const string HelpUp = "BtnDWDragonsJournalHelpUp", HelpLit = "BtnDWDragonsJournalHelpHighlight", HelpDown = "BtnDWDragonsJournalHelpDown";
+    private const int HelpW = 1040, HelpH = 640, HelpRow = 22, HelpHeaderRow = 32;
+    private const float HelpKeyWidth = 220, HelpTextWidth = 250, HelpColumnGap = 40;
 
-    private void BuildOverlay()
+    private GameObject helpWindow;
+    private UISprite helpButton;
+
+    /// <summary>The help window is open (the editors leave the keys alone then).</summary>
+    public bool HelpOpen => helpWindow != null && helpWindow.activeSelf;
+
+    // Each section: its title, then rows of what you do and what it does.
+    private static readonly (string Title, (string Key, string Does)[] Rows)[] HelpLeft =
     {
-        // The help line along the bottom: game text on a dark panel (the Settings window's inset sprite).
-        GameObject bottom = Child(root.transform, "Anchor-Bottom");
-        UIAnchor a = bottom.AddComponent<UIAnchor>();
-        a.side = UIAnchor.Side.Bottom;
+        ("Camera", new[]
+        {
+            ("Right drag", "Orbit"),
+            ("Middle drag", "Pan"),
+            ("Wheel", "Zoom"),
+            ("F", "Frame the dragon"),
+        }),
+        ("Shape: Bones", new[]
+        {
+            ("Hover the dragon", "It holds its default pose"),
+            ("Click empty space", "Back to its animation"),
+            ("Drag a bone", "Its length"),
+            ("Wheel on a bone", "Its thickness"),
+            ("Drag or wheel a control", "Its size, with its whole branch"),
+            ("Double-click a control", "Edit its bones (Esc: back out)"),
+            ("R", "Reset what's under the mouse"),
+            ("Ctrl+R", "Reset everything"),
+            ("M", "Mirror left / right on or off"),
+        }),
+        ("Saving", new[]
+        {
+            ("Automatic", "Per species, as you go"),
+            ("Back to game", "Broad Wing Nadders wear it"),
+            ("", "Only you see it: not online"),
+        }),
+    };
+
+    private static readonly (string Title, (string Key, string Does)[] Rows)[] HelpRight =
+    {
+        ("Shape: Parts", new[]
+        {
+            ("Drag a shape in", "Add it to the dragon"),
+            ("Click a part", "Select it: its arrows appear"),
+            ("Drag part / base arrow", "Move it over the skin"),
+            ("Drop it off the dragon", "It goes back where it was"),
+            ("Drag the tip arrow", "Longer or shorter"),
+            ("Wheel, selected part", "Its size"),
+            ("Delete", "Remove the selected part"),
+            ("M", "Mirror: a twin on the other side"),
+        }),
+        ("Texture", new[]
+        {
+            ("Slot, then palette", "Skin, Pattern, Details colours"),
+            ("Change…", "Your own PNG for a map"),
+            ("", "It reloads when you save the file"),
+            ("Use default", "The game's own map again"),
+        }),
+        ("Animations", new[]
+        {
+            ("Click an animation", "Play it"),
+            ("Space / Backspace", "Next / previous"),
+        }),
+    };
+
+    /// <summary>The ? button, bottom right (the journal's help button), and the window it opens: the Settings window's
+    /// backdrop, the hotkeys popup's close button, and what each mouse move and key does.</summary>
+    private void BuildHelp()
+    {
+        GameObject corner = Child(root.transform, "Anchor-BottomRight");
+        UIAnchor a = corner.AddComponent<UIAnchor>();
+        a.side = UIAnchor.Side.BottomRight;
         a.runOnlyOnce = false;
-        helpBack = Sprite(options, InsetPath, bottom.transform, "HelpBack", 0, 26, 1200, 48, 30);
-        helpText = Label(bottom.transform, "Help", 0, 26, 1160, 40, 17, "", Faint);
-        helpText.depth = 31;
-        helpText.maxLineCount = 2;
+        helpButton = Sprite(custom, HelpSpritePath, corner.transform, "HelpButton", -52, 50, 74, 64, 10);
+        helpButton.spriteName = HelpUp;
+        helpButton.gameObject.AddComponent<BoxCollider>().size = new Vector3(74, 64, 1);
+        UIEventListener events = UIEventListener.Get(helpButton.gameObject);
+        events.onHover += (_, over) => helpButton.spriteName = over ? HelpLit : HelpUp;
+        events.onPress += (_, down) => helpButton.spriteName = down ? HelpDown : HelpLit;
+        OnClick(helpButton.gameObject, () => SetHelp(!HelpOpen));
+
+        GameObject centre = Child(root.transform, "Anchor-Center");
+        UIAnchor c = centre.AddComponent<UIAnchor>();
+        c.side = UIAnchor.Side.Center;
+        c.runOnlyOnce = false;
+        helpWindow = Child(centre.transform, "HelpWindow");
+        helpWindow.AddComponent<UIPanel>().depth = 40; // over the sidebar and its scrolling panels
+        Transform w = helpWindow.transform;
+        UISprite back = Sprite(options, BasePath, w, "Base", 0, 0, HelpW, HelpH, 0);
+        Sprite(options, FramePath, w, "Frame", 0, 8, HelpW - 24, HelpH - 18, 1);
+        Sprite(options, InsetPath, w, "Inset", 0, -28, HelpW - 60, HelpH - 112, 2);
+        back.gameObject.AddComponent<BoxCollider>().size = new Vector3(HelpW, HelpH, 1); // clicks on it stay off the dragon
+        UILabel title = Label(w, "Title", 0, HelpH / 2f - 44, 600, 40, 28, "Dragon Studio");
+        title.depth = 5;
+        GameObject close = Copy(options, CloseButtonPath, w, "Close", HelpW / 2f - 46, HelpH / 2f - 46, g =>
+        {
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        OnClick(close, () => SetHelp(false));
+        const float top = HelpH / 2f - 104;
+        float columnWidth = HelpKeyWidth + HelpTextWidth;
+        HelpColumn(w, HelpLeft, -HelpColumnGap / 2 - columnWidth, top);
+        HelpColumn(w, HelpRight, HelpColumnGap / 2, top);
+        helpWindow.SetActive(false);
     }
 
-    private void RefreshOverlay()
+    private void HelpColumn(Transform parent, (string Title, (string Key, string Does)[] Rows)[] sections, float left, float y)
     {
-        // The UI is 768 units tall, so as wide as the screen's aspect says.
-        int wide = Mathf.RoundToInt(768f * Screen.width / Screen.height);
-        if (helpBack.width != wide + 8)
+        foreach ((string title, (string Key, string Does)[] rows) in sections)
         {
-            helpBack.width = wide + 8;
-            helpText.width = wide - 40;
-        }
-        const string camera = "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
-        string help = Mode switch // constants: no new string per frame
-        {
-            StudioMode.Shape when Tab == ShapeTab.Parts =>
-                "drag a shape from the sidebar onto the dragon  ·  drag a part or its base arrows: move it (off the dragon: it goes back)  ·  " +
-                "drag the tip arrow: length  ·  wheel on a part: its size  ·  Delete: remove the selected part  ·  M: mirror  ·  " + camera,
-            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag a bone: length  ·  " +
-                                "scroll: radius  ·  drag a control: size  ·  double-click: its bones  ·  Esc: back out  ·  " +
-                                "R: reset  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
-            StudioMode.Paint => "drag on the palette: the slot's colour  ·  wheel on the panel: scroll  ·  click a header: open / close  ·  " + camera,
-            _ => "Space / Backspace: next / previous animation  ·  " + camera,
-        };
-        if (!ReferenceEquals(help, shownHelp))
-        {
-            shownHelp = help;
-            SetText(helpText, help);
+            UILabel head = HelpLabel(parent, "Head" + title, left + 4, y, HelpKeyWidth + HelpTextWidth, 21, title, Gold);
+            head.depth = 6;
+            y -= HelpHeaderRow;
+            foreach ((string key, string does) in rows)
+            {
+                if (key.Length > 0)
+                    HelpLabel(parent, "Key", left + 16, y, HelpKeyWidth - 24, 17, key, Color.white);
+                HelpLabel(parent, "Does", left + HelpKeyWidth, y, HelpTextWidth, 17, does, Faint);
+                y -= HelpRow;
+            }
+            y -= 10;
         }
     }
+
+    /// <summary>One line, left-aligned, its left edge at <paramref name="x"/>.</summary>
+    private UILabel HelpLabel(Transform parent, string name, float x, float y, float width, int size, string text, Color color)
+    {
+        UILabel l = Label(parent, name, x + width / 2, y, Mathf.RoundToInt(width), HelpRow, size, text, color, lines: 1);
+        l.pivot = UIWidget.Pivot.Left;
+        l.transform.localPosition = new Vector3(x, y, 0); // NGUI keeps a widget in place when its pivot changes: put it back
+        l.alignment = NGUIText.Alignment.Left;
+        return l;
+    }
+
+    private void SetHelp(bool open)
+    {
+        if (helpWindow != null && helpWindow.activeSelf != open)
+            helpWindow.SetActive(open);
+    }
+
+    private void TickHelp()
+    {
+        if (HelpOpen && Input.GetKeyDown(KeyCode.Escape) && !UICamera.inputHasFocus)
+            SetHelp(false);
+    }
+
+    /// <summary>What a mode's button says.</summary>
+    private static string Title(StudioMode mode) => mode switch
+    {
+        StudioMode.Paint => "Texture",
+        StudioMode.Play => "Animations",
+        _ => mode.ToString(),
+    };
 
     /// <summary>The modes as buttons at the top centre of the screen, as in Spore's editors: the current one in gold.
     /// On the Settings window's dark base in its metal frame, like the sidebar.</summary>
@@ -225,7 +338,7 @@ internal sealed class StudioUi
         UIAnchor a = top.AddComponent<UIAnchor>();
         a.side = UIAnchor.Side.Top;
         a.runOnlyOnce = false;
-        const int w = 150, gap = 10, barH = 76;
+        const int w = 166, gap = 10, barH = 76;
         int barW = modes.Length * w + (modes.Length - 1) * gap + 44;
         const float y = -barH / 2f - 8;
         UISprite bar = Sprite(options, BasePath, top.transform, "ModeBase", 0, y, barW, barH, -30);
@@ -235,7 +348,7 @@ internal sealed class StudioUi
         {
             StudioMode mode = modes[i];
             modeButtons[mode] = Button(top.transform, "Mode" + mode, (i - (modes.Length - 1) / 2f) * (w + gap), y, w, 44,
-                mode.ToString(), 22, () => SetMode(mode), scale: 0.86f);
+                Title(mode), 22, () => SetMode(mode), scale: 0.86f);
         }
     }
 
@@ -297,7 +410,7 @@ internal sealed class StudioUi
             TickPaint();
         RefreshPlay();
         RefreshTicks();
-        RefreshOverlay();
+        TickHelp();
     }
 
     // ------------------------------------------------------------------ Shape

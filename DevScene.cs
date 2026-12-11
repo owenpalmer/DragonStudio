@@ -174,7 +174,7 @@ internal static class DevScene
                 Parts.Active = partsTab;
                 Parts.MouseBlocked = uiHasMouse;
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
-                Parts.KeysBlocked = UICamera.inputHasFocus;
+                Parts.KeysBlocked = UICamera.inputHasFocus || (Ui?.HelpOpen ?? false);
                 Parts.Mirror = Editor?.Mirror ?? true;
             }
             if (Editor != null)
@@ -182,7 +182,7 @@ internal static class DevScene
                 Editor.Active = Ui == null || Ui.Mode == StudioMode.Shape;
                 Editor.ShowBones = (Ui == null || Ui.ShowBones) && !partsTab; // the Parts tab: no bones
                 Editor.MouseBlocked = uiHasMouse || (Parts?.HasMouse ?? false);
-                Editor.KeysBlocked = UICamera.inputHasFocus || partsTab; // typing a control's name
+                Editor.KeysBlocked = UICamera.inputHasFocus || partsTab || (Ui?.HelpOpen ?? false); // typing a control's name
                 Editor.HoldPose = Parts?.Dragging ?? false;
             }
             Editor?.Tick(camera);
@@ -191,7 +191,7 @@ internal static class DevScene
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
                 ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
-            bool keys = !UICamera.inputHasFocus;
+            bool keys = !UICamera.inputHasFocus && !(Ui?.HelpOpen ?? false);
             if (keys && partsTab && Editor != null && Input.GetKeyDown(KeyCode.M)) // the editor's own keys are off there
                 Editor.Mirror = !Editor.Mirror;
             if (keys && Input.GetKeyDown(KeyCode.F))

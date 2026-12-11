@@ -112,14 +112,21 @@ The mouse over the sidebar never reaches the dragon or the camera (nor does a pr
 
 ## The sidebar (`StudioUi.cs`)
 
-The modes (Shape, Paint, Play) are buttons at the top centre of the screen, as in Spore's editors, on the Settings
+The modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`, `Paint`, `Play` in the code) are buttons at the top centre of the screen, as in Spore's editors, on the Settings
 window's base and frame; the current one is gold. On the left, the mode's page. Everything in it is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
 base, metal frame and inset, tabs, toggle rows with ticks, brown buttons, labels) and the dragon customisation window
 (`PfUiDragonCustomizationDO`: the colour palette and its marker, the Skin / Pattern / Details buttons, the red Reset,
 item cells and their highlight). The windows' scripts don't come along (they want a logged-in player's dragon):
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
-settled their own state. The help line along the bottom is the same game text on the inset sprite.
+settled their own state.
+
+**Help**: a **?** button bottom right (the journal's help button, `BtnDWDragonsJournalHelp*` from its atlas, through
+a sprite of the customisation window's that uses it; lit on hover, pressed on press) opens a window over everything
+(its own panel, depth 40): the Settings window's base, frame and inset, the hotkeys popup's close button, and in two
+columns what each mouse move and key does (Camera, Shape: Bones, Saving; Shape: Parts, Texture, Animations), the
+action in white, what it does in the sidebar's faint text, section titles in gold. ✕, **?** again or Esc closes it;
+while it's open the studio's own keys are off (Esc only closes it). It replaced a help line along the bottom.
 
 - **Shape**: two tabs over the page (the game's tabs, faded downwards): **Bones** and **Parts** (see Parts below).
   Bones: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
@@ -139,7 +146,7 @@ settled their own state. The help line along the bottom is the same game text on
   mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; their icons are
   drawn flat-shaded by `Icon`: `SpikeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), "and the other side" while
   it has a twin, Remove part. **View**: Mirror left / right (the same switch as the Bones tab's; M works here too).
-- **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
+- **Texture** (`Paint`): bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
   - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette), without its
@@ -147,7 +154,7 @@ settled their own state. The help line along the bottom is the same game text on
   - **Detail**, **Mask**, **Normal**: the image beside **Change…** (the system's file chooser, starting in the
     Textures folder) and **Use default** (greyed out while it's the default: going back to the game's own map isn't
     the same as changing to a copy of it), and under them its path, or "Default, in the dragon's bundle: <texture>".
-- **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
+- **Animations** (`Play`): bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
   the playing one in gold (made again if the clips change); **Loop** off plays a clip once and goes back to the idle.
 
 Sidebar gotchas: the game's tabs fade out on one side into the page beside them (the category tabs have that side
@@ -200,10 +207,10 @@ part of a shape that no longer exists is skipped):
   is 122 pieces: the body, eyes, eyelids, tongue, and the rest spikes and teeth; 54 on the tail, 9 vertices each:
   three triangles round a tip, no base, sitting in the skin). The biggest tail spike (on `Tail01_J`) is stood up in
   its own space: base centre at the origin, tip at y = 1 (its lean back along the tail is left out), so a part's size
-  is its height; a new one is as tall as the original (0.63), 8% of it in the skin. Its pick box is at least a third
-  as wide as it's tall (a thin spike is hard to hit). UVs come along (for the dragon's own material, later).
+  is its height; a new one is as tall as the original (0.63), 8% of it in the skin. UVs come along (for the dragon's
+  own material, later).
 
-A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks, a new one's size, and its pick box.
+A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks, and a new one's size.
 
 - **Adding**: press a shape's tile and drag. Over the dragon the part sits on the skin under the mouse, up along the
   skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
@@ -212,10 +219,18 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
   dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
 - **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
-  the dragon, it goes back where it was); wheel on a part: its size (6% a notch, about its base); Delete or **Remove
-  part**: removes the selected one; a click off the parts deselects. The camera's left drag and wheel are left alone
-  while they're on a part. Parts are picked after the bone editor has posed the dragon: before that, the bones hold
-  the animation's pose, not the default pose the dragon shows under the mouse, and clicks missed.
+  the dragon, it goes back where it was); wheel on the **selected** part (or its twin): its size (6% a notch, about its
+  base; on any other part the wheel zooms); Delete or **Remove part**: removes the selected one; a click off the parts
+  deselects. The camera's left drag is left alone while it's on a part. Parts are picked after the bone editor has
+  posed the dragon: before that, the bones hold the animation's pose, not the default pose the dragon shows under the
+  mouse, and clicks missed.
+- **Picking** (`PickPart`): the nearest part whose own triangles the mouse ray goes through; else the part hovered so
+  far while the mouse stays within 10 px of it; else the nearest within 6 px (at 600 high) of one, each taken as a
+  cone on screen from its base (as wide as it reaches) to its tip, so thin and small spikes are easy to catch. Not a
+  part the skin hides there (the skin is baked and hit once a frame, only when a part is near the mouse). It used to
+  be each shape's box (at least a third as wide as tall): on a grid of points over 18 spikes, the boxes picked a
+  different spike than the one under the mouse 48 times in 104, and some spike at 420 points on no spike; the mesh
+  picks the one under it 45 times in 47 (the other 2 behind the skin) and never another.
 - **Handles** (`PartGizmo.cs`): the selected part gets white 3D arrows, the same size on screen at any zoom (30 px
   long at 600 high; the tip's 42). Four at its base, just off the skin, pointing out along its own right / forward:
   drag one to move the part over the skin (as dragging the part does, but the base keeps its offset from the mouse,
@@ -372,7 +387,7 @@ component plays on its own.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the sidebar (modes, pages, help line), copies of the game's widgets.
+- `StudioUi.cs`: the sidebar (modes, pages, the help button and window), copies of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
 - `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
