@@ -11,6 +11,11 @@
     <Compile Remove="tools/**" />
   </ItemGroup>
 
+  <!-- SodUi (the top bar): a plugin of its own, installed beside this one (BepInDependency), so not copied here -->
+  <ItemGroup>
+    <ProjectReference Include="../SodUi/SodUi.csproj" Private="false" />
+  </ItemGroup>
+
   <!-- Each species' default controls (BoneEditor.LoadControls), read from the DLL -->
   <ItemGroup>
     <EmbeddedResource Include="controls/*.json" LogicalName="controls/%(Filename)%(Extension)" />

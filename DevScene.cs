@@ -146,6 +146,7 @@ internal static class DevScene
             return;
         foreach (GameObject go in scene.GetRootGameObjects())
             Object.Destroy(go);
+        SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // its root was in the scene too
         Pet = null;
         Editor?.Dispose();
         Editor = null;

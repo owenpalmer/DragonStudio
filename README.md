@@ -72,12 +72,14 @@ You need the SoDOff School of Dragons client on Windows (or Linux with Wine).
    folders (`BepInEx/plugins`, `BepInEx/config`).
    On Linux with Wine, also set the `winhttp` DLL override to "native, builtin" (`winecfg` → Libraries), or BepInEx
    won't load.
-2. Download **`DragonStudio.dll`** from this repository's [Releases](../../releases) and put it in
-   `BepInEx/plugins/` in the game's folder.
+2. Download **`DragonStudio.dll`** and **`SodUi.dll`** (the UI library it lays out its top bar with) from this
+   repository's [Releases](../../releases) and put both in `BepInEx/plugins/` in the game's folder. Without SodUi,
+   BepInEx skips Dragon Studio (its log says a dependency is missing).
 3. Start the game. To check it loaded: `BepInEx/LogOutput.log` (and the game's `Player.log`) has
    `Loading [Dragon Studio 0.1.0]`.
 
-**Uninstall**: delete `BepInEx/plugins/DragonStudio.dll`. Your designs stay in `BepInEx/config/DragonStudio/`.
+**Uninstall**: delete `BepInEx/plugins/DragonStudio.dll` (and `SodUi.dll`, if no other mod uses it). Your designs stay
+in `BepInEx/config/DragonStudio/`.
 
 ## Use
 
