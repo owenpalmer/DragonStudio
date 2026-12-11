@@ -194,7 +194,7 @@ internal sealed class StudioUi
             ("Right drag", "Orbit"),
             ("Middle drag", "Pan"),
             ("Wheel", "Zoom"),
-            ("F", "Focus on the selected bone or part (nothing selected: the dragon)"),
+            ("F", "Focus on the selection"),
         }),
         ("Shape: Bones", new[]
         {
