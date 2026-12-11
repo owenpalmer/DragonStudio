@@ -85,7 +85,7 @@ internal static class DevScene
         if (Pet == null)
             return;
         Parts?.Dispose();
-        Parts = new Parts(Pet, Species, prefab);
+        Parts = new Parts(Pet, Species, prefab, Editor);
     }
 
     /// <summary>The Back to game button: closes at the start of the next frame (not inside the sidebar's own click).</summary>
@@ -400,7 +400,7 @@ internal static class DevScene
         Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
         Painter = new Painter(pet, Species);
         DevScene.prefab = item.m3DData._Prefab;
-        Parts = new Parts(pet, Species, DevScene.prefab);
+        Parts = new Parts(pet, Species, DevScene.prefab, Editor);
         Maker = new PartMaker(pet, Species);
         Timeline.Mark("Nadder animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +

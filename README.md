@@ -19,6 +19,8 @@ your dragon as it always was, and nothing is sent to the server.
 - **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
   over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
   delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+- **The dragon's own tail spikes are parts too**: click one to select it, then move it, size it, lengthen it or
+  delete it like a spike you added. Left and right spikes that match are twins.
 - **Make your own parts**: **Add new part** on the Parts tab, point at the dragon (what the bone under the mouse moves
   lights up: the upper arm lights the whole wing), click, and the part stands on a ball, playing the dragon's
   animations. Name it, choose how much body comes with it and how deep it sits, **Save part**. It's a new shape

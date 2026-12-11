@@ -500,6 +500,16 @@ internal sealed class BoneEditor : IDisposable
             skinMesh.bindposes = shapedBind;
     }
 
+    /// <summary>Where the design's shaping (a bone's length and thickness) puts a point of the skin given in the bone's
+    /// own space at rest; unchanged on a bone that isn't shaped.</summary>
+    public Vector3 Shaped(Transform bone, Vector3 point)
+    {
+        foreach (Segment s in segments)
+            if (s.Edited && s.SkinIndex < skinBones.Length && skinBones[s.SkinIndex] == bone)
+                return Stretch(s.Axis, s.Length, s.Radius).MultiplyPoint3x4(point);
+        return point;
+    }
+
     private static Matrix4x4 Stretch(Vector3 axis, float length, float radius)
     {
         Matrix4x4 m = Matrix4x4.identity;
