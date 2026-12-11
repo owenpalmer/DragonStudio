@@ -22,7 +22,10 @@ your dragon as it always was, and nothing is sent to the server.
 - **Make your own parts**: **Add new part** on the Parts tab, point at the dragon (what the bone under the mouse moves
   lights up: the upper arm lights the whole wing), click, and the part stands on a ball, playing the dragon's
   animations. Name it, choose how much body comes with it and how deep it sits, **Save part**. It's a new shape
-  to drag on: a second pair of wings flaps with the first.
+  to drag on: a second pair of wings flaps with the first, a second pair of legs walks with the first.
+- **Which way a part points** (Selected part): **Points along the skin** (it stands out of the skin, as spikes do)
+  or **Keeps its angle** (a part you made keeps the angle it had on the dragon: legs hang down wherever you put
+  them). Parts you made keep their angle, spikes point along the skin.
 
 ![Shape, Parts tab: a selected spike and its twin, with its arrows](docs/shape-parts.webp)
 

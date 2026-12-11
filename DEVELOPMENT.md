@@ -219,7 +219,13 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Adding**: press a shape's tile and drag. Over the dragon the part sits on the skin under the mouse, up along the
   skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
   for wing membranes), forward along the dragon's own forward flattened onto the surface, its base a little into the
-  skin (curved skin leaves no gap under the edges). Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
+  skin (curved skin leaves no gap under the edges). That's **Points along the skin**; a part set to **Keeps its
+  angle** isn't turned by the skin: a part cut at a bone has the angle it had on the dragon (a leg hangs down on the
+  chest, as the real legs do), any other stands upright; its base goes on the skin just the same. Both are worked
+  out from the bone it lands on *as it would be at rest* (`Carried`: the bone's rotation now against its rest
+  rotation in the prefab), so they come out the same in any pose. New parts cut at a bone keep their angle, the rest
+  point along the skin; the **Selected part** section switches the selected one (and its twin, while mirroring),
+  turning it about its base where it is. Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
   dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
 - **Editing** (Parts tab only): a click on a part selects it; a drag (from 4 px) moves it the same way (dropped off
@@ -260,8 +266,10 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "length", "twin" }` per part, relative to the bone (`length` only when it isn't 1); `twin` is the other's index in the list (written after
-  every change).
+  "rotation", "size", "length", "mirrored", "keepsAngle", "twin" }` per part, relative to the bone (`length` only
+  when it isn't 1, `mirrored` and `keepsAngle` only when true: a file from before there was a choice loads its parts
+  pointing along the skin, as they were placed); `twin` is the other's index in the list (written after every
+  change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,

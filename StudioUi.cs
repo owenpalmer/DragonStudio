@@ -774,7 +774,7 @@ internal sealed class StudioUi
     {
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
         shapesSection = AddSection(panel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
-        AddSection(panel, "Selected part", 150, BuildSelectedPart);
+        AddSection(panel, "Selected part", 256, BuildSelectedPart);
         AddSection(panel, "View", 58, section =>
             partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
                 on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; }));
@@ -855,10 +855,16 @@ internal sealed class StudioUi
         Box(body, "PartBox", 0, -50, w, 88);
         partTitle = Label(body, "PartName", 0, -30, w - 20, 36, 24, "");
         partInfo = Label(body, "PartInfo", 0, -72, w - 20, 40, 18, "", Faint);
-        removePart = Button(body, "Remove", 0, -124, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
+        // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own angle.
+        alongSkin = Toggle(body, "AlongSkin", 0, -126, w, 48, "Points along the skin", false,
+            _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(false)));
+        keepsAngle = Toggle(body, "KeepsAngle", 0, -176, w, 48, "Keeps its angle", false,
+            _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(true)));
+        removePart = Button(body, "Remove", 0, -230, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
     }
 
-    private (bool, object, string, float, float, int, bool) shownPart;
+    private KAToggleButton alongSkin, keepsAngle;
+    private (bool, object, string, float, float, int, bool, bool) shownPart;
     private bool partShown;
 
     private void RefreshParts()
@@ -873,7 +879,13 @@ internal sealed class StudioUi
         if (DevScene.Editor is { } editor && partsMirror.IsChecked() != editor.Mirror) // M on the keyboard
             partsMirror.SetChecked(editor.Mirror);
         var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3),
-                   (float)Math.Round(parts.SelectedLength, 3), parts.Count, parts.SelectedHasTwin);
+                   (float)Math.Round(parts.SelectedLength, 3), parts.Count, parts.SelectedHasTwin, parts.SelectedKeepsAngle);
+        // A click on a ticked one unticks it: the part's own setting decides, every frame.
+        bool keeps = parts.SelectedKeepsAngle, any = parts.HasSelection;
+        if (alongSkin.IsChecked() != (any && !keeps))
+            alongSkin.SetChecked(any && !keeps);
+        if (keepsAngle.IsChecked() != (any && keeps))
+            keepsAngle.SetChecked(any && keeps);
         if (partShown && shownPart.Equals(now))
             return;
         partShown = true;
@@ -891,6 +903,8 @@ internal sealed class StudioUi
             SetText(partInfo, parts.Count == 0 ? "" : parts.Count == 1 ? "1 part on the dragon" : $"{parts.Count} parts on the dragon");
         }
         removePart.SetDisabled(!parts.HasSelection);
+        alongSkin.SetDisabled(!parts.HasSelection);
+        keepsAngle.SetDisabled(!parts.HasSelection);
     }
 
     // ------------------------------------------------------------------ Shape > Parts > Add new part
@@ -1842,6 +1856,7 @@ internal sealed class StudioUi
             label.width = w - 80;
             label.fontSize = 22;
             label.overflowMethod = UILabel.Overflow.ShrinkContent;
+            label.maxLineCount = 1; // shrunk to fit, not wrapped
             Transform tick = g.transform.Find("IcoCheckmark");
             tick.localPosition = new Vector3(w / 2f - 30, 0, tick.localPosition.z);
             BoxCollider box = g.GetComponent<BoxCollider>();

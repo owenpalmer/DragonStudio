@@ -183,8 +183,11 @@ One plugin, three layers.
    Nadder wing, flapping in step with the real ones), in the dragon's own material, the left / right cut by side.
    Made without code: Parts tab > **Add new part** (`PartMaker.cs`): point at the dragon (what the bone under the
    mouse moves lights up), click, see it on a clay ball with its twin, animating; name, how much body comes with it,
-   how deep it sits; Save part makes a tile to drag on. Next: the user's ideas for a cleaner fit at the cut, deleting
-   a saved shape, rotating about the normal, other species.
+   how deep it sits; Save part makes a tile to drag on. Then (same day) **Keeps its angle** / **Points along the
+   skin** per part (Selected part): bone parts keep the angle they had on the dragon by default, so legs added to
+   the chest hang down (a four-legged Nadder). Next: the user's ideas for a cleaner fit at the cut, deleting a saved
+   shape, rotating about the normal, added legs stepping with the opposite legs (a trot instead of a pace), other
+   species.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.
