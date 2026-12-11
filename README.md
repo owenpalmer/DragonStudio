@@ -7,7 +7,7 @@ Back in the game, your dragon wears the design: beside you, in the journal and w
 **For now: the Broad Wing (adult) Deadly Nadder only.** The design is **only on your computer**: other players see
 your dragon as it always was, and nothing is sent to the server.
 
-![The studio, on the Parts tab](docs/studio.jpg)
+![The studio: Shape, Bones tab](docs/shape-bones.webp)
 
 ## Features
 
@@ -19,10 +19,19 @@ your dragon as it always was, and nothing is sent to the server.
 - **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
   over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
   delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+
+![Shape, Parts tab: a selected spike and its twin, with its arrows](docs/shape-parts.webp)
+
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
   dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
+
+![Texture: the colours and a replaced Detail map](docs/texture.webp)
+
 - **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
+
+![Animations](docs/animations.webp)
+
 - **Help**: the **?** button in the bottom right lists every mouse move and key.
 - **In the game**: your Broad Wing Deadly Nadders wear the design wherever the game shows them: beside you, in the
   journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
