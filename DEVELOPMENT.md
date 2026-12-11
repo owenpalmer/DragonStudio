@@ -396,8 +396,9 @@ component plays on its own.
 - `PartGizmo.cs`: the selected part's arrows (their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
-- `README.md`: for players (features, install, use, limitations); `docs/*.jpg` its screenshots (taken with
-  `ScreenCapture.CaptureScreenshot(path, 2)` in `sod eval`, made JPG with `ImageConversion.EncodeToJPG`).
+- `README.md`: for players (features, install, use, limitations); `docs/*.webp` and `docs/*.jpg` its screenshots
+  (the JPGs taken with `ScreenCapture.CaptureScreenshot(path, 2)` in `sod eval`, made JPG with
+  `ImageConversion.EncodeToJPG`).
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.
 - `tools/export-textures.cs`: texture export (see Textures).
 - `PLAN.md`: the project brief.

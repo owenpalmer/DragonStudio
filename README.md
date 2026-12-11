@@ -17,10 +17,13 @@ your dragon as it always was, and nothing is sent to the server.
 - **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
   over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
   delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
   dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
+
 - **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
+
 - **Help**: the **?** button in the bottom right lists every mouse move and key.
 - **In the game**: your Broad Wing Deadly Nadders wear the design wherever the game shows them: beside you, in the
   journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
