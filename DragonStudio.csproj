@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DragonStudio</AssemblyName>
+    <RootNamespace>SoDMods.DragonStudio</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Design your dragon: paint its colours and resize its parts</Description>
+  </PropertyGroup>
+</Project>
