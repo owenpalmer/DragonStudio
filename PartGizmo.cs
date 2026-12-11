@@ -141,7 +141,7 @@ internal sealed class PartGizmo
             Object.Destroy(m);
     }
 
-    private static float WorldPerPixel(Camera camera, Vector3 at)
+    internal static float WorldPerPixel(Camera camera, Vector3 at)
     {
         if (camera.orthographic)
             return 2 * camera.orthographicSize / camera.pixelHeight;

@@ -396,6 +396,7 @@ internal sealed class Parts
         float size = WorldSize(drag);
         if (!OverUi && HitSkin(ray, out Vector3 point, out Vector3 normal, out Transform bone))
         {
+            bool middle = Mirror && SnapToMiddle(camera, ref point, ref normal, ref bone);
             if (t.parent != bone)
                 t.SetParent(bone, true);
             Vector3 forward = Vector3.ProjectOnPlane(pet.forward, normal);
@@ -405,7 +406,7 @@ internal sealed class Parts
             SetWorldSize(drag, size);
             t.position = point + normal * (size * drag.Length * drag.Kind.Lift);
             drag.OnDragon = true;
-            PlaceTwin(drag, bone);
+            PlaceTwin(drag, bone, middle);
         }
         else
         {
@@ -430,14 +431,43 @@ internal sealed class Parts
             drag.Go.SetActive(true);
     }
 
+    /// <summary>While mirroring, close to the dragon's middle (nearer than the part's base reaches out, where it would
+    /// overlap its twin, or 12 px on screen if that's more): the point moves onto the centre line, on the skin there
+    /// (a ray down the middle, along the surface's normal), the normal upright in it, so a part there is symmetric
+    /// and has no twin.</summary>
+    private bool SnapToMiddle(Camera camera, ref Vector3 point, ref Vector3 normal, ref Transform bone)
+    {
+        float off = Vector3.Dot(point - pet.position, pet.right);
+        float pull = Mathf.Max(Reach(drag), 12 * Screen.height / 600f * PartGizmo.WorldPerPixel(camera, point));
+        Vector3 up = Vector3.ProjectOnPlane(normal, pet.right);
+        if (Mathf.Abs(off) >= pull || up.sqrMagnitude < 0.05f) // not near, or the skin faces sideways there
+            return false;
+        up.Normalize();
+        Vector3 onLine = point - off * pet.right;
+        float back = Mathf.Max(WorldSize(drag), 0.05f);
+        if (HitSkin(new Ray(onLine + up * back, -up), out Vector3 hit, out Vector3 n, out Transform b) && (hit - onLine).magnitude < 2 * back)
+        {
+            point = hit - Vector3.Dot(hit - pet.position, pet.right) * pet.right;
+            Vector3 upright = Vector3.ProjectOnPlane(n, pet.right);
+            normal = upright.sqrMagnitude > 1e-6f ? upright.normalized : up;
+            bone = b;
+        }
+        else
+        {
+            point = onLine;
+            normal = up;
+        }
+        return true;
+    }
+
     /// <summary>While mirroring, the dragged part's twin: its mirror image across the dragon's middle, on the other
-    /// side's bone (_L_ / _R_; a middle bone is its own), made if there's none. On the centre line, hidden (dropped
-    /// there, it's removed: a part in the middle has no twin).</summary>
-    private void PlaceTwin(Part p, Transform bone)
+    /// side's bone (_L_ / _R_; a middle bone is its own), made if there's none. On the centre line (snapped there),
+    /// hidden (dropped there, it's removed: a part in the middle has no twin).</summary>
+    private void PlaceTwin(Part p, Transform bone, bool middle)
     {
         if (!Mirror)
             return;
-        if (Mathf.Abs(Vector3.Dot(BasePoint(p) - pet.position, pet.right)) < Reach(p)) // it would overlap its twin
+        if (middle)
         {
             if (p.Twin != null)
                 p.Twin.Go.SetActive(false);
