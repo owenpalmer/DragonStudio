@@ -216,7 +216,7 @@ internal static class DevScene
             if (keys && partsTab && Parts != null && Input.GetKeyDown(KeyCode.M)) // the selected part's mirroring
                 Parts.SetMirroring(!Parts.SelectedMirroring);
             if (keys && Input.GetKeyDown(KeyCode.F))
-                Frame();
+                FrameSelected(partsTab);
             if (keys && Input.GetKeyDown(KeyCode.Space))
                 Play(Pet, ClipIndex + 1);
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
@@ -498,9 +498,34 @@ internal static class DevScene
         Bounds b = new(bones[0].position, Vector3.zero);
         foreach (Transform bone in bones)
             b.Encapsulate(bone.position);
-        pivot = b.center;
-        float radius = Mathf.Max(b.extents.magnitude, 0.5f);
-        distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.1f;
+        Fit(b.center, Mathf.Max(b.extents.magnitude, 0.5f) * 1.1f);
+    }
+
+    /// <summary>F: the selected part (Parts tab) or bone or control (Bones tab), with a little of the dragon round
+    /// it; nothing selected (or making a part): the whole dragon, as before.</summary>
+    private static void FrameSelected(bool partsTab)
+    {
+        Bounds? selected = Maker?.FrameBounds != null ? null
+            : partsTab ? Parts?.SelectedBounds
+            : Editor is { Active: true } ? Editor.SelectedBounds
+            : null;
+        if (selected is { } b && camera != null)
+            Fit(b.center, Mathf.Max(b.extents.magnitude * 1.6f, 0.35f));
+        else
+            Frame();
+    }
+
+    /// <summary>The view's share of the screen's width: what's right of the sidebar.</summary>
+    private static float FreeShare => Ui == null || Screen.width <= 0 ? 1 : Mathf.Clamp(1 - Ui.PanelRight / Screen.width, 0.2f, 1);
+
+    /// <summary>Aims at a point, close enough that a ball of this radius round it just fits the view: its height, and
+    /// the width right of the sidebar (the camera's centre is there: <see cref="PlaceCamera"/>).</summary>
+    private static void Fit(Vector3 centre, float radius)
+    {
+        pivot = centre;
+        float up = camera.fieldOfView * 0.5f * Mathf.Deg2Rad;
+        float across = Mathf.Atan(Mathf.Tan(up) * camera.aspect * FreeShare);
+        distance = Mathf.Clamp(radius / Mathf.Sin(Mathf.Min(up, across)), 0.3f, 80);
     }
 
     /// <summary>Aims the camera at these bounds; none: at the dragon.</summary>
@@ -511,13 +536,11 @@ internal static class DevScene
             Frame();
             return;
         }
-        pivot = b.center;
-        float radius = Mathf.Max(b.extents.magnitude, 0.5f);
-        distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.05f;
+        Fit(b.center, Mathf.Max(b.extents.magnitude, 0.5f) * 1.05f);
     }
 
     /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the
-    /// wheel zooms. F frames the dragon; Space / Backspace: next / previous animation.</summary>
+    /// wheel zooms. F frames the selection (or the dragon); Space / Backspace: next / previous animation.</summary>
     private static void UpdateCamera(bool mouse, bool leftDragOrbits, bool wheelZooms)
     {
         Vector3 at = Input.mousePosition, delta = at - lastMouse;
@@ -538,10 +561,21 @@ internal static class DevScene
         PlaceCamera(camera);
     }
 
+    /// <summary>The camera on its orbit round the pivot, and the pivot drawn in the middle of the view right of the
+    /// sidebar, not the screen's: the picture is shifted right (an off-centre projection), so it stays there as you
+    /// turn and zoom. Picking and gizmos go through the same camera, so they follow.</summary>
     private static void PlaceCamera(Camera cam)
     {
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
         cam.transform.SetPositionAndRotation(pivot - rotation * Vector3.forward * distance, rotation);
+        cam.ResetProjectionMatrix();
+        float shift = 1 - FreeShare; // the sidebar's share of the width: the view's middle is that far right, in -1..1
+        if (shift > 0)
+        {
+            Matrix4x4 m = cam.projectionMatrix;
+            m[0, 2] = -shift;
+            cam.projectionMatrix = m;
+        }
     }
 
     // ------------------------------------------------------------------ timing

@@ -219,6 +219,33 @@ internal sealed class BoneEditor : IDisposable
 
     public bool HasAnySelection => selected != null || selectedC != null;
 
+    /// <summary>Where the selected bone (its two ends; a stub's as drawn) or control (its joint and every bone folded
+    /// into it, both sides of a pair) is now, for F to frame; none if nothing's selected.</summary>
+    public Bounds? SelectedBounds
+    {
+        get
+        {
+            if (selectedC is { } c)
+            {
+                Bounds b = new(c.B.T.position, Vector3.zero);
+                foreach (List<Bone> group in c.Groups)
+                    foreach (Bone bone in group)
+                        b.Encapsulate(bone.T.position);
+                return b;
+            }
+            if (selected is { } s)
+            {
+                Vector3 from = s.From.T.position;
+                Vector3 to = s.To != null ? s.To.T.position
+                    : s.From.JointParent != null ? from + (from - s.From.JointParent.T.position) * 0.5f : from;
+                Bounds b = new(from, Vector3.zero);
+                b.Encapsulate(to);
+                return b;
+            }
+            return null;
+        }
+    }
+
     public void ResetSelected()
     {
         if (selected != null)
