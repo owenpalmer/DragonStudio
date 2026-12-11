@@ -193,7 +193,7 @@ internal sealed class StudioUi
         {
             StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length  ·  " +
                                 "scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  ",
-            StudioMode.Paint => "drag on the palette: the slot's colour  ·  click a map, then Save, Replace or Original  ·  ",
+            StudioMode.Paint => "drag on the palette: the slot's colour  ·  wheel on the panel: scroll  ·  click a header: open / close  ·  ",
             _ => "Space / Backspace: next / previous animation  ·  ",
         } + "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
         if (help != shownHelp)
@@ -258,6 +258,7 @@ internal sealed class StudioUi
         }
         if (Mode == StudioMode.Shape)
             RefreshShape();
+        FileDialog.Tick();
         if (Mode == StudioMode.Paint)
             TickPaint();
         RefreshPlay();
@@ -311,10 +312,158 @@ internal sealed class StudioUi
 
     private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
-    // ------------------------------------------------------------------ Paint
+    // ------------------------------------------------------------------ Paint: a scrolling panel of collapsible sections
+
+    // The panel fills the inset: content (clipped) from x -156 to 124, the scrollbar right of it.
+    private const int ScrollWidth = 280, HeaderHeight = 44;
+    private const float ScrollX = -16, ClipTop = InsetTop - 8, ClipBottom = InsetBottom + 8;
+    private const string ArrowPath = "Anchor-Center/TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/BtnGraphicsDropDown/Background",
+                         ScrollBarPath = "Anchor-Center/TabPageAudioVisual/PfUiGraphicSettings/GraphicsGroupTemplate/Options/Panel/VScrollBar";
+
+    private sealed class Section
+    {
+        public Transform Header, Body;
+        public float BodyHeight;
+        public bool Open = true;
+        public Transform Arrow;
+        public UILabel Summary;
+        // A map's section: its thumbnail and file path. Note: what's going on (shown under Export baked in Colours,
+        // in the header's summary in the others).
+        public Map? Map;
+        public UITexture Thumb;
+        public UILabel Path, Status;
+        public string Note;
+    }
+
+    private readonly List<Section> sections = new();
+    private UIScrollView scroll;
+    private Section coloursSection;
+
+    private void BuildPaint(Transform page)
+    {
+        // A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the palette
+        // takes drags).
+        GameObject content = Child(page, "Scroll");
+        UIPanel panel = content.AddComponent<UIPanel>();
+        panel.depth = 21;
+        panel.clipping = UIDrawCall.Clipping.SoftClip;
+        panel.baseClipRegion = new Vector4(ScrollX, (ClipTop + ClipBottom) / 2, ScrollWidth, ClipTop - ClipBottom);
+        panel.clipSoftness = new Vector2(0, 6);
+        scroll = content.AddComponent<UIScrollView>();
+        scroll.movement = UIScrollView.Movement.Vertical;
+        scroll.dragEffect = UIScrollView.DragEffect.MomentumAndSpring;
+        scroll.restrictWithinPanel = true;
+        scroll.disableDragIfFits = true;
+        scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale (ModSettings)
+        scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
+        AddScrollBar(page);
+
+        coloursSection = AddSection(content.transform, "Colours", 320, BuildColours);
+        foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
+            AddSection(content.transform, m.ToString(), 136, s => BuildMap(s, m));
+        LayoutSections();
+        scroll.ResetPosition();
+    }
+
+    /// <summary>The Graphics settings' scrollbar, right of the panel (in the sidebar's panel, which isn't clipped).</summary>
+    private void AddScrollBar(Transform page)
+    {
+        const float inset = 26; // room for the arrows at either end
+        float height = ClipTop - ClipBottom - 2 * inset;
+        GameObject bar = Copy(options, ScrollBarPath, page, "ScrollBar", ScrollX + ScrollWidth / 2f + 16, ClipTop - inset, g =>
+        {
+            foreach (string part in new[] { "Background", "Foreground" })
+            {
+                UIWidget w = g.transform.Find(part).GetComponent<UIWidget>();
+                w.height = Mathf.RoundToInt(height);
+                if (w.GetComponent<BoxCollider>() is { } c)
+                    c.size = new Vector3(c.size.x, height, c.size.z);
+            }
+            g.transform.Find("ArrowDown").localPosition = new Vector3(0, -height - 14, 0);
+            foreach (UIWidget w in g.GetComponentsInChildren<UIWidget>(true))
+                w.enabled = true;
+        });
+        scroll.verticalScrollBar = bar.GetComponent<UIScrollBar>();
+    }
+
+    /// <summary>A section: a header row (arrow, title, a summary on the right) that opens and closes its body.</summary>
+    private Section AddSection(Transform content, string title, float bodyHeight, Action<Section> build)
+    {
+        Section s = new() { BodyHeight = bodyHeight };
+        int w = ScrollWidth - 4;
+        GameObject header = Copy(options, TogglePath, content, "Header" + title, ScrollX, 0, g =>
+        {
+            g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
+            g.transform.Find("IcoCheckmark")?.gameObject.SetActive(false);
+            UIWidget bg = g.transform.Find("Background").GetComponent<UIWidget>();
+            bg.width = w;
+            bg.height = HeaderHeight;
+            UILabel label = g.GetComponentInChildren<UILabel>(true);
+            label.pivot = UIWidget.Pivot.Left;
+            label.alignment = NGUIText.Alignment.Left;
+            label.transform.localPosition = new Vector3(-w / 2f + 38, 0, label.transform.localPosition.z);
+            label.width = 150;
+            label.height = HeaderHeight - 8;
+            label.fontSize = 22;
+            label.overflowMethod = UILabel.Overflow.ShrinkContent;
+            BoxCollider box = g.GetComponent<BoxCollider>();
+            box.size = new Vector3(w, HeaderHeight, box.size.z);
+            box.center = Vector3.zero;
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        header.GetComponent<KAWidget>().SetText(title);
+        int bgDepth = header.transform.Find("Background").GetComponent<UIWidget>().depth;
+        UISprite arrow = Sprite(options, ArrowPath, header.transform, "Arrow", -w / 2f + 18, 0, 20, 17, bgDepth + 2);
+        foreach (Collider c in arrow.GetComponents<Collider>())
+            Object.DestroyImmediate(c);
+        s.Arrow = arrow.transform;
+        s.Summary = Label(header.transform, "Summary", w / 2f - 64, 0, 112, 30, 15, "", Faint);
+        s.Summary.pivot = UIWidget.Pivot.Right;
+        s.Summary.alignment = NGUIText.Alignment.Right;
+        s.Summary.transform.localPosition = new Vector3(w / 2f - 10, 0, 0);
+        s.Summary.depth = bgDepth + 2;
+        s.Header = header.transform;
+        OnClick(header, () =>
+        {
+            s.Open = !s.Open;
+            LayoutSections();
+        });
+
+        s.Body = Child(content, title + "Body").transform;
+        sections.Add(s);
+        build(s);
+        return s;
+    }
+
+    /// <summary>Stacks the headers and the open sections' bodies from the top, then lets the scroll view re-measure.</summary>
+    private void LayoutSections()
+    {
+        float y = ClipTop - 4;
+        foreach (Section s in sections)
+        {
+            s.Header.localPosition = new Vector3(ScrollX, y - HeaderHeight / 2f, 0);
+            s.Arrow.localRotation = Quaternion.Euler(0, 0, s.Open ? 0 : 90); // down when open, right when closed
+            if (s.Header.GetComponent<KAToggleButton>() is { } toggle && toggle.IsChecked() == s.Open)
+                toggle.SetChecked(!s.Open); // the row's own look: light when unchecked (open), dark when checked
+            y -= HeaderHeight + 6;
+            s.Body.gameObject.SetActive(s.Open);
+            if (s.Open)
+            {
+                s.Body.localPosition = new Vector3(ScrollX, y, 0);
+                y -= s.BodyHeight;
+            }
+            y -= 6;
+        }
+        scroll.InvalidateBounds();
+        scroll.RestrictWithinBounds(true);
+        scroll.UpdateScrollbars(true);
+    }
+
+    // ------------------------------------------------------------------ Paint: Colours
 
     private static readonly string[] SlotButtons = { "SkinColorBtn", "PatternColorBtn", "DetailColorBtn" };
-    private UITexture palette;
+    private UITexture palette, resultThumb;
     private Transform marker;
     private readonly KAToggleButton[] slotButtons = new KAToggleButton[3];
     private readonly UIWidget[] swatches = new UIWidget[3];
@@ -322,12 +471,13 @@ internal sealed class StudioUi
     private bool picking, picked, markerPlaced;
     private Color32[] palettePixels;
 
-    private void BuildPaint(Transform page)
+    private void BuildColours(Section section)
     {
-        // The customisation window's colour picker, as it is there, a little smaller.
-        Transform colours = Child(page, "Colours").transform;
-        colours.localPosition = new Vector3(0, 208, 0);
-        colours.localScale = Vector3.one * 0.82f;
+        Transform body = section.Body;
+        // The customisation window's colour picker, as it is there, smaller (385 × 262 at full size).
+        Transform colours = Child(body, "Colours").transform;
+        colours.localPosition = new Vector3(0, -96, 0);
+        colours.localScale = Vector3.one * 0.72f;
         GameObject picker = Copy(custom, PickerPath, colours, "Palette", 0, 0);
         palette = picker.transform.Find("Background").GetComponent<UITexture>();
         UIEventListener.Get(picker).onPress += (_, down) => picking = down;
@@ -348,164 +498,134 @@ internal sealed class StudioUi
             DevScene.Painter?.ResetColors();
             PlaceMarker();
         });
-        // The slot's colour or an image (one from the Textures folder, laid out by the body's UVs like the maps).
-        slotImageToggle = Toggle(page, "SlotImage", 0, 58, Width - 64, 42, "", false, _ =>
-        {
-            if (DevScene.Painter?.HasSlotImage(slot) == true)
-                DevScene.Painter.ClearSlotImage(slot);
-            else
-                ShowFiles(true, slot);
-        });
         SelectSlot(0);
-        BuildMaps(page);
-    }
 
-    private KAToggleButton slotImageToggle;
-
-    // ------------------------------------------------------------------ Paint: texture maps
-
-    private const float MapsY = -38;
-    private readonly UITexture[] mapTextures = new UITexture[4];
-    private Transform cellSelect;
-    private Map map = Map.Colours;
-    private UILabel mapStatus;
-    private KAButton restoreMap;
-    private Transform fileList;
-    private string note; // "Saved ..." until another map is picked
-
-    private void BuildMaps(Transform page)
-    {
-        Label(page, "MapsTitle", 0, 16, Width - 84, 30, 22, "Texture maps");
-        Transform cells = Child(page, "Maps").transform;
-        for (int i = 0; i < 4; i++)
-        {
-            Map m = (Map)i;
-            float x = -114 + i * 76;
-            GameObject cell = Copy(custom, CellPath, cells, "Map" + m, x, MapsY, g =>
-            {
-                // An item cell without its item's extras (price, lock, quantity...) or its rarity script.
-                foreach (Transform c in g.transform.Cast<Transform>().ToList())
-                    if (c.name != "Background" && c.name != "TemplateBkg")
-                        Object.DestroyImmediate(c.gameObject);
-                foreach (MonoBehaviour b in g.GetComponents<MonoBehaviour>())
-                    if (b is not KAWidget)
-                        Object.DestroyImmediate(b);
-                g.transform.localScale = Vector3.one * 0.6f;
-            });
-            mapTextures[i] = cell.transform.Find("Background").GetComponent<UITexture>();
-            mapTextures[i].enabled = true;
-            Label(cells, "MapName" + m, x, MapsY - 46, 76, 24, 16, m.ToString(), Faint);
-            OnClick(cell, () => SelectMap(m));
-        }
-        cellSelect = Copy(custom, CellSelectPath, cells, "Selected", 0, MapsY, g => g.transform.localScale = Vector3.one * 0.6f).transform;
-        Button(page, "SaveMap", -104, -126, 98, 40, "Save", 19, SaveMap);
-        Button(page, "ReplaceMap", 0, -126, 98, 40, "Replace", 19, ToggleFiles);
-        restoreMap = Button(page, "RestoreMap", 104, -126, 98, 40, "Original", 19, () =>
-        {
-            DevScene.Painter?.Restore(map);
-            note = null;
-        });
-        mapStatus = Label(page, "MapStatus", 0, -170, Width - 84, 40, 16, "", Faint);
-        fileList = Child(page, "Files").transform;
-        SelectMap(map);
-    }
-
-    private void SelectMap(Map m)
-    {
-        map = m;
-        note = null;
-        cellSelect.localPosition = new Vector3(-114 + (int)m * 76, MapsY, cellSelect.localPosition.z);
-        ShowFiles(false);
-    }
-
-    private void SaveMap()
-    {
-        if (DevScene.Painter == null)
-            return;
-        string path = DevScene.Painter.SaveMap(map);
-        note = "Saved " + System.IO.Path.GetFileName(path);
-        ShowFiles(false);
-    }
-
-    private void ToggleFiles() => ShowFiles(fileList.childCount == 0 || fileSlot >= 0);
-
-    private int fileSlot = -1; // the file list is for: a slot's image, or (-1) the selected map
-
-    /// <summary>The images in the Textures folder, newest first (six at most), as buttons under the maps; for the
-    /// selected map, or for slot <paramref name="forSlot"/>.</summary>
-    private void ShowFiles(bool show, int forSlot = -1)
-    {
-        foreach (Transform c in fileList.Cast<Transform>().ToList())
-            Object.Destroy(c.gameObject);
-        fileList.DetachChildren();
-        if (!show)
-        {
-            if (fileSlot >= 0 && note != null && note.StartsWith("Use which"))
-                note = null;
-            fileSlot = -1;
-            return;
-        }
-        fileSlot = forSlot;
-        List<string> files = Painter.Images();
-        if (files.Count == 0)
-        {
-            note = "No images yet: Save one, or put PNGs in BepInEx/config/DragonStudio/Textures";
-            return;
-        }
-        note = "Use which image for " + (fileSlot >= 0 ? Painter.Slots[fileSlot] : map.ToString()) + "?";
-        for (int i = 0; i < Math.Min(6, files.Count); i++)
-        {
-            string file = files[i];
-            Button(fileList, "File" + i, i % 2 == 0 ? -76 : 76, -210 - i / 2 * 38, 148, 34, System.IO.Path.GetFileName(file), 15, () =>
-            {
-                Painter painter = DevScene.Painter;
-                bool ok = painter != null && (fileSlot >= 0 ? painter.SetSlotImage(fileSlot, file) : painter.Replace(map, file));
-                note = ok ? null : "Couldn't read that image";
-                ShowFiles(false);
-            });
-        }
-    }
-
-    private string shownMapStatus;
-
-    private void RefreshMaps(Painter painter)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            Texture t = painter.Preview((Map)i);
-            if (mapTextures[i].mainTexture != t)
-                mapTextures[i].mainTexture = t;
-        }
-        string status = note ?? (painter.IsReplaced(map)
-            ? System.IO.Path.GetFileName(painter.ReplacedFile(map)) + ": reloads when the file changes" +
-              (map == Map.Colours ? "\nThe colours don't apply over it" : "")
-            : map switch
-            {
-                Map.Colours when Enumerable.Range(0, 3).Any(painter.HasSlotImage) =>
-                    string.Join(", ", Enumerable.Range(0, 3).Where(painter.HasSlotImage)
-                        .Select(i => Painter.Slots[i] + ": " + System.IO.Path.GetFileName(painter.SlotFile(i))).ToArray()) +
-                    "\nBaked into one map, reloads when a file changes",
-                Map.Colours => "The detail map tinted by your colours, where the mask says",
-                Map.Detail => "The game's: grey where your colours go",
-                Map.Mask => "The game's: black Skin, green Pattern, blue Details, red untinted",
-                _ => "The game's",
-            });
-        if (status != shownMapStatus)
-        {
-            shownMapStatus = status;
-            SetText(mapStatus, status);
-            restoreMap.SetDisabled(!painter.IsReplaced(map));
-        }
+        // What the shader makes of it all: computed, never replaced; it can be baked into a PNG.
+        resultThumb = Thumb(body, "Result", -98, -246);
+        Label(body, "ResultTitle", 40, -214, 184, 26, 19, "The result");
+        Label(body, "ResultText", 40, -240, 184, 24, 15, "Detail × colours, by the Mask", Faint, lines: 1);
+        Button(body, "ExportBaked", 40, -276, 176, 38, "Export baked…", 18, () => ExportBaked(section));
+        section.Status = Label(body, "Status", 0, -306, ScrollWidth - 16, 22, 14, "", Faint, lines: 1);
     }
 
     private void SelectSlot(int s)
     {
         slot = s;
         slotButtons[s].SetChecked(true);
-        slotImageToggle?.SetText(Painter.Slots[s] + ": use an image");
-        if (fileSlot >= 0)
-            ShowFiles(false);
         PlaceMarker();
+    }
+
+    // ------------------------------------------------------------------ Paint: Detail, Mask, Normal
+
+    /// <summary>The map's image beside a Change button, and under them where the image comes from.</summary>
+    private void BuildMap(Section s, Map m)
+    {
+        Transform body = s.Body;
+        s.Map = m;
+        s.Thumb = Thumb(body, "Thumb", -98, -42);
+        Button(body, "Change", 40, -42, 150, 42, "Change…", 20, () => Change(s, m));
+        s.Path = Label(body, "Path", 0, -106, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
+    }
+
+    /// <summary>Picks an image file for a map in the system's file chooser (starting in the Textures folder).</summary>
+    private void Change(Section s, Map m)
+    {
+        if (!FileDialog.Choose($"{m}: choose an image", Painter.TexturesDir, folder: false, file =>
+            {
+                s.Note = file == null || DevScene.Painter?.Replace(m, file) == true ? null : "couldn't read it";
+            }))
+        {
+            s.Note = FileDialog.Busy ? "a chooser is open" : "no file chooser";
+            return;
+        }
+        s.Note = "choosing…";
+    }
+
+    /// <summary>Writes the baked colour to a folder picked in the system's file chooser.</summary>
+    private void ExportBaked(Section s)
+    {
+        if (!FileDialog.Choose("Export the baked colour to which folder?", Painter.TexturesDir, folder: true, folder =>
+            {
+                Painter painter = DevScene.Painter;
+                if (folder == null || painter == null)
+                {
+                    s.Note = null;
+                    return;
+                }
+                try
+                {
+                    string path = painter.ExportBaked(folder);
+                    s.Note = "Exported " + System.IO.Path.GetFileName(path);
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogError("export: " + e);
+                    s.Note = "Couldn't write there: " + e.Message;
+                }
+            }))
+        {
+            s.Note = FileDialog.Busy ? "A file chooser is already open" : "Couldn't open the file chooser (zenity)";
+            return;
+        }
+        s.Note = "Choosing a folder…";
+    }
+
+    /// <summary>A path in lines of at most <paramref name="max"/> characters, broken after its slashes (NGUI only
+    /// breaks at spaces, and shrinks the text to nothing rather than break a long word).</summary>
+    private static string WrapPath(string path, int max)
+    {
+        System.Text.StringBuilder sb = new();
+        int line = 0;
+        foreach (string part in Regex.Split(path, "(?<=[/\\\\])"))
+        {
+            string p = part;
+            while (p.Length > 0)
+            {
+                if (line > 0 && line + p.Length > max)
+                {
+                    sb.Append('\n');
+                    line = 0;
+                }
+                int take = Math.Min(p.Length, max - line); // a part longer than a line is cut
+                sb.Append(p, 0, take);
+                line += take;
+                p = p.Substring(take);
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>An item cell of the customisation window as a thumbnail: without its item's extras (price, lock,
+    /// quantity...) or its rarity script.</summary>
+    private UITexture Thumb(Transform parent, string name, float x, float y)
+    {
+        GameObject cell = Copy(custom, CellPath, parent, name, x, y, g =>
+        {
+            foreach (Transform c in g.transform.Cast<Transform>().ToList())
+                if (c.name != "Background" && c.name != "TemplateBkg")
+                    Object.DestroyImmediate(c.gameObject);
+            foreach (MonoBehaviour b in g.GetComponents<MonoBehaviour>())
+                if (b is not KAWidget)
+                    Object.DestroyImmediate(b);
+            foreach (Collider c in g.GetComponents<Collider>())
+                Object.DestroyImmediate(c);
+            g.transform.localScale = Vector3.one * 0.66f;
+        });
+        UITexture t = cell.transform.Find("Background").GetComponent<UITexture>();
+        t.enabled = true;
+        return t;
+    }
+
+    // ------------------------------------------------------------------ Paint: per frame
+
+    private readonly Dictionary<UILabel, string> shownText = new();
+
+    private void Show(UILabel label, string text)
+    {
+        if (shownText.TryGetValue(label, out string old) && old == text)
+            return;
+        shownText[label] = text;
+        SetText(label, text);
     }
 
     private void TickPaint()
@@ -513,12 +633,29 @@ internal sealed class StudioUi
         Painter painter = DevScene.Painter;
         if (painter == null || palette == null)
             return;
+        float wheel = Input.mouseScrollDelta.y;
+        if (HasMouse && wheel != 0 && !picking)
+            scroll.Scroll(wheel * 0.1f); // as NGUI's own wheel delta: a tenth per notch
+
         for (int i = 0; i < 3; i++)
             if (swatches[i].color != painter.GetColor(i))
                 swatches[i].color = painter.GetColor(i);
-        RefreshMaps(painter);
-        if (slotImageToggle.IsChecked() != painter.HasSlotImage(slot)) // it shows the slot's state, whatever was clicked
-            slotImageToggle.SetChecked(painter.HasSlotImage(slot));
+        if (resultThumb.mainTexture != painter.ResultPreview)
+            resultThumb.mainTexture = painter.ResultPreview;
+        Show(coloursSection.Status, coloursSection.Note ?? "");
+        foreach (Section s in sections)
+        {
+            if (s.Map is not { } m)
+                continue;
+            Texture t = painter.Preview(m);
+            if (s.Thumb.mainTexture != t)
+                s.Thumb.mainTexture = t;
+            bool replaced = painter.IsReplaced(m);
+            string file = painter.ReplacedFile(m);
+            Show(s.Path, replaced ? WrapPath(FileDialog.ToUnix(file) ?? file, 40) : "Default, in the dragon's bundle: " + painter.OriginalName(m));
+            Show(s.Summary, s.Note ?? (replaced ? System.IO.Path.GetFileName(file) : "default"));
+        }
+
         if (!markerPlaced)
             PlaceMarker();
         if (picking && Input.GetMouseButton(0))
@@ -718,9 +855,11 @@ internal sealed class StudioUi
         return s;
     }
 
-    private UILabel Label(Transform parent, string name, float x, float y, int w, int h, int size, string text, Color? color = null)
+    private UILabel Label(Transform parent, string name, float x, float y, int w, int h, int size, string text, Color? color = null, int lines = 0)
     {
         UILabel l = Copy(options, LabelPath, parent, name, x, y).GetComponent<UILabel>();
+        l.overflowMethod = UILabel.Overflow.ShrinkContent;
+        l.maxLineCount = lines; // first: with ShrinkContent its setter re-fits the label to its text (MakePixelPerfect)
         l.width = w;
         l.height = h;
         l.fontSize = size;
@@ -750,7 +889,7 @@ internal sealed class StudioUi
         {
             if (widget is UILabel label)
             {
-                label.width = Mathf.Max(20, w - 36);
+                label.width = Mathf.Max(20, w - (w < 120 ? 16 : 36)); // the oval's ends: less room in a small one
                 label.fontSize = fontSize;
                 label.overflowMethod = UILabel.Overflow.ShrinkContent;
                 label.maxLineCount = 1;

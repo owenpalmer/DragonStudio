@@ -3,7 +3,7 @@
 A dragon designer inside School of Dragons: paint a dragon's colours and resize its parts, species by species, with
 the parts picked by hand on each dragon's mesh. A BepInEx mod; no standalone app.
 
-Status: **development boot**, **bone scaling**, **paint** (colours, texture maps, an image per colour slot) and
+Status: **development boot**, **bone scaling**, **paint** (colours; Detail, Mask and Normal images; a baked export) and
 **animations**, in the dev scene behind a sidebar made of the game's own widgets (`PLAN.md` has the decisions, the
 architecture, what's known about the game's dragons, and the build order). Nothing is applied to dragons in the game
 yet.
@@ -52,10 +52,14 @@ settled their own state. The bone label and the help line along the bottom are t
 
 - **Shape**: bones drawn, editing as in the table above. The page shows the selected bone (name, length, radius,
   "and the other side" while mirroring), Mirror left / right, Show bones, Reset bone, Reset all.
-- **Paint**: bones hidden, the dragon animates. The customisation window's picker: pick Skin, Pattern or Details, drag
-  on the palette. "<Slot>: use an image" gives the slot an image instead (see Paint). Texture maps: Colours, Detail,
-  Mask, Normal as thumbnails; **Save** writes the selected one as a PNG, **Replace** lists the images in the Textures
-  folder (newest first, six at most), **Original** goes back to the game's.
+- **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
+  sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
+  name, "default", "choosing…"):
+  - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette, Reset), then
+    the result, as the shader computes it, with **Export baked…** (a folder in the system's chooser; never
+    overwrites: `-2`, `-3`...).
+  - **Detail**, **Mask**, **Normal**: the image and **Change…** (the system's file chooser, starting in the Textures
+    folder), and under them its path, or "Default, in the dragon's bundle: <texture>".
 - **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
   the playing one in gold; **Loop** off plays a clip once and goes back to the idle.
 
@@ -66,19 +70,24 @@ bottom whatever the window's size.
 
 ## Paint (`Painter.cs`)
 
-Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json` (colours, replaced maps, slot images by file
-name); images live in `BepInEx/config/DragonStudio/Textures/`.
+Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json`: the colours, and the replaced maps (a file in
+`BepInEx/config/DragonStudio/Textures/` by its name, any other by its full path).
 
 - **Colours** are set on every material of the dragon that has the three tints, as `SanctuaryPet` does.
-- **Maps**: the Colours map is computed on the CPU with the shader's formula (see Textures below) from the detail and
-  mask read back through the GPU; a replacement for it is final (the mask becomes "untinted" everywhere, so the colours
-  don't apply). Detail and Mask replacements keep the tinting. Normal: the game's is DXT5nm (X in alpha); saved and
-  replaced ones are plain RGB, which the shader's UnpackNormal also reads. Save never overwrites a file (`-2`, `-3`...).
-- **Watching**: a replaced map or slot image is read again within a second of its file changing: save it in an image
-  editor and the dragon updates.
-- **Slot images**: the shader has one colour per slot, so with an image on any slot the body is baked on the CPU into
-  one full-colour detail map (images laid out by the body's UVs, like the maps; the detail's shading kept), rebaked at
-  most every 0.25 s while colours change. About 90 ms at 1024.
+- **The colour is always computed, never replaced**: colour = detail × the tints placed by the mask (see Textures
+  below). So an image in place of the Detail map (the user's lava, say) is still tinted by the colours: white shows it
+  as it is, any other colour multiplies it (it can darken, not brighten); where the mask is red the detail shows
+  untinted. The result's thumbnail and **Export baked** compose it on the CPU from the detail and mask read back
+  through the GPU. (An earlier version could replace the colour itself and give each slot an image; both hid that the
+  colour is baked, and the Detail map does the job.)
+- **Normal**: the game's is DXT5nm (X in alpha); the thumbnail decodes it; a replacement can be plain RGB, which the
+  shader's UnpackNormal also reads.
+- **Watching**: a replaced map is read again within a second of its file changing: save it in an image editor and the
+  dragon updates.
+- **File chooser** (`FileDialog.cs`): GNOME's, through zenity. Wine starts a Linux program given by a Unix path but
+  doesn't pass its output back, and its handle on it says it exited at once, so `/bin/sh` writes zenity's answer to
+  `file-chooser-answer.txt.part` and renames it when zenity closes; the game polls for the file (the game keeps running
+  while the chooser is open). Paths: Wine's `Z:` is the Unix root.
 
 The scenario is `client-mods/SodDev/scenarios/dragon-studio.cs` (`// launch: -dragonstudio`, `// login: no`).
 `sod go dragon-studio` in a game launched without the flag fails at once and says to restart.
@@ -176,7 +185,8 @@ component plays on its own.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
 - `StudioUi.cs`: the sidebar (modes, pages, bone label, help line), copies of the game's widgets.
-- `Painter.cs`: colours, texture maps, slot images and the bake, the paint file.
+- `Painter.cs`: colours, texture maps, the result and its export, the paint file.
+- `FileDialog.cs`: the system's file chooser from inside Wine.
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.
 - `tools/export-textures.cs`: texture export (see Textures).
 - `PLAN.md`: the project brief.
