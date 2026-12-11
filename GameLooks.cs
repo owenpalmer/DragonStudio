@@ -184,6 +184,13 @@ internal sealed class GameLook : IDisposable
     private readonly BoneEditor shape;
     public Painter Paint { get; }
     private readonly Parts parts;
+    // The pet's own mount bones (what SanctuaryPet.LateUpdate seats its riders with).
+    private static readonly AccessTools.FieldRef<SanctuaryPet, Transform> seatBone = AccessTools.FieldRefAccess<SanctuaryPet, Transform>("mSeatBone");
+    private static readonly AccessTools.FieldRef<SanctuaryPet, Transform> riderRoot = AccessTools.FieldRefAccess<SanctuaryPet, Transform>("mAvatarRootBone");
+    private static readonly AccessTools.FieldRef<SanctuaryPet, Transform> riderFlyBone = AccessTools.FieldRefAccess<SanctuaryPet, Transform>("mAvatarFlyBone");
+    private static readonly AccessTools.FieldRef<SanctuaryPet, Transform> pillion = AccessTools.FieldRefAccess<SanctuaryPet, Transform>("mPillionRider");
+    private static readonly AccessTools.FieldRef<SanctuaryPet, Vector3> mountOffset = AccessTools.FieldRefAccess<SanctuaryPet, Vector3>("mAvatarMountOffset");
+
     // Main_Root (the growth stage's scale; the shaping leaves it alone) carries the lift that keeps the feet on the
     // ground: what was there (the animation's, or ours from last frame if nothing wrote it since) plus the lift.
     private readonly Transform root;
@@ -205,28 +212,57 @@ internal sealed class GameLook : IDisposable
         Plugin.Log.LogInfo($"game look: on {pet.pData.Name} ({pet.name}, pet {pet.pData.RaisedPetID})");
     }
 
-    /// <summary>On this frame's pose (the animation's, and the pet's own bone work): the design, and the lift.</summary>
+    /// <summary>On this frame's pose (the animation's, and the pet's own bone work): the design, the lift, and the
+    /// riders back on the saddle where the design (and the lift) moved it.</summary>
     public void Apply()
     {
         shape.ApplyDesign();
         Paint.Tick(); // replaced maps whose files changed
         Lift();
+        Reseat();
     }
 
     /// <summary>The studio moves its ground to meet the feet (<see cref="BoneEditor.GroundShift"/>: longer legs, lower
-    /// feet); in the game the ground stays, so the dragon goes the other way. Not while ridden (the pet places Main_Root
-    /// itself then, and its rider by the saddle before this runs).</summary>
+    /// feet); in the game the ground stays, so the dragon goes the other way. Ridden too (the pet sets Main_Root itself
+    /// then, every frame, before this; <see cref="Reseat"/> moves the rider up with it). Not while flying: no ground.</summary>
     private void Lift()
     {
-        if (root == null || pet.pIsMounted)
+        if (root == null)
             return;
         Vector3 p = root.localPosition;
         if (!lifted || p != rootWrote)
             rootBase = p;
+        if (pet.pIsFlying || pet.pCurrentSkillType == PetSpecialSkillType.FLY)
+        {
+            if (lifted && p == rootWrote)
+                root.localPosition = rootBase;
+            lifted = false;
+            return;
+        }
         Vector3 up = root.parent != null ? root.parent.InverseTransformVector(Vector3.up) : Vector3.up;
         rootWrote = rootBase - up * shape.GroundShift;
         root.localPosition = rootWrote;
         lifted = true;
+    }
+
+    /// <summary>The pet's own seating (SanctuaryPet.LateUpdate, which ran before the design) again: the rider's root bone
+    /// on the saddle bone, the pillion rider behind. Only after the pet's own LateUpdate (a pet whose component is off
+    /// isn't ridden).</summary>
+    private void Reseat()
+    {
+        if (!pet.pIsMounted || !pet.enabled || seatBone(pet) is not { } seat || seat == null)
+            return;
+        if (pet.pAvatarController != null && pet.pAvatarController.pPlayerMounted && riderRoot(pet) is { } rider && rider != null)
+        {
+            rider.position = seat.position + mountOffset(pet);
+            rider.rotation = seat.rotation;
+        }
+        if (pillion(pet) is { } second && second != null && riderFlyBone(pet) is { } fly && fly != null)
+        {
+            second.position = seat.position;
+            second.rotation = fly.rotation;
+            second.position = second.TransformPoint(pet._PillionOffset);
+        }
     }
 
     public void Dispose()

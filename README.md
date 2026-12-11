@@ -52,8 +52,12 @@ Wing Nadders in the game.
     off, so pets whose component is off get it from the plugin's late update, which also finds new pets twice a second.
     The plugin's late-update hook is a dispatcher (`Hooks.LateUpdate`): the studio's per-frame work while it's open,
     then the game looks.
-  - Feet: longer legs would push the feet into the ground, so `Main_Root` goes up by the studio's ground shift (not
-    while ridden). Untested so far: the current design doesn't change the legs.
+  - Feet: longer legs would push the feet into the ground, so `Main_Root` goes up by the studio's ground shift, ridden
+    or not (ridden, the pet sets `Main_Root` itself every frame before this runs); not while flying (no ground). With
+    legs ×1.37 / ×1.34 that's 0.8 up, and the toes stay just above the ground.
+  - Riders: the pet seats its rider (the avatar's root bone on its `AvatarConstraint_J` saddle bone) and pillion rider
+    in its own `LateUpdate`, before the design and the lift move the saddle; the look seats them again afterwards, the
+    same way (`Reseat`), so a reshaped dragon carries its rider on its back.
   - Colours: the paint wins over the game's colour picker. Around `SanctuaryPet.UpdateShaders` (how the game sets a
     dragon's colours) the paint steps aside (the dragon's own colours go back on, so a dragon without saved colours,
     which reads them from its materials and saves them, reads and saves its own) and comes back, taking the game's new
