@@ -176,8 +176,9 @@ internal sealed class StudioUi
         const string camera = "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
         string help = Mode switch // constants: no new string per frame
         {
-            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length  ·  " +
-                                "scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
+            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag a bone: length  ·  " +
+                                "scroll: radius  ·  drag a control: size  ·  double-click: its bones  ·  Esc: back out  ·  " +
+                                "R: reset  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
             StudioMode.Paint => "drag on the palette: the slot's colour  ·  wheel on the panel: scroll  ·  click a header: open / close  ·  " + camera,
             _ => "Space / Backspace: next / previous animation  ·  " + camera,
         };
@@ -271,26 +272,75 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ Shape
 
-    private UILabel boneTitle, boneInfo;
+    private const string NameFieldPath = "Anchor-Center/DragonDetails/TxtEditDragonName"; // in the customisation window
+
+    private UILabel boneTitle, boneInfo, controlButtonText;
+    private UIInput controlName;
     private KAToggleButton mirrorToggle;
-    private KAButton resetBone;
+    private KAButton resetBone, controlButton;
+    private object nameFor;      // the control whose name the field holds
 
     private void BuildShape(Transform page)
     {
+        // The box: the selected bone (or control, whose name can be typed over), or where you are.
         Box(page, "BoneBox", 0, 232, Width - 64, 112);
         boneTitle = Label(page, "BoneName", 0, 254, Width - 84, 40, 26, "");
-        boneInfo = Label(page, "BoneInfo", 0, 212, Width - 84, 48, 20, "", Faint);
-        mirrorToggle = Toggle(page, "Mirror", 0, 132, Width - 64, 54, "Mirror left / right", true,
+        controlName = NameField(page, "ControlName", 0, 257, Width - 96);
+        controlName.gameObject.SetActive(false);
+        boneInfo = Label(page, "BoneInfo", 0, 207, Width - 84, 50, 19, "", Faint);
+        // Scaled ovals draw 44 high: 124 to 168, under the box (176).
+        controlButton = Button(page, "Control", 0, 146, Width - 84, 40, "Add control", 18, () =>
+        {
+            if (DevScene.Editor is not { } editor)
+                return;
+            if (editor.SelectedIsControl)
+                editor.RemoveControl();
+            else
+                editor.AddControl();
+        }, scale: 0.72f);
+        controlButtonText = controlButton.GetComponentInChildren<UILabel>(true);
+        mirrorToggle = Toggle(page, "Mirror", 0, 88, Width - 64, 54, "Mirror left / right", true,
             on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; });
-        Toggle(page, "ShowBones", 0, 72, Width - 64, 54, "Show bones", ShowBones, on => ShowBones = on);
-        resetBone = Button(page, "ResetBone", -74, -4, 140, 50, "Reset bone", 22, () => DevScene.Editor?.ResetSelected());
-        Button(page, "ResetAll", 74, -4, 140, 50, "Reset all", 22, () => DevScene.Editor?.ResetAll());
-        Label(page, "Hints", 0, -168, Width - 84, 190, 19,
-            "Hover the dragon: default pose\nClick empty space: animation\nDrag along a bone: its length\n" +
-            "Scroll on a bone: its radius\nR: reset bone   M: mirror", Faint);
+        Toggle(page, "ShowBones", 0, 28, Width - 64, 54, "Show bones", ShowBones, on => ShowBones = on);
+        resetBone = Button(page, "ResetBone", -74, -48, 140, 50, "Reset", 22, () => DevScene.Editor?.ResetSelected());
+        Button(page, "ResetAll", 74, -48, 140, 50, "Reset all", 22, () => DevScene.Editor?.ResetAll());
+        Label(page, "Hints", 0, -196, Width - 84, 150, 18,
+            "Drag along a bone: its length\nScroll on a bone: its radius\nDrag a control in or out: its size\n" +
+            "Double-click a control: its bones\nR: reset   M: mirror   Esc: back", Faint);
     }
 
-    private (bool, string, float, float, bool) shownBone;
+    /// <summary>A text field: the customisation window's dragon name box, without its window's script (NGUI's UIInput
+    /// does the typing).</summary>
+    private UIInput NameField(Transform parent, string name, float x, float y, int w)
+    {
+        GameObject go = Copy(custom, NameFieldPath, parent, name, x, y, g =>
+        {
+            if (g.GetComponent<KAEditBox>() is { } box)
+                Object.DestroyImmediate(box);
+        });
+        UIInput input = go.GetComponent<UIInput>();
+        input.enabled = true;
+        input.characterLimit = 28;
+        go.GetComponent<BoxCollider>().size = new Vector3(w, 40, 0);
+        if (go.transform.Find("Background")?.GetComponent<UISprite>() is { } back)
+        {
+            back.width = w;
+            back.enabled = true;
+        }
+        UILabel label = input.label;
+        label.pivot = UIWidget.Pivot.Center; // NGUI moves it to stay in place: put it back
+        label.transform.localPosition = new Vector3(0, 3, 0);
+        label.width = w - 24;
+        label.fontSize = 22;
+        label.overflowMethod = UILabel.Overflow.ShrinkContent;
+        label.alignment = NGUIText.Alignment.Center;
+        label.enabled = true;
+        input.value = "";
+        EventDelegate.Add(input.onSubmit, () => UICamera.selectedObject = null); // Enter: done (the name is taken below)
+        return input;
+    }
+
+    private (bool, bool, string, float, float, float, int, bool, string, bool) shownBone;
     private bool boneShown;
 
     private void RefreshShape()
@@ -298,21 +348,63 @@ internal sealed class StudioUi
         BoneEditor editor = DevScene.Editor;
         if (editor == null)
             return;
+        bool control = editor.SelectedIsControl;
+        // The name field: while it's typed into, it's left alone. Once it isn't (Enter, a click elsewhere), what it
+        // holds names the control it was filled for: still the selected one, as the editor handles a click on another
+        // control after this, in the same frame. Then it follows the selection.
+        if (!controlName.isSelected)
+        {
+            if (control && nameFor == editor.SelectedControlKey && controlName.value != editor.SelectedControlName)
+            {
+                editor.RenameControl(controlName.value);
+                controlName.value = editor.SelectedControlName; // an empty name isn't taken
+            }
+            if (nameFor != editor.SelectedControlKey)
+            {
+                nameFor = editor.SelectedControlKey;
+                if (control)
+                    controlName.value = editor.SelectedControlName;
+            }
+        }
         // Strings only when something changed (garbage every frame means more frequent collections, which stall).
-        var now = (editor.HasSelection, editor.SelectedLabel, editor.SelectedLength, editor.SelectedRadius,
-                   editor.Mirror && editor.SelectedHasTwin);
+        var now = (editor.HasSelection, control, control ? editor.SelectedControlName : editor.SelectedLabel,
+                   editor.SelectedLength, editor.SelectedRadius, editor.SelectedSize, editor.SelectedControlBones,
+                   editor.Mirror && (control ? editor.SelectedControlHasTwin : editor.SelectedHasTwin), editor.InsideName,
+                   editor.CanAddControl);
         if (!shownBone.Equals(now) || !boneShown)
         {
-            shownBone = now;
             boneShown = true;
-            string title = editor.HasSelection ? editor.SelectedLabel : "Click a bone";
-            string info = editor.HasSelection
-                ? $"length ×{F(editor.SelectedLength)}    radius ×{F(editor.SelectedRadius)}" +
-                  (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : "")
-                : "to pick it here";
+            shownBone = now;
+            bool twin = now.Item8;
+            string title, info;
+            if (control)
+            {
+                title = "";
+                info = $"size ×{F(editor.SelectedSize)}    {editor.SelectedControlBones} bones" +
+                       (twin ? "\nand the other side" : "\ndouble-click: its bones");
+            }
+            else if (editor.HasSelection)
+            {
+                title = editor.SelectedLabel;
+                info = $"length ×{F(editor.SelectedLength)}    radius ×{F(editor.SelectedRadius)}" + (twin ? "\nand the other side" : "");
+            }
+            else if (editor.InsideName != null)
+            {
+                title = "Inside: " + editor.InsideName;
+                info = "Esc, or double-click\nempty space: back out";
+            }
+            else
+            {
+                title = "Click a bone";
+                info = "or a control, to pick it here";
+            }
             SetText(boneTitle, title);
             SetText(boneInfo, info);
-            resetBone.SetDisabled(!editor.HasSelection);
+            if (controlName.gameObject.activeSelf != control)
+                controlName.gameObject.SetActive(control);
+            resetBone.SetDisabled(!editor.HasAnySelection);
+            SetText(controlButtonText, control ? "Remove control" : "Add control");
+            controlButton.SetDisabled(!control && !editor.CanAddControl);
         }
         if (mirrorToggle.IsChecked() != editor.Mirror) // M on the keyboard
             mirrorToggle.SetChecked(editor.Mirror);

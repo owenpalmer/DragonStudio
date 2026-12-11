@@ -1,0 +1,9 @@
+{
+  "species": "DeadlyNadder",
+  "controls": [
+    { "bone": "Head_Scale", "name": "Head", "min": 0.5, "max": 2 },
+    { "bone": "Eye_L_Scale", "name": "Left eye", "min": 0.5, "max": 2 },
+    { "bone": "Eye_R_Scale", "name": "Right eye", "min": 0.5, "max": 2 },
+    { "bone": "Wing_Scale", "name": "Wings", "min": 0.5, "max": 2 }
+  ]
+}

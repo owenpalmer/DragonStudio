@@ -34,7 +34,11 @@ cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by han
 | drag along a bone | its length: the tip follows the mouse, out longer, in shorter; what hangs off it keeps its size |
 | scroll on a bone | its radius (6% a notch) |
 | click a bone | select it: the sidebar shows it |
-| R / Ctrl+R | reset the bone under the mouse (or the selected one) / every bone |
+| drag a control away from / towards its pivot (the ring) | its size: the whole branch scales about the pivot |
+| scroll on a control | its size (6% a notch) |
+| double-click a control | inside it: its own bones (and the controls inside it) are editable, the rest dimmed |
+| Esc / double-click off the bones | back out one level (the control you were in stays selected) |
+| R / Ctrl+R | reset the bone or control under the mouse (or the selected one) / everything |
 | M | mirroring on / off (on at start): a change on one side does the same to the other |
 
 | Input (every mode) | |
@@ -57,7 +61,10 @@ clicks arrive through NGUI's `UIEventListener` and are handled in the next LateU
 settled their own state. The help line along the bottom is the same game text on the inset sprite.
 
 - **Shape**: bones drawn, editing as in the table above. The page shows the selected bone (name, length, radius,
-  "and the other side" while mirroring), Mirror left / right, Show bones, Reset bone, Reset all.
+  "and the other side" while mirroring) or control (its name in a text field to type over: the customisation
+  window's dragon name box, without its window's script; its size and bones), or "Inside: <control>"; **Add control**
+  on the selected bone / **Remove control**; Mirror left / right, Show bones, Reset, Reset all. While the name field
+  has the keyboard, the editor's keys (R, M, Esc, F, Space) do nothing.
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -108,6 +115,30 @@ remembered login. Of those 15 s: 4 s before Unity's clock starts, plugins at 8 s
 the dev scene's own work 1.3 s (pet types, the Nadder bundle, its animations). The plugin logs these milestones on
 the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 10 cores gave 47 s, and the desktop's
 "Not Responding" dialog while Unity started).
+
+## Controls (`BoneEditor.cs`, `controls/`)
+
+Many bones only serve the animations (the Nadder's head has 18: jaw, tongue, cheeks, nostrils, eyelids, spikes), and
+resizing them one by one isn't what a designer wants. A **control** stands for a bone and everything under it, down
+to the next control: its bones are drawn in its colour (lavender, deeper once changed) and light up together, a ring
+marks its pivot, and it has one value, **size**, which scales the whole branch about the pivot, on top of the
+animation every frame (like the lengths). Controls nest: a control inside another's branch multiplies on top of it
+(the eyes inside the head). A double-click goes inside a control to its own bones, as in a drawing program's groups.
+
+- **Add control** puts one on the selected bone's joint, or on the unskinned helper right above it (`Head_Scale` above
+  `Head_J`, `Eye_L_Scale` above the eye and its eyelids) when everything that helper holds is on the same side; so the
+  left wing's bone gets its own control rather than `Wing_Scale`'s, which holds both wings. With mirroring on, the
+  other side gets one too (sides by name, `_L_` / `_R_`), and their sizes go together. Default names come from the
+  bone: `Eye_L_Scale` → "Left eye".
+- **Which controls a species has** is data, not the model: `controls/<Species>.json` in this repo, built into the DLL
+  (an embedded resource), is the mod's default set. Once the Shape panel adds, removes or renames one, the whole set
+  is written to `BepInEx/config/DragonStudio/controls/<Species>.json`, which is read from then on; to contribute it,
+  copy it into `controls/` here. Each entry: `bone` (a transform's name), `name`, `min` / `max` (size limits; 0.5–2
+  unless set).
+- **Sizes** go in the design file with the bones: `"controls": [ { "control": "Head_Scale", "size": 1.2 } ]`
+  (by bone, so renaming keeps them; a removed control's size is dropped).
+- The Nadder's defaults: Head (`Head_Scale`: 25 bones), Left / Right eye (`Eye_L_Scale` / `Eye_R_Scale`, inside
+  the head: 3 each), Wings (`Wing_Scale`: both wings, 14). The `*_Scale` helpers aren't keyed by the animations.
 
 ## Bone shaping (`BoneEditor.cs`)
 
@@ -194,7 +225,9 @@ component plays on its own.
 - `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
-- `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, feet on the ground, the design file.
+- `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
+  design and controls files.
+- `controls/<Species>.json`: each species' default controls (embedded in the DLL).
 - `StudioUi.cs`: the sidebar (modes, pages, help line), copies of the game's widgets.
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser from inside Wine.

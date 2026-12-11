@@ -162,11 +162,13 @@ One plugin, three layers.
    three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
    the file changes, or back to the default; copies of the defaults written to the Textures folder); the clips by category with loop or play once.
    Bone length / radius sliders: not yet (dragging and scrolling do it).
-2c. **Controls** (next): in Shape, "Add control" on the selected bone. The branch under it hides, and the control
-   scales it together, applied on top of the animation every frame (the `*_Scale` bones aren't keyed, so they make
-   natural ones: `Head_Scale`, `Eye_L_Scale`, `Eye_R_Scale`, `Wing_Scale`). Remove / rename a control, mirror pairs,
-   saved to the species' controls file, with the design file keeping values per control. The Nadder's first set:
-   head, eyes, wings, then whatever else the user picks.
+2c. **Controls** (2026-12-10, `BoneEditor.cs`, `controls/`): in Shape, Add / Remove control on the selected bone,
+   rename in the sidebar, mirror pairs; a control's bones are folded into it and drawn in its colour, and its size
+   scales the branch about its pivot on top of the animation; nested controls multiply; a double-click goes inside a
+   control to edit its own bones (the user: the defaults will get better, but the bones under a control stay editable
+   this way), Esc or a double-click off them comes back out. Default sets ship in the DLL from `controls/<Species>.json`;
+   edits go to a working copy in config; sizes in the design file. The Nadder's first set: head, eyes, wings.
+   Next: the set the user picks, limits per control.
 2d. **Region controls**: spine length, eye position, horn length, teeth, nostrils, as added bones (weights over
    vertices the user selects, see 3) or shape keys. Species by species.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save

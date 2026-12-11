@@ -11,6 +11,11 @@
     <Compile Remove="tools/**" />
   </ItemGroup>
 
+  <!-- Each species' default controls (BoneEditor.LoadControls), read from the DLL -->
+  <ItemGroup>
+    <EmbeddedResource Include="controls/*.json" LogicalName="controls/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Unity modules beyond the shared set in Directory.Build.props (dragons: animation, bundles; IMGUI for the editor's labels; PNGs) -->
   <ItemGroup>
     <Reference Include="UnityEngine.AnimationModule" HintPath="$(GameManaged)/UnityEngine.AnimationModule.dll" Private="false" />

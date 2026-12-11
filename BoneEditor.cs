@@ -23,16 +23,26 @@ namespace SoDMods.DragonStudio;
 /// (Hips_J: both legs and the tail) has its skin split between them, softly, by distance: the body mesh is copied and
 /// gets one bone entry (the same transform, its own bind pose) per bone.
 /// </para>
+/// <para>
+/// Controls: a control stands for a bone and everything under it (usually an unskinned helper such as Head_Scale), so
+/// the bones that only serve the animations (jaw, tongue, eyelids…) are folded into one thing to resize. Its bones are
+/// drawn in its colour and light up together; dragging it away from its pivot (the ring) or scrolling on it sets its
+/// size, which scales the whole branch. Controls nest (the eyes inside the head). A double-click goes inside a control:
+/// its own bones (and the controls inside it) are editable, everything else is dimmed; Esc or a double-click on empty
+/// space comes back out. Which controls a species has is data: controls/&lt;species&gt;.json in the mod's repo (built
+/// into the DLL), or the working copy in BepInEx/config/DragonStudio/controls/ once the Shape panel changes them.
+/// </para>
 /// The pose is rebuilt every frame after the animation (the plugin's LateUpdate): what the animation wrote this frame
 /// is the base (a value we wrote ourselves and nobody overwrote means the transform isn't animated), blended towards
-/// the default pose, then the lengths. The design is saved to BepInEx/config/DragonStudio/&lt;species&gt;.json after
-/// every change and loaded on every (re)build.
+/// the default pose, then the controls' sizes, then the lengths. The design (lengths, radii, sizes) is saved to
+/// BepInEx/config/DragonStudio/&lt;species&gt;.json after every change and loaded on every (re)build.
 /// </summary>
 internal sealed class BoneEditor : IDisposable
 {
     private const float BlendSeconds = 0.3f, MinFactor = 0.25f, MaxFactor = 4f;
     private const float BobSeconds = 0.35f; // each of the two smoothing stages for the animation's part of GroundShift
     private const float RadiusPerNotch = 1.06f;
+    private const float ControlMin = 0.5f, ControlMax = 2f, DoubleClickSeconds = 0.4f;
 
     /// <summary>A transform of the rig under Main_Root: the pose is rebuilt on all of them every frame.</summary>
     private sealed class Bone
@@ -48,6 +58,7 @@ internal sealed class BoneEditor : IDisposable
         public Quaternion RestRot, BaseRot, WroteRot;
         public bool Wrote;
         public Vector3 Screen; // pixels; z: depth in front of the camera
+        public bool Context;   // all its bones are outside the control being edited (drawn dimmed)
     }
 
     /// <summary>What the editor calls a bone: from a joint to a child joint, or a stub past a joint without any.</summary>
@@ -62,10 +73,34 @@ internal sealed class BoneEditor : IDisposable
         public Vector3 MeshStart, MeshEnd;
         public Vector3 Start, End;       // pixels
         public bool Edited => Length != 1 || Radius != 1;
+        public Control Owner;            // the control it's folded into (the nearest at or above its joint)
+        public Control Rep;              // at the current level: the control picked in its place (null: itself)
+        public bool Context;             // outside the control being edited: dimmed, not pickable
+    }
+
+    /// <summary>One handle for a bone and everything under it, down to the next control.</summary>
+    private sealed class Control
+    {
+        public Bone B;               // the transform it scales
+        public string Name;
+        public float Size = 1, Min = ControlMin, Max = ControlMax;
+        public Control Parent;       // the nearest control above it
+        public Control Mirror;
+        public int Bones;            // bones folded into it, nested controls' included
+        public Vector3 Pivot;        // pixels; z: depth
+        public bool Edited => Size != 1;
     }
 
     private readonly List<Bone> bones = new(), joints = new();
+    private readonly Dictionary<Transform, Bone> boneOf = new();
+    private readonly Dictionary<string, Bone> boneNamed = new();
     private readonly List<Segment> segments = new();
+    private readonly List<Control> controls = new(); // parents first
+    private Control inside;                           // the control being edited (double-click), null: the top
+    private Control hoverC, dragC, selectedC, lastClickC;
+    private Segment lastClickS;
+    private float lastClickTime = -10, dragStartSize, dragStartDist;
+    private Vector2 lastClickAt;
     private readonly SkinnedMeshRenderer[] skins;
     private readonly SkinnedMeshRenderer body;
     private readonly int[][] triangles;
@@ -77,7 +112,7 @@ internal sealed class BoneEditor : IDisposable
     private Mesh skinMesh;                           // our copy of the body mesh
     private Transform[] skinBones = new Transform[0]; // its bones: the original ones, then the extra entries
     private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
-    private readonly string species, designPath;
+    private readonly string species, designPath, controlsPath;
     private float pose, poseTarget; // 0: the animation, 1: the default pose
     private Segment hover, drag, selected;
     private bool mirror = true;     // a change to one side goes to the other too
@@ -110,11 +145,14 @@ internal sealed class BoneEditor : IDisposable
 
     public int BoneCount => segments.Count;
 
-    /// <summary>The left button is dragging a bone, so it doesn't turn the camera.</summary>
-    public bool OwnsLeftButton => drag != null;
+    /// <summary>The left button is dragging a bone or a control, so it doesn't turn the camera.</summary>
+    public bool OwnsLeftButton => drag != null || dragC != null;
 
-    /// <summary>The mouse is on a bone, so the wheel sets its radius instead of zooming.</summary>
-    public bool OwnsWheel => (drag ?? hover) != null;
+    /// <summary>The mouse is on a bone or a control, so the wheel sets its radius or size instead of zooming.</summary>
+    public bool OwnsWheel => (drag ?? hover) != null || (dragC ?? hoverC) != null;
+
+    /// <summary>Someone is typing (the sidebar's name field): the editor's keys do nothing.</summary>
+    public bool KeysBlocked { get; set; }
 
     /// <summary>Shape mode: the bones are drawn and editable, and the dragon takes its default pose under the mouse.
     /// Off (the other modes): nothing is drawn and the animation plays; the design still applies.</summary>
@@ -155,12 +193,27 @@ internal sealed class BoneEditor : IDisposable
     public float SelectedRadius => selected?.Radius ?? 1;
     public bool SelectedHasTwin => selected?.Mirror != null;
 
+    // The selected control, for the sidebar.
+    public bool SelectedIsControl => selectedC != null;
+    public object SelectedControlKey => selectedC; // which one (for the sidebar's name field)
+    public string SelectedControlName => selectedC?.Name ?? "";
+    public float SelectedSize => selectedC?.Size ?? 1;
+    public int SelectedControlBones => selectedC?.Bones ?? 0;
+    public bool SelectedControlHasTwin => selectedC?.Mirror != null;
+
+    /// <summary>The control being edited inside (double-click), or null at the top.</summary>
+    public string InsideName => inside?.Name;
+
+    public bool HasAnySelection => selected != null || selectedC != null;
+
     public void ResetSelected()
     {
-        if (selected == null)
-            return;
-        foreach (Segment s in Mirrored(selected))
-            s.Length = s.Radius = 1;
+        if (selected != null)
+            foreach (Segment s in Mirrored(selected))
+                s.Length = s.Radius = 1;
+        if (selectedC != null)
+            foreach (Control c in Mirrored(selectedC))
+                c.Size = 1;
         Save();
     }
 
@@ -168,6 +221,8 @@ internal sealed class BoneEditor : IDisposable
     {
         foreach (Segment s in segments)
             s.Length = s.Radius = 1;
+        foreach (Control c in controls)
+            c.Size = 1;
         Save();
     }
 
@@ -192,7 +247,11 @@ internal sealed class BoneEditor : IDisposable
         else
             Plugin.Log.LogWarning($"bone editor: {body.sharedMesh.name} isn't readable, so there's nothing to shape");
         triangles = skins.Select(s => s.sharedMesh.isReadable ? s.sharedMesh.triangles : new int[0]).ToArray();
-        designPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".json");
+        string config = Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio");
+        designPath = Path.Combine(config, species + ".json");
+        controlsPath = Path.Combine(Path.Combine(config, "controls"), species + ".json");
+        LoadControls();
+        Recontrol();
         Load();
     }
 
@@ -219,6 +278,8 @@ internal sealed class BoneEditor : IDisposable
                 RestScale = pc != null ? pc.localScale : c.localScale,
             };
             bones.Add(b);
+            boneOf[c] = b;
+            boneNamed[c.name] = b;
             if (b.Joint)
                 joints.Add(b);
             Collect(c, pc, b.Joint ? b : jointParent, weighted);
@@ -517,6 +578,8 @@ internal sealed class BoneEditor : IDisposable
             UpdateBindposes();
         foreach (Segment s in segments)
             edited |= s.Edited;
+        foreach (Control c in controls)
+            edited |= c.Edited;
         if (edited && feet.Length > 0)
         {
             if (changed)
@@ -552,6 +615,13 @@ internal sealed class BoneEditor : IDisposable
             b.T.localScale = b.WroteScale;
             b.Wrote = true;
         }
+        // A control scales its whole branch (parents first; a nested one multiplies on top of its parent's).
+        foreach (Control c in controls)
+            if (c.Size != 1)
+            {
+                c.B.WroteScale *= c.Size;
+                c.B.T.localScale = c.B.WroteScale;
+            }
         if (!lengths)
             return;
         // Parents' bones come first (segments are in hierarchy order), so each length works on the moved joints.
@@ -568,13 +638,20 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>Are the lengths and radii the ones the bind poses were made for? (If not, they are noted now.)</summary>
     private bool DesignUnchanged()
     {
-        bool same = designSeen != null;
-        designSeen ??= new float[segments.Count * 2];
+        int n = segments.Count * 2 + controls.Count;
+        bool same = designSeen != null && designSeen.Length == n;
+        if (!same)
+            designSeen = new float[n];
         for (int i = 0; i < segments.Count; i++)
         {
             same &= designSeen[2 * i] == segments[i].Length && designSeen[2 * i + 1] == segments[i].Radius;
             designSeen[2 * i] = segments[i].Length;
             designSeen[2 * i + 1] = segments[i].Radius;
+        }
+        for (int i = 0; i < controls.Count; i++)
+        {
+            same &= designSeen[2 * segments.Count + i] == controls[i].Size;
+            designSeen[2 * segments.Count + i] = controls[i].Size;
         }
         return same;
     }
@@ -602,6 +679,8 @@ internal sealed class BoneEditor : IDisposable
             else
                 s.End = s.Start;
         }
+        foreach (Control c in controls)
+            c.Pivot = camera.WorldToScreenPoint(c.B.T.position);
     }
 
     private static float Px => Screen.height / 600f; // sizes are designed at the 600 px render height
@@ -614,19 +693,40 @@ internal sealed class BoneEditor : IDisposable
         bool anyButton = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
-        if (drag == null)
+        if (drag == null && dragC == null)
         {
-            hover = MouseBlocked || !ShowBones ? null : PickBone(mouse);
-            hoverDragon = !MouseBlocked && hover == null && !anyButton && HitDragon(camera, mouse);
-            if (!anyButton && (hover != null || hoverDragon))
+            // A bone folded into a control picks the control (at this level: the control directly under it).
+            Segment picked = MouseBlocked || !ShowBones ? null : PickBone(mouse);
+            hover = picked?.Rep == null ? picked : null;
+            hoverC = picked?.Rep;
+            hoverDragon = !MouseBlocked && picked == null && !anyButton && HitDragon(camera, mouse);
+            if (!anyButton && (picked != null || hoverDragon))
                 poseTarget = 1; // hovering the dragon: its default pose
         }
 
         if (Input.GetMouseButtonDown(0) && !MouseBlocked)
         {
+            bool twice = Time.unscaledTime - lastClickTime < DoubleClickSeconds && (mouse - lastClickAt).magnitude < 6 * Px &&
+                         lastClickC == hoverC && lastClickS == hover;
+            lastClickTime = twice ? -10 : Time.unscaledTime;
+            lastClickAt = mouse;
+            lastClickC = hoverC;
+            lastClickS = hover;
+            if (twice && hoverC != null)
+            {
+                Enter(hoverC); // a double-click on a control: its bones
+                pressed = false;
+                return;
+            }
+            if (twice && hover == null && inside != null)
+            {
+                Leave(); // a double-click off the control's bones: back out
+                pressed = false;
+                return;
+            }
             pressed = true;
             pressAt = mouse;
-            pressOnNothing = hover == null && !hoverDragon;
+            pressOnNothing = hover == null && hoverC == null && !hoverDragon;
             if (hover != null)
             {
                 drag = hover;
@@ -635,6 +735,14 @@ internal sealed class BoneEditor : IDisposable
                 Vector2 along = (Vector2)hover.End - (Vector2)hover.Start;
                 dragAxis = along.magnitude > 3 * Px ? along.normalized : Vector2.up;
                 dragReach = Mathf.Max(along.magnitude, 40 * Px);
+                poseTarget = 1;
+            }
+            else if (hoverC != null)
+            {
+                dragC = hoverC;
+                dragStart = mouse;
+                dragStartSize = hoverC.Size;
+                dragStartDist = (mouse - (Vector2)hoverC.Pivot).magnitude;
                 poseTarget = 1;
             }
         }
@@ -646,18 +754,36 @@ internal sealed class BoneEditor : IDisposable
             foreach (Segment s in Mirrored(drag))
                 s.Length = f;
         }
+        if (dragC != null && Input.GetMouseButton(0))
+        {
+            // Away from the pivot is bigger, towards it smaller (the distance's ratio); pressed on the pivot: up / down.
+            float f = dragStartDist > 12 * Px
+                ? dragStartSize * (mouse - (Vector2)dragC.Pivot).magnitude / dragStartDist
+                : dragStartSize * Mathf.Pow(2, (mouse.y - dragStart.y) / (120 * Px));
+            foreach (Control c in Mirrored(dragC))
+                c.Size = Mathf.Clamp(f, c.Min, c.Max);
+        }
         if (Input.GetMouseButtonUp(0))
         {
             if (drag != null)
             {
                 selected = drag; // clicked or dragged: the sidebar shows it
+                selectedC = null;
                 drag = null;
+                Save();
+            }
+            else if (dragC != null)
+            {
+                selectedC = dragC;
+                selected = null;
+                dragC = null;
                 Save();
             }
             else if (pressed && pressOnNothing && (mouse - pressAt).magnitude < 5 * Px)
             {
                 poseTarget = 0; // a click on empty space: back to the animation
                 selected = null;
+                selectedC = null;
             }
             pressed = false;
         }
@@ -670,20 +796,39 @@ internal sealed class BoneEditor : IDisposable
                 s.Radius = r;
             Save();
         }
+        else if (wheel != 0 && !MouseBlocked && (dragC ?? hoverC) is { } sized)
+        {
+            float f = sized.Size * Mathf.Pow(RadiusPerNotch, wheel);
+            foreach (Control c in Mirrored(sized))
+                c.Size = Mathf.Clamp(f, c.Min, c.Max);
+            Save();
+        }
 
+        if (KeysBlocked)
+            return;
         if (Input.GetKeyDown(KeyCode.R))
         {
             if (ctrl)
                 ResetAll();
-            else if ((drag ?? hover ?? selected) is { } lit)
+            else if ((drag ?? hover) is { } lit)
             {
                 foreach (Segment s in Mirrored(lit))
                     s.Length = s.Radius = 1;
                 Save();
             }
+            else if ((dragC ?? hoverC) is { } litC)
+            {
+                foreach (Control c in Mirrored(litC))
+                    c.Size = 1;
+                Save();
+            }
+            else
+                ResetSelected();
         }
         if (Input.GetKeyDown(KeyCode.M))
             mirror = !mirror;
+        if (Input.GetKeyDown(KeyCode.Escape))
+            Leave();
     }
 
     /// <summary>The bone, and its other side while mirroring.</summary>
@@ -694,6 +839,13 @@ internal sealed class BoneEditor : IDisposable
             yield return s.Mirror;
     }
 
+    private IEnumerable<Control> Mirrored(Control c)
+    {
+        yield return c;
+        if (mirror && c.Mirror != null)
+            yield return c.Mirror;
+    }
+
     /// <summary>The bone under the mouse. Where bones meet at a joint, the one starting there wins over the one
     /// ending there; overlapping bones: the nearer one.</summary>
     private Segment PickBone(Vector2 mouse)
@@ -702,7 +854,7 @@ internal sealed class BoneEditor : IDisposable
         Segment pick = null;
         foreach (Segment s in segments)
         {
-            if (!Visible(s))
+            if (s.Context || !Visible(s))
                 continue;
             float d = DistanceToSegment(mouse, s.Start, s.End, out float t);
             float score = d + t * 3 * Px + s.Start.z * 0.001f;
@@ -795,10 +947,168 @@ internal sealed class BoneEditor : IDisposable
         return Vector3.Dot(e2, q) * inv > 0;
     }
 
+    // ------------------------------------------------------------------ controls
+
+    /// <summary>The nearest control at or above a transform.</summary>
+    private Control ControlAbove(Transform t)
+    {
+        for (; t != null; t = t.parent)
+            foreach (Control c in controls)
+                if (c.B.T == t)
+                    return c;
+        return null;
+    }
+
+    private Control ControlOn(Bone b) => controls.FirstOrDefault(c => c.B == b);
+
+    /// <summary>After the controls change: who's inside whom, mirror twins, which control each bone is folded into.</summary>
+    private void Recontrol()
+    {
+        controls.Sort((a, b) => bones.IndexOf(a.B).CompareTo(bones.IndexOf(b.B))); // parents first
+        foreach (Control c in controls)
+        {
+            c.Parent = ControlAbove(c.B.T.parent);
+            c.Mirror = OtherSide(c.B.Name) is { } other ? controls.FirstOrDefault(x => x.B.Name == other) : null;
+            c.Bones = 0;
+        }
+        foreach (Segment s in segments)
+        {
+            s.Owner = ControlAbove(s.From.T);
+            for (Control c = s.Owner; c != null; c = c.Parent)
+                c.Bones++;
+        }
+        if (inside != null && !controls.Contains(inside))
+            inside = null;
+        Relevel();
+    }
+
+    /// <summary>What each bone is at the current level (the top, or inside a control): itself, folded into a control
+    /// directly under this level (which is what gets picked), or outside the control being edited (dimmed).</summary>
+    private void Relevel()
+    {
+        foreach (Segment s in segments)
+        {
+            s.Rep = null;
+            s.Context = false;
+            if (s.Owner == inside)
+                continue;
+            Control below = s.Owner;
+            while (below != null && below.Parent != inside)
+                below = below.Parent;
+            if (below != null)
+                s.Rep = below;
+            else
+                s.Context = true;
+        }
+        foreach (Bone b in joints)
+            b.Context = b.Segments.Count > 0 && b.Segments.All(x => x.Context);
+        hover = drag = null;
+        hoverC = dragC = null;
+        if (selected != null && (selected.Context || selected.Rep != null))
+            selected = null;
+        if (selectedC != null && selectedC.Parent != inside)
+            selectedC = null;
+    }
+
+    private void Enter(Control c)
+    {
+        inside = c;
+        selected = null;
+        selectedC = null;
+        Relevel();
+    }
+
+    /// <summary>Out of the control being edited, one level up (Esc, a double-click off its bones); it stays selected.</summary>
+    public void Leave()
+    {
+        if (inside == null)
+            return;
+        Control was = inside;
+        inside = inside.Parent;
+        Relevel();
+        selected = null;
+        selectedC = was;
+    }
+
+    /// <summary>The selected bone can get a control (one isn't on its spot already).</summary>
+    public bool CanAddControl => selected != null && ControlOn(ControlTarget(selected)) == null;
+
+    /// <summary>Where a control for this bone goes: on its joint, or on the unskinned helper right above it (Head_Scale
+    /// above Head_J, Eye_L_Scale above Eye_L_J and the eyelids) when everything that helper holds is on the same side.
+    /// So the left wing's bone gets its own control, not Wing_Scale's (which holds both wings).</summary>
+    private Bone ControlTarget(Segment s)
+    {
+        Bone j = s.From;
+        if (j.T.parent is { } p && boneOf.TryGetValue(p, out Bone helper) && !helper.Joint)
+        {
+            char side = Side(j.Name);
+            for (int i = 0; i < p.childCount; i++)
+                if (boneOf.TryGetValue(p.GetChild(i), out Bone c) && c.Joint && Side(c.Name) != side)
+                    return j;
+            return helper;
+        }
+        return j;
+    }
+
+    private static char Side(string name) => name.Contains("_L_") ? 'L' : name.Contains("_R_") ? 'R' : 'C';
+
+    /// <summary>A control on the selected bone's spot (and the other side's, while mirroring), which then is selected.</summary>
+    public void AddControl()
+    {
+        if (selected == null)
+            return;
+        Bone b = ControlTarget(selected);
+        if (ControlOn(b) != null)
+            return;
+        Control added = new() { B = b, Name = ControlName(b.Name) };
+        controls.Add(added);
+        if (mirror && OtherSide(b.Name) is { } other && boneNamed.TryGetValue(other, out Bone twin) && ControlOn(twin) == null)
+            controls.Add(new Control { B = twin, Name = ControlName(other) });
+        Recontrol();
+        selected = null;
+        selectedC = added.Parent == inside ? added : null;
+        SaveControls();
+        Save();
+        Plugin.Log.LogInfo($"bone editor: control {added.Name} on {b.Name} ({added.Bones} bones)");
+    }
+
+    /// <summary>The selected control (and its other side's, while mirroring) goes: its bones are shown again and its
+    /// size no longer applies.</summary>
+    public void RemoveControl()
+    {
+        if (selectedC == null)
+            return;
+        foreach (Control c in Mirrored(selectedC).ToList())
+            controls.Remove(c);
+        selectedC = null;
+        Recontrol();
+        SaveControls();
+        Save();
+    }
+
+    public void RenameControl(string name)
+    {
+        if (selectedC == null || string.IsNullOrWhiteSpace(name) || name.Trim() == selectedC.Name)
+            return;
+        selectedC.Name = name.Trim();
+        SaveControls();
+    }
+
+    /// <summary>"Eye_L_Scale" → "Left eye", "Head_Scale" → "Head", "WingFinger_R_J" → "Right wing finger".</summary>
+    private static string ControlName(string bone)
+    {
+        string side = bone.Contains("_L_") ? "Left " : bone.Contains("_R_") ? "Right " : "";
+        string core = Regex.Replace(bone.Replace("_L_", "_").Replace("_R_", "_"), "_(Scale|J)$", "").Replace("_", " ");
+        core = Regex.Replace(core, "(?<=[a-z])(?=[A-Z0-9])", " ").Trim().ToLowerInvariant();
+        string name = (side + core).Trim();
+        return name.Length == 0 ? bone : char.ToUpperInvariant(name[0]) + name.Substring(1);
+    }
+
     // ------------------------------------------------------------------ drawing (after the camera renders)
 
     private static readonly Color Outline = new(0.1f, 0.14f, 0.19f), Plain = Color.white, Edited = new(0.42f, 0.82f, 1f),
-                                  Lit = new(1f, 0.83f, 0.3f);
+                                  Lit = new(1f, 0.83f, 0.3f), ControlPlain = new(0.8f, 0.66f, 1f),
+                                  ControlEdited = new(0.62f, 0.44f, 1f);
 
     public void Draw(Camera camera)
     {
@@ -819,17 +1129,40 @@ internal sealed class BoneEditor : IDisposable
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
         Segment lit = drag ?? hover ?? selected, twin = lit != null && mirror ? lit.Mirror : null;
+        Control litC = dragC ?? hoverC ?? selectedC, twinC = litC != null && mirror ? litC.Mirror : null;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
         GL.Begin(GL.TRIANGLES);
+        foreach (Segment s in segments) // outside the control being edited: dimmed
+            if (s.Context)
+                DrawBone(s, s.Edited ? Edited : Plain, alpha * 0.3f, px);
         foreach (Segment s in segments)
-            if (s != lit && s != twin)
-                DrawBone(s, s.Edited ? Edited : Plain, alpha, px);
+        {
+            if (s.Context || s == lit || s == twin || (s.Rep != null && (s.Rep == litC || s.Rep == twinC)))
+                continue;
+            DrawBone(s, s.Rep == null ? s.Edited ? Edited : Plain : s.Rep.Edited ? ControlEdited : ControlPlain, alpha, px);
+        }
         foreach (Bone b in joints)
             if (b.Screen.z > 0)
-                Disc(b.Screen, 2.2f * px, Fade(Outline, 0.8f * alpha));
+                Disc(b.Screen, 2.2f * px, Fade(Outline, (b.Context ? 0.25f : 0.8f) * alpha));
+        if (inside != null)
+            PivotRing(inside, ControlPlain, 0.5f * alpha, 9 * px, px);
+        foreach (Control c in controls)
+            if (c.Parent == inside && c != litC && c != twinC)
+                PivotRing(c, c.Edited ? ControlEdited : ControlPlain, alpha, 5 * px, px);
+        foreach (Control c in new[] { twinC, litC })
+        {
+            if (c == null)
+                continue;
+            foreach (Segment s in segments)
+                if (s.Rep == c)
+                    DrawBone(s, Lit, 1, px);
+            PivotRing(c, Lit, 1, 7 * px, px);
+        }
+        if (litC != null)
+            SizeArrows(litC, px);
         if (twin != null)
             DrawBone(twin, Lit, 1, px);
         if (lit != null)
@@ -839,6 +1172,38 @@ internal sealed class BoneEditor : IDisposable
         }
         GL.End();
         GL.PopMatrix();
+    }
+
+    /// <summary>A control's pivot (what its size scales about): a ring.</summary>
+    private static void PivotRing(Control c, Color color, float alpha, float r, float px)
+    {
+        if (c.Pivot.z <= 0)
+            return;
+        Ring(c.Pivot, r, 3.6f * px, Fade(Outline, 0.9f * alpha));
+        Ring(c.Pivot, r, 2 * px, Fade(color, alpha));
+    }
+
+    /// <summary>The lit control's handles: arrows out from its pivot (drag away: bigger, towards it: smaller).</summary>
+    private static void SizeArrows(Control c, float px)
+    {
+        if (c.Pivot.z <= 0)
+            return;
+        for (int i = 0; i < 4; i++)
+        {
+            float a = (45 + 90 * i) * Mathf.Deg2Rad;
+            Vector2 d = new(Mathf.Cos(a), Mathf.Sin(a));
+            Arrow((Vector2)c.Pivot + d * 12 * px, d, px * 0.7f);
+        }
+    }
+
+    private static void Ring(Vector2 c, float r, float width, Color color)
+    {
+        const int n = 20;
+        for (int i = 0; i < n; i++)
+        {
+            float a0 = i * Mathf.PI * 2 / n, a1 = (i + 1) * Mathf.PI * 2 / n;
+            Line(c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, width, color);
+        }
     }
 
     /// <summary>A kite from the bone's joint to its end, widest near the joint (like Blender's bones), as wide as its
@@ -927,6 +1292,83 @@ internal sealed class BoneEditor : IDisposable
         }
     }
 
+    // ------------------------------------------------------------------ the controls file
+
+    /// <summary>The working copy (config/DragonStudio/controls/), once the Shape panel has changed the controls, or
+    /// else the mod's own (controls/&lt;species&gt;.json in its repo, built into the DLL).</summary>
+    private void LoadControls()
+    {
+        string text = null, from = null;
+        try
+        {
+            if (File.Exists(controlsPath))
+            {
+                text = File.ReadAllText(controlsPath);
+                from = controlsPath;
+            }
+            else
+            {
+                using Stream stream = typeof(BoneEditor).Assembly.GetManifestResourceStream("controls/" + species + ".json");
+                if (stream != null)
+                {
+                    using StreamReader reader = new(stream);
+                    text = reader.ReadToEnd();
+                    from = "the mod's defaults";
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"couldn't read the controls for {species}: {e.Message}");
+        }
+        if (text == null)
+            return;
+        foreach (Match m in Regex.Matches(text, "\\{[^{}]*\\}")) // each control's { ... }
+        {
+            string o = m.Value;
+            Match bone = Regex.Match(o, "\"bone\"\\s*:\\s*\"([^\"]+)\"");
+            if (!bone.Success || !boneNamed.TryGetValue(bone.Groups[1].Value, out Bone b) || ControlOn(b) != null)
+                continue;
+            Match name = Regex.Match(o, "\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            controls.Add(new Control
+            {
+                B = b, Name = name.Success ? Regex.Unescape(name.Groups[1].Value) : ControlName(b.Name),
+                Min = Number(o, "min", ControlMin), Max = Number(o, "max", ControlMax),
+            });
+        }
+        Plugin.Log.LogInfo($"bone editor: {controls.Count} controls from {from}");
+    }
+
+    private static float Number(string json, string key, float fallback)
+    {
+        Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*([-0-9.eE+]+)");
+        return m.Success && float.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : fallback;
+    }
+
+    private void SaveControls()
+    {
+        try
+        {
+            StringBuilder sb = new();
+            sb.Append("{\n  \"species\": \"").Append(species).Append("\",\n  \"controls\": [");
+            for (int i = 0; i < controls.Count; i++)
+            {
+                Control c = controls[i];
+                sb.Append(i == 0 ? "\n" : ",\n").Append("    { \"bone\": \"").Append(c.B.Name)
+                  .Append("\", \"name\": \"").Append(c.Name.Replace("\\", "\\\\").Replace("\"", "\\\""))
+                  .Append("\", \"min\": ").Append(c.Min.ToString("0.###", CultureInfo.InvariantCulture))
+                  .Append(", \"max\": ").Append(c.Max.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
+            }
+            sb.Append(controls.Count == 0 ? "]\n}\n" : "\n  ]\n}\n");
+            Directory.CreateDirectory(Path.GetDirectoryName(controlsPath));
+            File.WriteAllText(controlsPath, sb.ToString());
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"couldn't save {controlsPath}: {e.Message}");
+        }
+    }
+
     // ------------------------------------------------------------------ the design file
 
     private void Save()
@@ -941,6 +1383,14 @@ internal sealed class BoneEditor : IDisposable
                 sb.Append(first ? "\n" : ",\n").Append("    { \"bone\": \"").Append(s.Key).Append("\", \"length\": ")
                   .Append(s.Length.ToString("0.###", CultureInfo.InvariantCulture)).Append(", \"radius\": ")
                   .Append(s.Radius.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
+                first = false;
+            }
+            sb.Append(first ? "],\n  \"controls\": [" : "\n  ],\n  \"controls\": [");
+            first = true;
+            foreach (Control c in controls.Where(c => c.Edited))
+            {
+                sb.Append(first ? "\n" : ",\n").Append("    { \"control\": \"").Append(c.B.Name).Append("\", \"size\": ")
+                  .Append(c.Size.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
                 first = false;
             }
             sb.Append(first ? "]\n}\n" : "\n  ]\n}\n");
@@ -980,7 +1430,16 @@ internal sealed class BoneEditor : IDisposable
                 s.Radius = Mathf.Clamp(float.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
                 n++;
             }
-            Plugin.Log.LogInfo($"bone editor: {n} shaped bones from {designPath}");
+            int sized = 0;
+            foreach (Match m in Regex.Matches(text, "\"control\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"size\"\\s*:\\s*([-0-9.eE+]+)"))
+            {
+                Control c = controls.FirstOrDefault(x => x.B.Name == m.Groups[1].Value);
+                if (c == null)
+                    continue;
+                c.Size = Mathf.Clamp(float.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), c.Min, c.Max);
+                sized++;
+            }
+            Plugin.Log.LogInfo($"bone editor: {n} shaped bones, {sized} sized controls from {designPath}");
         }
         catch (Exception e)
         {

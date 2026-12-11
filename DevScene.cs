@@ -127,17 +127,19 @@ internal static class DevScene
                 Editor.Active = Ui == null || Ui.Mode == StudioMode.Shape;
                 Editor.ShowBones = Ui == null || Ui.ShowBones;
                 Editor.MouseBlocked = uiHasMouse;
+                Editor.KeysBlocked = UICamera.inputHasFocus; // typing a control's name
             }
             Editor?.Tick(camera);
             Painter?.Tick();
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
                 ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
-            if (Input.GetKeyDown(KeyCode.F))
+            bool keys = !UICamera.inputHasFocus;
+            if (keys && Input.GetKeyDown(KeyCode.F))
                 Frame();
-            if (Input.GetKeyDown(KeyCode.Space))
+            if (keys && Input.GetKeyDown(KeyCode.Space))
                 Play(Pet, ClipIndex + 1);
-            if (Input.GetKeyDown(KeyCode.Backspace))
+            if (keys && Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
             UpdateCamera(mouse: !uiHasMouse, leftDragOrbits: Editor == null || !Editor.Active || !Editor.OwnsLeftButton,
                 wheelZooms: Editor == null || !Editor.Active || !Editor.OwnsWheel);
