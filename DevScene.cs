@@ -22,6 +22,7 @@ internal static class DevScene
 {
     public const string SceneName = "DragonStudio", RootName = "DragonStudio";
     public const string Species = "DeadlyNadder";
+    public const string SpeciesTitle = "Deadly Nadder (Broad Wing)"; // the top bar's
     public const RaisedPetStage Stage = RaisedPetStage.ADULT; // the Broad Wing
     private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
 
@@ -179,44 +180,62 @@ internal static class DevScene
                 GameSession.KeepGameHidden();
                 Cursor.visible = true; // the game's cursor (a UI widget) is hidden with its windows
             }
+            bool helpWasOpen = Ui?.HelpOpen ?? false; // Esc that closes it does nothing else
             Ui?.Tick();
             bool uiHasMouse = Ui != null && Ui.HasMouse;
-            bool partsTab = Ui != null && Ui.Mode == StudioMode.Shape && Ui.Tab == ShapeTab.Parts;
+            bool shape = Ui == null || Ui.Mode == StudioMode.Shape;
+            bool typing = UICamera.inputHasFocus || helpWasOpen || (Ui?.HelpOpen ?? false); // a control's name, the help
             if (Maker != null)
             {
-                if (Maker.Busy && !partsTab)
-                    Maker.End(); // another mode or tab: the new part is dropped
+                if (Maker.Busy && !shape)
+                    Maker.End(); // another mode: the new part is dropped
                 Maker.MouseBlocked = uiHasMouse;
-                Maker.KeysBlocked = UICamera.inputHasFocus || (Ui?.HelpOpen ?? false);
+                Maker.KeysBlocked = typing;
             }
             bool making = Maker?.Busy ?? false;
+            // Shape mode: bones, controls and parts on the dragon at once, one of them selected. What's under the mouse:
+            // a drag in progress, then the selection's handles, then a part, then a bone or control.
             if (Parts != null)
             {
-                Parts.Active = partsTab && !making;
-                Parts.MouseBlocked = uiHasMouse;
+                Parts.Active = shape && !making;
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
-                Parts.KeysBlocked = UICamera.inputHasFocus || (Ui?.HelpOpen ?? false);
+                Parts.KeysBlocked = typing;
             }
             if (Editor != null)
             {
-                Editor.Active = (Ui == null || Ui.Mode == StudioMode.Shape) && !(Maker?.Fitting ?? false);
-                Editor.ShowBones = (Ui == null || Ui.ShowBones) && !partsTab; // the Parts tab: no bones
-                Editor.MouseBlocked = uiHasMouse || (Parts?.HasMouse ?? false) || making;
-                Editor.KeysBlocked = UICamera.inputHasFocus || partsTab || (Ui?.HelpOpen ?? false); // typing a control's name
+                Editor.Active = shape && !(Maker?.Fitting ?? false);
+                Editor.ShowBones = (Ui == null || Ui.ShowBones) && !making;
+                Editor.MouseBlocked = uiHasMouse || making || (Parts?.OwnsLeftButton ?? false);
+                Editor.ObjectsBlocked = Parts?.HasMouse ?? false; // last frame's: parts are picked after the editor poses
+                Editor.KeysBlocked = typing || making;
                 Editor.HoldPose = (Parts?.Dragging ?? false) || (Maker?.Picking ?? false); // picking: wings out
             }
             Editor?.Tick(camera);
+            if (Parts != null) // the editor's handles (this frame's) win over parts
+                Parts.MouseBlocked = uiHasMouse || (Editor != null && Editor.Active && Editor.OwnsMouse);
             Parts?.Tick(camera); // on the dragon as the editor posed it
             Maker?.Tick(camera, Parts);
             Painter?.Tick();
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
                 ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
-            bool keys = !UICamera.inputHasFocus && !(Ui?.HelpOpen ?? false);
-            if (keys && partsTab && Parts != null && Input.GetKeyDown(KeyCode.M)) // the selected part's mirroring
-                Parts.SetMirroring(!Parts.SelectedMirroring);
+            bool keys = !typing;
+            if (keys && shape && !making && Input.GetKeyDown(KeyCode.M)) // the selected part's mirroring, or the bones'
+            {
+                if (Parts is { HasSelection: true })
+                    Parts.SetMirroring(!Parts.SelectedMirroring);
+                else if (Editor != null)
+                    Editor.Mirror = !Editor.Mirror;
+            }
+            if (keys && shape && !making && Input.GetKeyDown(KeyCode.Escape)) // up a level: the part, out of a control
+            {
+                if (Parts is { HasSelection: true })
+                    Parts.Deselect();
+                else
+                    Editor?.Back();
+            }
             if (keys && Input.GetKeyDown(KeyCode.F))
-                FrameSelected(partsTab);
+                FrameSelected();
             if (keys && Input.GetKeyDown(KeyCode.Space))
                 Play(Pet, ClipIndex + 1);
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
@@ -501,30 +520,35 @@ internal static class DevScene
         Fit(b.center, Mathf.Max(b.extents.magnitude, 0.5f) * 1.1f);
     }
 
-    /// <summary>F: the selected part (Parts tab) or bone or control (Bones tab), with a little of the dragon round
-    /// it; nothing selected (or making a part): the whole dragon, as before.</summary>
-    private static void FrameSelected(bool partsTab)
+    /// <summary>F: the selected part, bone or control, with a little of the dragon round it; nothing selected (or
+    /// making a part): the whole dragon, as before.</summary>
+    private static void FrameSelected()
     {
         Bounds? selected = Maker?.FrameBounds != null ? null
-            : partsTab ? Parts?.SelectedBounds
-            : Editor is { Active: true } ? Editor.SelectedBounds
-            : null;
+            : Parts?.SelectedBounds ?? (Editor is { Active: true } ? Editor.SelectedBounds : null);
         if (selected is { } b && camera != null)
             Fit(b.center, Mathf.Max(b.extents.magnitude * 1.6f, 0.35f));
         else
             Frame();
     }
 
-    /// <summary>The view's share of the screen's width: what's right of the sidebar.</summary>
-    private static float FreeShare => Ui == null || Screen.width <= 0 ? 1 : Mathf.Clamp(1 - Ui.PanelRight / Screen.width, 0.2f, 1);
+    // The view: what the UI leaves free of the screen, in pixels (between the panels, below the top bar).
+    private static float ViewLeft => Ui?.ViewLeft ?? 0;
+    private static float ViewRight => Ui?.ViewRight ?? Screen.width;
+    private static float ViewTop => Ui?.ViewTop ?? Screen.height;
 
-    /// <summary>Aims at a point, close enough that a ball of this radius round it just fits the view: its height, and
-    /// the width right of the sidebar (the camera's centre is there: <see cref="PlaceCamera"/>).</summary>
+    /// <summary>The view's share of the screen's width and height.</summary>
+    private static float FreeShare => Screen.width <= 0 ? 1 : Mathf.Clamp((ViewRight - ViewLeft) / Screen.width, 0.2f, 1);
+    private static float FreeHeight => Screen.height <= 0 ? 1 : Mathf.Clamp(ViewTop / Screen.height, 0.5f, 1);
+
+    /// <summary>Aims at a point, close enough that a ball of this radius round it just fits the view: the height and
+    /// width the UI leaves free (the camera's centre is there: <see cref="PlaceCamera"/>).</summary>
     private static void Fit(Vector3 centre, float radius)
     {
         pivot = centre;
-        float up = camera.fieldOfView * 0.5f * Mathf.Deg2Rad;
-        float across = Mathf.Atan(Mathf.Tan(up) * camera.aspect * FreeShare);
+        float half = camera.fieldOfView * 0.5f * Mathf.Deg2Rad;
+        float up = Mathf.Atan(Mathf.Tan(half) * FreeHeight);
+        float across = Mathf.Atan(Mathf.Tan(half) * camera.aspect * FreeShare);
         distance = Mathf.Clamp(radius / Mathf.Sin(Mathf.Min(up, across)), 0.3f, 80);
     }
 
@@ -561,19 +585,23 @@ internal static class DevScene
         PlaceCamera(camera);
     }
 
-    /// <summary>The camera on its orbit round the pivot, and the pivot drawn in the middle of the view right of the
-    /// sidebar, not the screen's: the picture is shifted right (an off-centre projection), so it stays there as you
-    /// turn and zoom. Picking and gizmos go through the same camera, so they follow.</summary>
+    /// <summary>The camera on its orbit round the pivot, and the pivot drawn in the middle of the view between the
+    /// panels and below the top bar, not the screen's: the picture is shifted (an off-centre projection), so it stays
+    /// there as you turn and zoom. Picking and gizmos go through the same camera, so they follow.</summary>
     private static void PlaceCamera(Camera cam)
     {
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
         cam.transform.SetPositionAndRotation(pivot - rotation * Vector3.forward * distance, rotation);
         cam.ResetProjectionMatrix();
-        float shift = 1 - FreeShare; // the sidebar's share of the width: the view's middle is that far right, in -1..1
-        if (shift > 0)
+        if (Screen.width <= 0 || Screen.height <= 0)
+            return;
+        // The view's middle, in -1..1 across and up the screen.
+        float x = (ViewLeft + ViewRight) / Screen.width - 1, y = ViewTop / Screen.height - 1;
+        if (x != 0 || y != 0)
         {
             Matrix4x4 m = cam.projectionMatrix;
-            m[0, 2] = -shift;
+            m[0, 2] = -x;
+            m[1, 2] = -y;
             cam.projectionMatrix = m;
         }
     }

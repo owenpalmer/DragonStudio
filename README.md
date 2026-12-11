@@ -7,32 +7,39 @@ Back in the game, your dragon wears the design: beside you, in the journal and w
 **For now: the Broad Wing (adult) Deadly Nadder only.** The design is **only on your computer**: other players see
 your dragon as it always was, and nothing is sent to the server.
 
-![The studio: Shape, Bones tab](docs/shape-bones.webp)
+![The studio: Shape mode, a bone selected](docs/shape-bones.webp)
 
 ## Features
 
 - **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
   over the game; **Back to game** closes it. The game keeps running underneath.
-- **Shape: Bones**: drag the dragon's bones longer or shorter and scroll them thicker or thinner. Controls (Left leg,
-  Right leg, Tail, Head, eyes, ...) resize a whole region at once, within limits (a control ×0.5 to ×2). Add your own
-  controls, switch them on and off, reset one or all. Mirror (on by default) does the same to the other side.
-- **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
-  over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
-  delete them. **Mirror left / right** (or M) gives the selected one a twin on the other side, edited with it: on for
-  parts you drag in, off for the dragon's own spikes. Parts follow the animation.
+- **Shape**: bones, controls and parts in one mode. Click one on the dragon to select it (hovering lights it up; the
+  skin itself does nothing). The panel on the left then shows what it is, its values as sliders (length, thickness,
+  size), its options and actions, and it gets handles, the same for everything: an **arrow at its end** for its
+  length, a **ring** for its thickness, a **ball** for size, **four arrows** to move a part. A handle lights up when
+  the mouse is near it; then drag it. The wheel on the selection does thickness or size. A line along the bottom says what the mouse and keys do with it.
+- **Controls** (Left leg, Right leg, Tail, Head, eyes, ...) reshape a whole region at once: longer, thicker, or
+  bigger (size within limits, ×0.5 to ×2).
+  Double-click one for its own bones (Esc backs out). Make a bone a control, switch controls on and off in the list on
+  the right, reset one or all. **Mirror left / right** (on by default, or M) does the same to the other side.
+- **Parts**: drag shapes from the library on the right onto the dragon (spikes cut from the Nadder's own mesh, so they
+  look like its own, and the parts you make). Move them over the skin with their arrows, make them longer or shorter
+  (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
+  the spikes already there. **Mirror left / right** gives the selected one a twin on the other side, edited with it: on
+  for parts you drag in, off for the dragon's own spikes. Parts follow the animation.
 - **The dragon's own tail spikes are parts too**: click one to select it, then move it, size it, lengthen it or
   delete it like a spike you added. Left and right spikes that match are twins.
-- **Make your own parts**: **Add new part** on the Parts tab, point at the dragon (what the bone under the mouse moves
+- **Make your own parts**: **New part** in the shape library, point at the dragon (what the bone under the mouse moves
   lights up: the upper arm lights the whole wing), click, and the part stands on a ball, playing the dragon's
   animations. Name it, choose how much body comes with it and how deep it sits, **Save part**. It's a new shape
   to drag on: a second pair of wings flaps with the first, a second pair of legs walks with the first.
-- **Which way a part points** (Selected part): **Points along the skin** (it stands out of the skin, as spikes do)
+- **Which way a part points** (the selected part's **Points**): **Along the skin** (it stands out of it, as spikes do)
   or **Keeps its angle** (a part you made keeps the angle it had on the dragon: legs hang down wherever you put
   them). Parts you made keep their angle, spikes point along the skin.
-- **Moves with the other side** (Selected part): a part you cut from a left or right bone moves like the opposite
+- **Moves with the other side** (the selected part's option): a part you cut from a left or right bone moves like the opposite
   side, mirrored. Legs added in front then step with the opposite back legs, a trot.
 
-![Shape, Parts tab: a selected spike and its twin, with its arrows](docs/shape-parts.webp)
+![Shape: a selected spike and its twin, with its handles](docs/shape-parts.webp)
 
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
@@ -44,7 +51,7 @@ your dragon as it always was, and nothing is sent to the server.
 
 ![Animations](docs/animations.webp)
 
-- **Help**: the **?** button in the bottom right lists every mouse move and key.
+- **Help**: the **?** button in the top bar lists every mouse move and key.
 - **In the game**: your Broad Wing Deadly Nadders wear the design wherever the game shows them: beside you, in the
   journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
   ground).
@@ -79,12 +86,12 @@ You need the SoDOff School of Dragons client on Windows (or Linux with Wine).
 
    ![The Studio button on the journal's dragon page](docs/journal.jpg)
 
-3. Pick a mode at the top: **Shape** (with the **Bones** and **Parts** tabs), **Texture** or **Animations**. The **?**
-   in the bottom right explains the mouse and keys.
+3. Pick a mode in the top bar: **Shape**, **Texture** or **Animations**. The **?** (top right) explains the mouse and
+   keys; **Show bones** hides the skeleton.
 4. **Back to game** (top right): your Nadder wears the design.
 
-The camera: right drag orbits, middle drag pans, the wheel zooms, F focuses on the selected bone or part (nothing
-selected: the whole dragon). The camera centres on the space right of the sidebar, not the whole screen.
+The camera: right drag (or left drag off a handle) orbits, middle drag pans, the wheel zooms, F focuses on the
+selection (nothing selected: the whole dragon). It centres on the space between the panels, not the whole screen.
 
 ## Your files
 

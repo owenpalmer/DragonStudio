@@ -13,9 +13,12 @@ namespace SoDMods.DragonStudio;
 /// <summary>
 /// Bone shaping, Spore style. A bone, here, runs from a joint the mesh is weighted to, to one of its child joints (or
 /// is a short stub past a joint without any: toes, wing tips, eyes, the tail tip), and is drawn over the dragon as a
-/// tapered kite. Each has a <see cref="Segment.Length"/> (drag along it) and a <see cref="Segment.Radius"/> (scroll on
-/// it). Hovering the dragon blends it into its default pose (the prefab's own transforms: the rig's bind pose) and a
-/// click on empty space blends it back to its animation; left and right are mirrored (M).
+/// tapered kite. Each has a <see cref="Segment.Length"/> and a <see cref="Segment.Radius"/>. Only the bones and
+/// controls themselves are clickable (not the skin): hovering one lights it, a click selects it, and only the selection
+/// has handles (the studio's standard ones: the arrow past a bone's end for its length, the ring round its middle for
+/// its thickness, a control's ball for its size; the wheel on the selection does thickness or size). Hovering the
+/// dragon blends it into its default pose (the prefab's own transforms: the rig's bind pose) and a click on empty space
+/// blends it back to its animation and selects nothing; left and right are mirrored (M).
 /// <para>
 /// Length moves the child joint along the bone (what hangs off it keeps its size). The skin goes with it through the
 /// bind poses: each bone's skin is stretched along its axis by the length and around it by the radius, in its joint's
@@ -26,8 +29,9 @@ namespace SoDMods.DragonStudio;
 /// <para>
 /// Controls: a control stands for a bone and everything under it (usually an unskinned helper such as Head_Scale), so
 /// the bones that only serve the animations (jaw, tongue, eyelids…) are folded into one thing to resize. Its bones are
-/// drawn in its colour and light up together; dragging it away from its pivot (the ring) or scrolling on it sets its
-/// size, which scales the whole branch. Controls nest (the eyes inside the head). A double-click goes inside a control:
+/// drawn in its colour and light up together. Selected, each of its kites gets the handles: the arrow past its end and
+/// the ring round its middle (its length and thickness, on top of each of its bones' own) and a ball inside the ring
+/// (or the wheel) for its size, which scales the whole branch. Controls nest (the eyes inside the head). A double-click goes inside a control:
 /// its own bones (and the controls inside it) are editable, everything else is dimmed; Esc or a double-click on empty
 /// space comes back out. Which controls a species has is data: controls/&lt;species&gt;.json in the mod's repo (built
 /// into the DLL), or the working copy in BepInEx/config/DragonStudio/controls/ once the Shape panel changes them.
@@ -85,6 +89,7 @@ internal sealed class BoneEditor : IDisposable
         public Bone B;               // the transform it scales
         public string Name;
         public float Size = 1, Min = ControlMin, Max = ControlMax;
+        public float Length = 1, Radius = 1; // on top of each of its bones' own (nested controls' too)
         public bool IsDefault;       // one of the mod's own for this species: turned off, not deleted
         public bool Enabled = true;  // off: as if it weren't there (its bones shown, its size not applied)
         public Control Parent;       // the nearest control on above it
@@ -94,9 +99,11 @@ internal sealed class BoneEditor : IDisposable
         public readonly List<List<Bone>> Groups = new(); // its joints: one group, or the left and the right side
         public Vector3 Pivot;        // pixels; z: depth
         public Vector3[] Ends = new Vector3[0]; // pixels: where each group's bone ends
+        public Vector3[] Mids = new Vector3[0]; // pixels: each group's bone's middle (its ball and ring)
         public bool Bright, Dim;     // at this level: shown and editable / dimmed / hidden
-        public bool Edited => Size != 1;
+        public bool Edited => Size != 1 || Length != 1 || Radius != 1;
         public bool Applies => Enabled && Size != 1;
+        public bool Shapes => Enabled && (Length != 1 || Radius != 1);
     }
 
     private readonly List<Bone> bones = new(), joints = new();
@@ -105,9 +112,9 @@ internal sealed class BoneEditor : IDisposable
     private readonly List<Segment> segments = new();
     private readonly List<Control> controls = new(); // parents first
     private Control inside;                           // the control being edited (double-click), null: the top
-    private Control hoverC, dragC, selectedC, lastClickC;
+    private Control hoverC, selectedC, pressC, lastClickC;
     private Segment lastClickS;
-    private float lastClickTime = -10, dragStartSize, dragStartDist;
+    private float lastClickTime = -10;
     private Vector2 lastClickAt;
     private readonly SkinnedMeshRenderer[] skins;
     private readonly SkinnedMeshRenderer body;
@@ -124,12 +131,24 @@ internal sealed class BoneEditor : IDisposable
     private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
     private readonly string species, designPath, controlsPath;
     private float pose, poseTarget; // 0: the animation, 1: the default pose
-    private Segment hover, drag, selected;
+    private Segment hover, selected, pressS;
     private bool mirror = true;     // a change to one side goes to the other too
     private bool active = true;
-    private bool hoverDragon, pressed, pressOnNothing;
-    private float dragStartLength, dragReach;
+    private bool pressed, pressOnNothing;
+    private float dragStartLength, dragStartRadius, dragStartSize, dragReach, dragSide;
     private Vector2 dragStart, dragAxis, pressAt;
+
+    /// <summary>The selection's handles: the arrow past a bone's end (length), the ring round its middle (thickness),
+    /// a control's ball (size).</summary>
+    private enum Handle
+    {
+        None,
+        Length,
+        Thickness,
+        Size,
+    }
+    private Handle handleHover, handleDrag;
+    private int groupHover, groupDrag; // which of a control's bones (a both-wings control has two) the handle is on
     private Material lineMaterial;
 
     // The legs' skin, for keeping the feet on the ground (see GroundShift): vertices weighted mostly to a leg bone,
@@ -155,11 +174,26 @@ internal sealed class BoneEditor : IDisposable
 
     public int BoneCount => segments.Count;
 
-    /// <summary>The left button is dragging a bone or a control, so it doesn't turn the camera.</summary>
-    public bool OwnsLeftButton => drag != null || dragC != null;
+    /// <summary>The left button is dragging a handle, so it doesn't turn the camera.</summary>
+    public bool OwnsLeftButton => handleDrag != Handle.None;
 
-    /// <summary>The mouse is on a bone or a control, so the wheel sets its radius or size instead of zooming.</summary>
-    public bool OwnsWheel => (drag ?? hover) != null || (dragC ?? hoverC) != null;
+    /// <summary>The mouse is on the selection (or its handles), so the wheel sets its thickness or size instead of zooming.</summary>
+    public bool OwnsWheel => handleDrag != Handle.None || handleHover != Handle.None ||
+                             selected != null && hover != null && (hover == selected || mirror && hover == selected.Mirror) ||
+                             selectedC != null && hoverC != null && (hoverC == selectedC || mirror && hoverC == selectedC.Mirror);
+
+    /// <summary>The mouse is on one of the selection's handles (or dragging one): parts leave it alone.</summary>
+    public bool OwnsMouse => handleDrag != Handle.None || handleHover != Handle.None;
+
+    /// <summary>Something else (a part) is under the mouse: no bone or control is picked (the selection's handles
+    /// still are).</summary>
+    public bool ObjectsBlocked { get; set; }
+
+    /// <summary>A bone or a control was selected (the studio has one selection: parts let go of theirs).</summary>
+    public event Action Selected;
+
+    /// <summary>A click on empty space (not the dragon, not a part): nothing is selected anywhere.</summary>
+    public event Action EmptyClicked;
 
     /// <summary>Someone is typing (the sidebar's name field): the editor's keys do nothing.</summary>
     public bool KeysBlocked { get; set; }
@@ -176,23 +210,25 @@ internal sealed class BoneEditor : IDisposable
             active = value;
             if (!value)
             {
-                hover = drag = null;
-                pressed = hoverDragon = false;
+                hover = pressS = null;
+                hoverC = pressC = null;
+                handleHover = handleDrag = Handle.None;
+                pressed = false;
                 poseTarget = 0;
             }
         }
     }
 
-    /// <summary>Bones drawn and pickable (Shape mode's "Show bones"); hidden, the default pose still follows the mouse.</summary>
+    /// <summary>Bones and controls drawn and pickable ("Show bones"); hidden, the default pose still follows the mouse.</summary>
     public bool ShowBones { get; set; } = true;
 
-    /// <summary>The mouse is on the sidebar (or on a part): it neither picks bones nor poses the dragon.</summary>
+    /// <summary>The mouse is on the UI (or a part is being dragged): it neither picks bones nor poses the dragon.</summary>
     public bool MouseBlocked { get; set; }
 
     /// <summary>The dragon keeps its default pose (a part is being dragged onto it).</summary>
     public bool HoldPose { get; set; }
 
-    /// <summary>A change to one side goes to the other too (M).</summary>
+    /// <summary>A change to one side goes to the other too (M, or the panel's Mirror left / right).</summary>
     public bool Mirror
     {
         get => mirror;
@@ -202,8 +238,8 @@ internal sealed class BoneEditor : IDisposable
     // The selected bone (the last one clicked or dragged), for the sidebar.
     public bool HasSelection => selected != null;
     public string SelectedLabel => selected?.Label ?? "";
-    public float SelectedLength => selected?.Length ?? 1;
-    public float SelectedRadius => selected?.Radius ?? 1;
+    public float SelectedLength => selected?.Length ?? selectedC?.Length ?? 1; // a bone's, or a control's (on its bones)
+    public float SelectedRadius => selected?.Radius ?? selectedC?.Radius ?? 1;
     public bool SelectedHasTwin => selected?.Mirror != null;
 
     // The selected control, for the sidebar.
@@ -218,6 +254,76 @@ internal sealed class BoneEditor : IDisposable
     public string InsideName => inside?.Name;
 
     public bool HasAnySelection => selected != null || selectedC != null;
+
+    /// <summary>Nothing selected (a part was picked).</summary>
+    public void Deselect()
+    {
+        selected = null;
+        selectedC = null;
+        if (handleDrag != Handle.None)
+        {
+            handleDrag = Handle.None;
+            Save();
+        }
+    }
+
+    private void Select(Segment s, Control c)
+    {
+        selected = s;
+        selectedC = c;
+        if (s != null || c != null)
+            Selected?.Invoke();
+    }
+
+    /// <summary>Esc: up a level. Inside a control: back out, with that control selected; at the top: nothing selected.</summary>
+    public void Back()
+    {
+        if (inside != null)
+            Leave();
+        else
+            Deselect();
+    }
+
+    /// <summary>Into the selected control: its bones (the panel's Edit its bones, a double-click).</summary>
+    public void EnterSelected()
+    {
+        if (selectedC != null)
+            Enter(selectedC);
+    }
+
+    // The panel's sliders (the selection and, while mirroring, its other side); Commit saves when the drag ends.
+    public const float FactorMin = MinFactor, FactorMax = MaxFactor;
+    public float SelectedSizeMin => selectedC?.Min ?? ControlMin;
+    public float SelectedSizeMax => selectedC?.Max ?? ControlMax;
+
+    public void SetSelectedLength(float f)
+    {
+        if (selected != null)
+            foreach (Segment s in Mirrored(selected))
+                s.Length = Mathf.Clamp(f, MinFactor, MaxFactor);
+        if (selectedC != null)
+            foreach (Control c in Mirrored(selectedC))
+                c.Length = Mathf.Clamp(f, MinFactor, MaxFactor);
+    }
+
+    public void SetSelectedRadius(float f)
+    {
+        if (selected != null)
+            foreach (Segment s in Mirrored(selected))
+                s.Radius = Mathf.Clamp(f, MinFactor, MaxFactor);
+        if (selectedC != null)
+            foreach (Control c in Mirrored(selectedC))
+                c.Radius = Mathf.Clamp(f, MinFactor, MaxFactor);
+    }
+
+    public void SetSelectedSize(float f)
+    {
+        if (selectedC != null)
+            foreach (Control c in Mirrored(selectedC))
+                c.Size = Mathf.Clamp(f, c.Min, c.Max);
+    }
+
+    public void Commit() => Save();
 
     /// <summary>Where the selected bone (its two ends; a stub's as drawn) or control (its joint and every bone folded
     /// into it, both sides of a pair) is now, for F to frame; none if nothing's selected.</summary>
@@ -253,7 +359,7 @@ internal sealed class BoneEditor : IDisposable
                 s.Length = s.Radius = 1;
         if (selectedC != null)
             foreach (Control c in Mirrored(selectedC))
-                c.Size = 1;
+                c.Size = c.Length = c.Radius = 1;
         Save();
     }
 
@@ -262,7 +368,7 @@ internal sealed class BoneEditor : IDisposable
         foreach (Segment s in segments)
             s.Length = s.Radius = 1;
         foreach (Control c in controls)
-            c.Size = 1;
+            c.Size = c.Length = c.Radius = 1;
         Save();
     }
 
@@ -521,8 +627,8 @@ internal sealed class BoneEditor : IDisposable
     {
         Array.Copy(restBind, shapedBind, restBind.Length);
         foreach (Segment s in segments)
-            if (s.Edited)
-                shapedBind[s.SkinIndex] = Stretch(s.Axis, s.Length, s.Radius) * restBind[s.SkinIndex];
+            if (IsShaped(s))
+                shapedBind[s.SkinIndex] = Stretch(s.Axis, LengthOf(s), RadiusOf(s)) * restBind[s.SkinIndex];
         if (skinMesh != null)
             skinMesh.bindposes = shapedBind;
     }
@@ -532,10 +638,32 @@ internal sealed class BoneEditor : IDisposable
     public Vector3 Shaped(Transform bone, Vector3 point)
     {
         foreach (Segment s in segments)
-            if (s.Edited && s.SkinIndex < skinBones.Length && skinBones[s.SkinIndex] == bone)
-                return Stretch(s.Axis, s.Length, s.Radius).MultiplyPoint3x4(point);
+            if (IsShaped(s) && s.SkinIndex < skinBones.Length && skinBones[s.SkinIndex] == bone)
+                return Stretch(s.Axis, LengthOf(s), RadiusOf(s)).MultiplyPoint3x4(point);
         return point;
     }
+
+    /// <summary>A bone's length with its controls' on top: the control it's folded into and each one above that (each
+    /// on), as nested controls' sizes multiply.</summary>
+    private static float LengthOf(Segment s)
+    {
+        float f = s.Length;
+        for (Control c = s.Owner; c != null; c = c.Parent)
+            if (c.Enabled)
+                f *= c.Length;
+        return f;
+    }
+
+    private static float RadiusOf(Segment s)
+    {
+        float f = s.Radius;
+        for (Control c = s.Owner; c != null; c = c.Parent)
+            if (c.Enabled)
+                f *= c.Radius;
+        return f;
+    }
+
+    private static bool IsShaped(Segment s) => LengthOf(s) != 1 || RadiusOf(s) != 1;
 
     private static Matrix4x4 Stretch(Vector3 axis, float length, float radius)
     {
@@ -666,7 +794,7 @@ internal sealed class BoneEditor : IDisposable
         foreach (Segment s in segments)
             edited |= s.Edited;
         foreach (Control c in controls)
-            edited |= c.Applies;
+            edited |= c.Applies || c.Shapes;
         if (edited && feet.Length > 0)
         {
             if (changed)
@@ -714,10 +842,11 @@ internal sealed class BoneEditor : IDisposable
         // Parents' bones come first (segments are in hierarchy order), so each length works on the moved joints.
         foreach (Segment s in segments)
         {
-            if (s.To == null || s.Length == 1)
+            float length = LengthOf(s);
+            if (s.To == null || length == 1)
                 continue;
             Transform to = s.To.T;
-            to.position += (s.Length - 1) * (to.position - s.From.T.position);
+            to.position += (length - 1) * (to.position - s.From.T.position);
             s.To.WrotePos = to.localPosition;
         }
     }
@@ -725,7 +854,7 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>Are the lengths and radii the ones the bind poses were made for? (If not, they are noted now.)</summary>
     private bool DesignUnchanged()
     {
-        int n = segments.Count * 2 + controls.Count;
+        int n = segments.Count * 2 + controls.Count * 3;
         bool same = designSeen != null && designSeen.Length == n;
         if (!same)
             designSeen = new float[n];
@@ -737,9 +866,11 @@ internal sealed class BoneEditor : IDisposable
         }
         for (int i = 0; i < controls.Count; i++)
         {
-            float size = controls[i].Enabled ? controls[i].Size : 1;
-            same &= designSeen[2 * segments.Count + i] == size;
-            designSeen[2 * segments.Count + i] = size;
+            Control c = controls[i];
+            int at = 2 * segments.Count + 3 * i;
+            float size = c.Enabled ? c.Size : 1, length = c.Enabled ? c.Length : 1, radius = c.Enabled ? c.Radius : 1;
+            same &= designSeen[at] == size && designSeen[at + 1] == length && designSeen[at + 2] == radius;
+            (designSeen[at], designSeen[at + 1], designSeen[at + 2]) = (size, length, radius);
         }
         return same;
     }
@@ -782,6 +913,8 @@ internal sealed class BoneEditor : IDisposable
         c.Pivot = camera.WorldToScreenPoint(p);
         if (c.Ends.Length != c.Groups.Count)
             c.Ends = new Vector3[c.Groups.Count];
+        if (c.Mids.Length != c.Groups.Count)
+            c.Mids = new Vector3[c.Groups.Count];
         for (int g = 0; g < c.Groups.Count; g++)
         {
             List<Bone> group = c.Groups[g];
@@ -819,6 +952,7 @@ internal sealed class BoneEditor : IDisposable
                 length = Mathf.Max(0.5f * (p - from).magnitude, reach);
             }
             c.Ends[g] = camera.WorldToScreenPoint(p + d * length);
+            c.Mids[g] = camera.WorldToScreenPoint(p + d * (length / 2));
         }
     }
 
@@ -832,14 +966,17 @@ internal sealed class BoneEditor : IDisposable
         bool anyButton = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
-        if (drag == null && dragC == null)
+        // What's under the mouse: the selection's handles first, then a bone or control (none while a part is).
+        if (handleDrag == Handle.None)
         {
             hover = null;
             hoverC = null;
-            if (!MouseBlocked && ShowBones)
+            groupHover = 0;
+            handleHover = MouseBlocked || !ShowBones ? Handle.None : PickHandle(mouse, out groupHover);
+            if (!MouseBlocked && !ObjectsBlocked && ShowBones && handleHover == Handle.None)
                 Pick(mouse, out hover, out hoverC);
-            hoverDragon = !MouseBlocked && hover == null && hoverC == null && !anyButton && HitDragon(camera, mouse);
-            if (!anyButton && (hover != null || hoverC != null || hoverDragon))
+            bool onSomething = handleHover != Handle.None || hover != null || hoverC != null || ObjectsBlocked;
+            if (!anyButton && !MouseBlocked && (onSomething || HitDragon(camera, mouse)))
                 poseTarget = 1; // hovering the dragon: its default pose
         }
 
@@ -857,89 +994,63 @@ internal sealed class BoneEditor : IDisposable
                 pressed = false;
                 return;
             }
-            if (twice && hover == null && inside != null)
+            if (twice && hover == null && handleHover == Handle.None && !ObjectsBlocked && inside != null)
             {
                 Leave(); // a double-click off the control's bones: back out
                 pressed = false;
                 return;
             }
-            pressed = true;
-            pressAt = mouse;
-            pressOnNothing = hover == null && hoverC == null && !hoverDragon;
-            if (hover != null)
+            if (handleHover != Handle.None)
+                BeginHandle(mouse);
+            else
             {
-                drag = hover;
-                dragStart = mouse;
-                dragStartLength = hover.Length;
-                Vector2 along = (Vector2)hover.End - (Vector2)hover.Start;
-                dragAxis = along.magnitude > 3 * Px ? along.normalized : Vector2.up;
-                dragReach = Mathf.Max(along.magnitude, 40 * Px);
-                poseTarget = 1;
-            }
-            else if (hoverC != null)
-            {
-                dragC = hoverC;
-                dragStart = mouse;
-                dragStartSize = hoverC.Size;
-                dragStartDist = (mouse - (Vector2)hoverC.Pivot).magnitude;
-                poseTarget = 1;
+                // A click (no drag) selects what it was on; a drag turns the camera. The skin does nothing: only
+                // empty space selects nothing.
+                pressed = true;
+                pressAt = mouse;
+                pressS = hover;
+                pressC = hoverC;
+                pressOnNothing = hover == null && hoverC == null && !ObjectsBlocked && !HitDragon(camera, mouse);
             }
         }
-        if (drag != null && Input.GetMouseButton(0))
+        if (handleDrag != Handle.None)
         {
-            // Along the bone, the tip follows the mouse: out is longer, in is shorter.
-            float moved = Vector2.Dot(mouse - dragStart, dragAxis);
-            float f = Mathf.Clamp(dragStartLength * (1 + moved / dragReach), MinFactor, MaxFactor);
-            foreach (Segment s in Mirrored(drag))
-                s.Length = f;
-        }
-        if (dragC != null && Input.GetMouseButton(0))
-        {
-            // Away from the pivot is bigger, towards it smaller (the distance's ratio); pressed on the pivot: up / down.
-            float f = dragStartDist > 12 * Px
-                ? dragStartSize * (mouse - (Vector2)dragC.Pivot).magnitude / dragStartDist
-                : dragStartSize * Mathf.Pow(2, (mouse.y - dragStart.y) / (120 * Px));
-            foreach (Control c in Mirrored(dragC))
-                c.Size = Mathf.Clamp(f, c.Min, c.Max);
+            if (Input.GetMouseButton(0))
+                DragHandle(mouse);
+            else
+            {
+                handleDrag = Handle.None;
+                Save();
+            }
         }
         if (Input.GetMouseButtonUp(0))
         {
-            if (drag != null)
+            if (pressed && (mouse - pressAt).magnitude < 5 * Px)
             {
-                selected = drag; // clicked or dragged: the sidebar shows it
-                selectedC = null;
-                drag = null;
-                Save();
-            }
-            else if (dragC != null)
-            {
-                selectedC = dragC;
-                selected = null;
-                dragC = null;
-                Save();
-            }
-            else if (pressed && pressOnNothing && (mouse - pressAt).magnitude < 5 * Px)
-            {
-                poseTarget = 0; // a click on empty space: back to the animation
-                selected = null;
-                selectedC = null;
+                if (pressS != null)
+                    Select(pressS, null);
+                else if (pressC != null)
+                    Select(null, pressC);
+                else if (pressOnNothing)
+                {
+                    poseTarget = 0; // a click on empty space: back to the animation, nothing selected
+                    Deselect();
+                    EmptyClicked?.Invoke();
+                }
             }
             pressed = false;
+            pressS = null;
+            pressC = null;
         }
 
+        // The wheel on the selection (or its handles): a bone's thickness, a control's size.
         float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0 && !MouseBlocked && (drag ?? hover) is { } turned)
+        if (wheel != 0 && !MouseBlocked && OwnsWheel)
         {
-            float r = Mathf.Clamp(turned.Radius * Mathf.Pow(RadiusPerNotch, wheel), MinFactor, MaxFactor);
-            foreach (Segment s in Mirrored(turned))
-                s.Radius = r;
-            Save();
-        }
-        else if (wheel != 0 && !MouseBlocked && (dragC ?? hoverC) is { } sized)
-        {
-            float f = sized.Size * Mathf.Pow(RadiusPerNotch, wheel);
-            foreach (Control c in Mirrored(sized))
-                c.Size = Mathf.Clamp(f, c.Min, c.Max);
+            if (selected != null)
+                SetSelectedRadius(selected.Radius * Mathf.Pow(RadiusPerNotch, wheel));
+            else if (selectedC != null)
+                SetSelectedSize(selectedC.Size * Mathf.Pow(RadiusPerNotch, wheel));
             Save();
         }
 
@@ -949,25 +1060,156 @@ internal sealed class BoneEditor : IDisposable
         {
             if (ctrl)
                 ResetAll();
-            else if ((drag ?? hover) is { } lit)
-            {
-                foreach (Segment s in Mirrored(lit))
-                    s.Length = s.Radius = 1;
-                Save();
-            }
-            else if ((dragC ?? hoverC) is { } litC)
-            {
-                foreach (Control c in Mirrored(litC))
-                    c.Size = 1;
-                Save();
-            }
             else
                 ResetSelected();
         }
-        if (Input.GetKeyDown(KeyCode.M))
-            mirror = !mirror;
-        if (Input.GetKeyDown(KeyCode.Escape))
-            Leave();
+    }
+
+    // ------------------------------------------------------------------ the selection's handles
+
+    private const float BallPx = 8; // a control's ball, at 600 high
+
+    /// <summary>The selection's handle under the mouse (and which of a control's bones it's on): a bone's length arrow
+    /// or thickness ring (inside it counts too: the bone's own middle); on each of a control's bones the same, and a
+    /// ball in its middle (inside the ring: picked first).</summary>
+    private Handle PickHandle(Vector2 mouse, out int group)
+    {
+        float px = Px;
+        group = 0;
+        if (selected != null && selected.Bright && Visible(selected))
+        {
+            BoneHandles(selected, px, out Vector2 from, out Vector2 to, out Vector2 centre, out Vector2 dir, out float across, out float along);
+            if (DistanceToSegment(mouse, from, to, out _) <= 11 * px)
+                return Handle.Length;
+            if (RingDistance(mouse, centre, dir, across, along, out bool within) <= 9 * px || within)
+                return Handle.Thickness;
+        }
+        if (selectedC == null || !selectedC.Bright || selectedC.Pivot.z <= 0)
+            return Handle.None;
+        Control c = selectedC;
+        for (int g = 0; g < c.Ends.Length; g++)
+            if (ControlHandles(c, g, px, out _, out _, out Vector2 centre, out _, out _, out _) && (centre - mouse).magnitude <= (BallPx + 6) * px)
+            {
+                group = g;
+                return Handle.Size;
+            }
+        for (int g = 0; g < c.Ends.Length; g++)
+            if (ControlHandles(c, g, px, out Vector2 from, out Vector2 to, out _, out _, out _, out _) && DistanceToSegment(mouse, from, to, out _) <= 11 * px)
+            {
+                group = g;
+                return Handle.Length;
+            }
+        for (int g = 0; g < c.Ends.Length; g++)
+            if (ControlHandles(c, g, px, out _, out _, out Vector2 centre, out Vector2 dir, out float across, out float along) &&
+                (RingDistance(mouse, centre, dir, across, along, out bool within) <= 9 * px || within))
+            {
+                group = g;
+                return Handle.Thickness;
+            }
+        return Handle.None;
+    }
+
+    private void BeginHandle(Vector2 mouse)
+    {
+        handleDrag = handleHover;
+        groupDrag = groupHover;
+        dragStart = mouse;
+        poseTarget = 1;
+        float px = Px;
+        Vector2 start, end, middle;
+        if (selected != null)
+        {
+            dragStartLength = selected.Length;
+            dragStartRadius = selected.Radius;
+            (start, end) = (selected.Start, selected.End);
+            middle = (start + end) / 2;
+        }
+        else if (selectedC != null && groupDrag < selectedC.Ends.Length)
+        {
+            dragStartLength = selectedC.Length;
+            dragStartRadius = selectedC.Radius;
+            dragStartSize = selectedC.Size;
+            (start, end, middle) = (selectedC.Pivot, selectedC.Ends[groupDrag], selectedC.Mids[groupDrag]);
+        }
+        else
+        {
+            handleDrag = Handle.None;
+            return;
+        }
+        Vector2 along = end - start;
+        dragAxis = along.magnitude > 3 * px ? along.normalized : Vector2.up;
+        dragReach = Mathf.Max(along.magnitude, 40 * px);
+        // The ring: away from the bone on the side it was pressed is thicker.
+        float side = Vector2.Dot(mouse - middle, new Vector2(-dragAxis.y, dragAxis.x));
+        dragSide = side < 0 ? -1 : 1;
+    }
+
+    /// <summary>Each handle along its own bone on screen: the arrow's end follows the mouse along it (out longer, in
+    /// shorter), the ring goes thicker away from the bone, the ball bigger out along it.</summary>
+    private void DragHandle(Vector2 mouse)
+    {
+        float px = Px, along = Vector2.Dot(mouse - dragStart, dragAxis);
+        switch (handleDrag)
+        {
+            case Handle.Length:
+                SetSelectedLength(dragStartLength * (1 + along / dragReach));
+                break;
+            case Handle.Thickness:
+                float outward = Vector2.Dot(mouse - dragStart, new Vector2(-dragAxis.y, dragAxis.x)) * dragSide;
+                SetSelectedRadius(dragStartRadius * Mathf.Pow(2, outward / (50 * px)));
+                break;
+            case Handle.Size when selectedC != null:
+                SetSelectedSize(dragStartSize * Mathf.Pow(2, along / (120 * px)));
+                break;
+        }
+    }
+
+    /// <summary>A bone's handles on screen: the length arrow past its end (its shaft's ends) and the thickness ring
+    /// round its middle (its centre, the bone's direction, its half-widths across and along the bone).</summary>
+    private static void BoneHandles(Segment s, float px, out Vector2 from, out Vector2 to, out Vector2 centre, out Vector2 dir,
+                                    out float across, out float along)
+    {
+        Vector2 a = s.Start, e = s.End;
+        dir = (e - a).normalized;
+        from = e + dir * 6 * px;
+        to = e + dir * 34 * px;
+        centre = (a + e) / 2;
+        Kite(a, e, RadiusOf(s), px, out _, out _, out float width);
+        across = width * 0.65f + 11 * px; // the kite is about this wide at its middle
+        along = Mathf.Max(across * 0.34f, 4 * px);
+    }
+
+    /// <summary>One of a control's bones' handles on screen (from its pivot to that group's end): the arrow past its end,
+    /// and round its middle the ring (a little wider than a bone's: the ball sits inside it). False if it isn't on
+    /// screen.</summary>
+    private static bool ControlHandles(Control c, int g, float px, out Vector2 from, out Vector2 to, out Vector2 centre, out Vector2 dir,
+                                       out float across, out float along)
+    {
+        Vector3 end = g < c.Ends.Length ? c.Ends[g] : c.Pivot;
+        Vector2 a = c.Pivot, e = end;
+        from = to = centre = dir = Vector2.zero;
+        across = along = 0;
+        if (c.Pivot.z <= 0 || end.z <= 0 || g >= c.Mids.Length || (e - a).sqrMagnitude < 4 * px * px)
+            return false;
+        dir = (e - a).normalized;
+        from = e + dir * 6 * px;
+        to = e + dir * 34 * px;
+        centre = c.Mids[g];
+        Kite(a, e, ControlWidth * (c.Enabled ? c.Radius : 1), px, out _, out _, out float width);
+        across = width * 0.65f + 15 * px;
+        along = Mathf.Max(across * 0.45f, 13 * px);
+        return true;
+    }
+
+    /// <summary>How far a point is from the ring's line (and whether it's inside the ring).</summary>
+    private static float RingDistance(Vector2 p, Vector2 centre, Vector2 dir, float across, float along, out bool within)
+    {
+        Vector2 n = new(-dir.y, dir.x), d = p - centre;
+        float u = Vector2.Dot(d, dir) / along, v = Vector2.Dot(d, n) / across;
+        within = u * u + v * v <= 1;
+        float t = Mathf.Atan2(v, u);
+        Vector2 on = centre + dir * (Mathf.Cos(t) * along) + n * (Mathf.Sin(t) * across);
+        return (p - on).magnitude;
     }
 
     /// <summary>The bone, and its other side while mirroring.</summary>
@@ -1190,8 +1432,9 @@ internal sealed class BoneEditor : IDisposable
             if (s.To != null && s.Bright)
                 s.To.Disc = 2;
         }
-        hover = drag = null;
-        hoverC = dragC = null;
+        hover = pressS = null;
+        hoverC = pressC = null;
+        handleHover = handleDrag = Handle.None;
         if (selected != null && !selected.Bright)
             selected = null;
         if (selectedC != null && !selectedC.Bright)
@@ -1214,8 +1457,7 @@ internal sealed class BoneEditor : IDisposable
         Control was = inside;
         inside = inside.Parent;
         Relevel();
-        selected = null;
-        selectedC = was;
+        Select(null, was);
     }
 
     /// <summary>The selected bone can get a control (there's none on its spot, or one that's off: it comes back on).</summary>
@@ -1250,8 +1492,7 @@ internal sealed class BoneEditor : IDisposable
         if (mirror && OtherSide(added.B.Name) is { } other && boneNamed.TryGetValue(other, out Bone twin))
             Place(twin);
         Recontrol();
-        selected = null;
-        selectedC = added.Bright ? added : null;
+        Select(null, added.Bright ? added : null);
         SaveControls();
         Save();
         Plugin.Log.LogInfo($"bone editor: control {added.Name} on {added.B.Name} ({added.Bones} bones)");
@@ -1286,8 +1527,7 @@ internal sealed class BoneEditor : IDisposable
             return;
         inside = c.Parent;
         Relevel();
-        selected = null;
-        selectedC = c;
+        Select(null, c);
     }
 
     /// <summary>A control on or off (the sidebar's list: that one only, mirroring or not). Off, it's as if it weren't
@@ -1349,7 +1589,12 @@ internal sealed class BoneEditor : IDisposable
 
     private static readonly Color Outline = new(0.1f, 0.14f, 0.19f), Plain = Color.white, Edited = new(0.42f, 0.82f, 1f),
                                   Lit = new(1f, 0.83f, 0.3f), ControlPlain = new(0.8f, 0.66f, 1f),
-                                  ControlEdited = new(0.62f, 0.44f, 1f);
+                                  ControlEdited = new(0.62f, 0.44f, 1f), Hovered = new(1f, 0.95f, 0.72f),
+                                  HandleWhite = new(0.97f, 0.97f, 0.95f);
+
+    /// <summary>A handle in white, gold while it's under the mouse or held (like the parts' 3D handles).</summary>
+    private Color HandleColor(Handle h, int group = 0) =>
+        (handleDrag != Handle.None ? handleDrag == h && groupDrag == group : handleHover == h && groupHover == group) ? Lit : HandleWhite;
 
     public void Draw(Camera camera)
     {
@@ -1369,8 +1614,13 @@ internal sealed class BoneEditor : IDisposable
             return;
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
-        Segment lit = drag ?? hover ?? selected, twin = lit != null && mirror ? lit.Mirror : null;
-        Control litC = dragC ?? hoverC ?? selectedC, twinC = litC != null && mirror ? litC.Mirror : null;
+        // The selection (and its other side) in gold, what's under the mouse lighter.
+        Segment sel = selected, selTwin = sel != null && mirror ? sel.Mirror : null;
+        Segment lit = hover != sel && hover != selTwin ? hover : null, twin = lit != null && mirror ? lit.Mirror : null;
+        Control selC = selectedC, selTwinC = selC != null && mirror ? selC.Mirror : null;
+        Control litC = hoverC != selC && hoverC != selTwinC ? hoverC : null, twinC = litC != null && mirror ? litC.Mirror : null;
+        bool Shown(Segment s) => s != sel && s != selTwin && s != lit && s != twin;
+        bool ShownC(Control c) => c != selC && c != selTwinC && c != litC && c != twinC;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
@@ -1387,44 +1637,69 @@ internal sealed class BoneEditor : IDisposable
             PivotRing(inside, ControlPlain, 0.5f * alpha, 9 * px, px);
         // This level: its bones and the controls directly in it.
         foreach (Segment s in segments)
-            if (s.Bright && s != lit && s != twin)
+            if (s.Bright && Shown(s))
                 DrawBone(s, s.Edited ? Edited : Plain, alpha, px);
         foreach (Control c in controls)
-            if (c.Bright && c != litC && c != twinC)
+            if (c.Bright && ShownC(c))
                 DrawControl(c, c.Edited ? ControlEdited : ControlPlain, alpha, px);
         foreach (Bone b in joints)
             if (b.Disc > 0 && b.Screen.z > 0)
                 Disc(b.Screen, 2.2f * px, Fade(Outline, (b.Disc == 1 ? 0.25f : 0.8f) * alpha));
         foreach (Control c in controls)
-            if (c.Bright && c != litC && c != twinC)
+            if (c.Bright && ShownC(c))
                 PivotRing(c, c.Edited ? ControlEdited : ControlPlain, alpha, 5 * px, px);
         foreach (Control c in new[] { twinC, litC })
             if (c != null && c.Bright)
             {
-                DrawControl(c, Lit, 1, px);
-                PivotRing(c, Lit, 1, 7 * px, px);
+                DrawControl(c, Hovered, 1, px);
+                PivotRing(c, Hovered, 1, 6 * px, px);
             }
-        if (litC != null && litC.Bright)
-            SizeArrows(litC, px);
-        if (twin != null)
-            DrawBone(twin, Lit, 1, px);
-        if (lit != null)
-        {
-            DrawBone(lit, Lit, 1, px);
-            Handles(lit, px);
-        }
+        foreach (Control c in new[] { selTwinC, selC })
+            if (c != null && c.Bright)
+            {
+                DrawControl(c, Lit, 1, px);
+                PivotRing(c, Lit, 1, 6 * px, px);
+            }
+        foreach (Segment s in new[] { twin, lit })
+            if (s != null)
+                DrawBone(s, Hovered, 1, px);
+        foreach (Segment s in new[] { selTwin, sel })
+            if (s != null)
+                DrawBone(s, Lit, 1, px);
+        if (sel != null && sel.Bright && Visible(sel))
+            BoneHandleShapes(sel, px);
+        if (selC != null && selC.Bright && selC.Pivot.z > 0)
+            for (int g = 0; g < selC.Ends.Length; g++)
+                ControlHandleShapes(selC, g, px);
         GL.End();
         GL.PopMatrix();
     }
 
-    /// <summary>A control's bone(s): kites like a bone's, half again as wide.</summary>
+    private const float ControlWidth = 1.5f; // a control's kites, as a bone's radius
+
+    /// <summary>A control's bone(s): kites like a bone's, half again as wide (and as thick as its thickness).</summary>
     private static void DrawControl(Control c, Color color, float alpha, float px)
     {
         if (c.Pivot.z <= 0)
             return;
         foreach (Vector3 end in c.Ends)
             if (end.z > 0 && ((Vector2)end - (Vector2)c.Pivot).sqrMagnitude >= 1)
-                DrawKite(c.Pivot, end, 1.5f, color, alpha, px);
+                DrawKite(c.Pivot, end, ControlWidth * (c.Enabled ? c.Radius : 1), color, alpha, px);
+    }
+
+    /// <summary>The selected control's handles on one of its bones: the arrow past its end (length), the ring round
+    /// its middle (thickness) and the ball inside it (size).</summary>
+    private void ControlHandleShapes(Control c, int g, float px)
+    {
+        if (!ControlHandles(c, g, px, out Vector2 from, out Vector2 to, out Vector2 centre, out Vector2 dir, out float across, out float along))
+            return;
+        Color length = HandleColor(Handle.Length, g), ring = HandleColor(Handle.Thickness, g);
+        Line(from, to - dir * 8 * px, 4.4f * px, Outline);
+        Line(from, to - dir * 8 * px, 2.6f * px, length);
+        Arrow(to - dir * 10 * px, dir, px, length);
+        Ellipse(centre, dir, across, along, 4.6f * px, Outline);
+        Ellipse(centre, dir, across, along, 2.6f * px, ring);
+        Ball(centre, BallPx * px, HandleColor(Handle.Size, g), px);
     }
 
     /// <summary>A control's pivot (what its size scales about): a ring.</summary>
@@ -1434,19 +1709,6 @@ internal sealed class BoneEditor : IDisposable
             return;
         Ring(c.Pivot, r, 3.6f * px, Fade(Outline, 0.9f * alpha));
         Ring(c.Pivot, r, 2 * px, Fade(color, alpha));
-    }
-
-    /// <summary>The lit control's handles: arrows out from its pivot (drag away: bigger, towards it: smaller).</summary>
-    private static void SizeArrows(Control c, float px)
-    {
-        if (c.Pivot.z <= 0)
-            return;
-        for (int i = 0; i < 4; i++)
-        {
-            float a = (45 + 90 * i) * Mathf.Deg2Rad;
-            Vector2 d = new(Mathf.Cos(a), Mathf.Sin(a));
-            Arrow((Vector2)c.Pivot + d * 12 * px, d, px * 0.7f);
-        }
     }
 
     private static void Ring(Vector2 c, float r, float width, Color color)
@@ -1464,7 +1726,7 @@ internal sealed class BoneEditor : IDisposable
     private static void DrawBone(Segment s, Color color, float alpha, float px)
     {
         if (Visible(s))
-            DrawKite(s.Start, s.End, s.Radius, color, alpha, px);
+            DrawKite(s.Start, s.End, RadiusOf(s), color, alpha, px);
     }
 
     private static void DrawKite(Vector2 a, Vector2 e, float radius, Color color, float alpha, float px)
@@ -1491,31 +1753,41 @@ internal sealed class BoneEditor : IDisposable
         right = m - n * width;
     }
 
-    /// <summary>The lit bone's handles: a double arrow past its end along it (drag: length) and arrows out from its
-    /// widest point to the sides (scroll: radius).</summary>
-    private static void Handles(Segment s, float px)
+    /// <summary>The selected bone's handles: an arrow past its end, along it (drag: length), and a ring round its middle
+    /// (drag out: thicker).</summary>
+    private void BoneHandleShapes(Segment s, float px)
     {
-        if (!Visible(s))
-            return;
-        Vector2 a = s.Start, e = s.End;
-        Kite(a, e, s.Radius, px, out Vector2 left, out Vector2 right, out float width);
-        Vector2 dir = (e - a).normalized, n = new(-dir.y, dir.x);
-        Vector2 near = e + dir * 7 * px, far = e + dir * 34 * px;
-        Line(near + dir * 6 * px, far - dir * 6 * px, 3.4f * px, Outline);
-        Line(near + dir * 6 * px, far - dir * 6 * px, 2 * px, Lit);
-        Arrow(far - dir * 8 * px, dir, px);
-        Arrow(near + dir * 8 * px, -dir, px);
-        Vector2 m = (left + right) / 2;
-        Arrow(m + n * (width + 5 * px), n, px * 0.75f);
-        Arrow(m - n * (width + 5 * px), -n, px * 0.75f);
+        BoneHandles(s, px, out Vector2 from, out Vector2 to, out Vector2 centre, out Vector2 dir, out float across, out float along);
+        Color length = HandleColor(Handle.Length), ring = HandleColor(Handle.Thickness);
+        Line(from, to - dir * 8 * px, 4.4f * px, Outline);
+        Line(from, to - dir * 8 * px, 2.6f * px, length);
+        Arrow(to - dir * 10 * px, dir, px, length);
+        Ellipse(centre, dir, across, along, 4.6f * px, Outline);
+        Ellipse(centre, dir, across, along, 2.6f * px, ring);
+    }
+
+    private static void Ellipse(Vector2 c, Vector2 dir, float across, float along, float width, Color color)
+    {
+        const int n = 28;
+        Vector2 nrm = new(-dir.y, dir.x);
+        Vector2 At(int i) => c + dir * (Mathf.Cos(i * Mathf.PI * 2 / n) * along) + nrm * (Mathf.Sin(i * Mathf.PI * 2 / n) * across);
+        for (int i = 0; i < n; i++)
+            Line(At(i), At(i + 1), width, color);
+    }
+
+    /// <summary>A ball: a disc with a dark rim.</summary>
+    private static void Ball(Vector2 c, float r, Color color, float px)
+    {
+        Disc(c, r + 1.8f * px, Fade(Outline, 0.95f));
+        Disc(c, r, color);
     }
 
     /// <summary>An arrow head with its base centred on <paramref name="at"/>, pointing along <paramref name="dir"/>.</summary>
-    private static void Arrow(Vector2 at, Vector2 dir, float px)
+    private static void Arrow(Vector2 at, Vector2 dir, float px, Color color)
     {
         Vector2 n = new(-dir.y, dir.x), tip = at + dir * 10 * px;
         Triangle(at + n * 8 * px - dir * 1.5f * px, at - n * 8 * px - dir * 1.5f * px, tip + dir * 2 * px, Outline);
-        Triangle(at + n * 6.5f * px, at - n * 6.5f * px, tip, Lit);
+        Triangle(at + n * 6.5f * px, at - n * 6.5f * px, tip, color);
     }
 
     private static Color Fade(Color c, float a) => new(c.r, c.g, c.b, c.a * a);
@@ -1676,7 +1948,9 @@ internal sealed class BoneEditor : IDisposable
             foreach (Control c in controls.Where(c => c.Edited))
             {
                 sb.Append(first ? "\n" : ",\n").Append("    { \"control\": \"").Append(c.B.Name).Append("\", \"size\": ")
-                  .Append(c.Size.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
+                  .Append(c.Size.ToString("0.###", CultureInfo.InvariantCulture)).Append(", \"length\": ")
+                  .Append(c.Length.ToString("0.###", CultureInfo.InvariantCulture)).Append(", \"radius\": ")
+                  .Append(c.Radius.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
                 first = false;
             }
             sb.Append(first ? "]\n}\n" : "\n  ]\n}\n");
@@ -1717,12 +1991,19 @@ internal sealed class BoneEditor : IDisposable
                 n++;
             }
             int sized = 0;
-            foreach (Match m in Regex.Matches(text, "\"control\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"size\"\\s*:\\s*([-0-9.eE+]+)"))
+            foreach (Match m in Regex.Matches(text, "\"control\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"size\"\\s*:\\s*([-0-9.eE+]+)([^}]*)"))
             {
                 Control c = controls.FirstOrDefault(x => x.B.Name == m.Groups[1].Value);
                 if (c == null)
                     continue;
                 c.Size = Mathf.Clamp(float.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), c.Min, c.Max);
+                float Factor(string key) // a control's length and thickness (designs saved before them have neither)
+                {
+                    Match f = Regex.Match(m.Groups[3].Value, "\"" + key + "\"\\s*:\\s*([-0-9.eE+]+)");
+                    return f.Success ? Mathf.Clamp(float.Parse(f.Groups[1].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor) : 1;
+                }
+                c.Length = Factor("length");
+                c.Radius = Factor("radius");
                 sized++;
             }
             Plugin.Log.LogInfo($"bone editor: {n} shaped bones, {sized} sized controls from {designPath}");

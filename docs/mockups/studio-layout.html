@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dragon Studio: layout wireframe</title>
+<style>
+  :root { --line: #8a8f96; --ink: #24272b; --soft: #6b7178; --accent: #e8890c; --panel: #ffffff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px 20px 40px; font: 14px/1.35 system-ui, sans-serif; color: var(--ink); background: #f3f4f6; }
+  h1 { font-size: 18px; margin: 0 0 10px; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .bar button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; }
+  .bar button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .bar .label { color: var(--soft); margin-right: 2px; }
+
+  /* the game screen, 16:10; sizes in cqw so it scales as one picture */
+  .frame { position: relative; width: 100%; max-width: 1500px; aspect-ratio: 16 / 10; container-type: inline-size;
+           background: #dfe4e9; border: 1px solid var(--line); overflow: hidden; user-select: none; }
+  .backdrop { position: absolute; inset: 0; display: grid; place-items: end center; padding-bottom: 6cqw;
+              color: #aab2ba; font-size: 1.1cqw; letter-spacing: .05em; }
+  .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 30%; background: #d2d8de; }
+  .scene { position: absolute; left: 20%; right: 20%; top: 8%; bottom: 6%; }
+  .scene svg { width: 100%; height: 100%; }
+
+  .box { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: .5cqw; font-size: .95cqw; }
+  .top { left: 0; right: 0; top: 0; height: 6.5%; background: rgba(255,255,255,.85); border-width: 0 0 1px; border-radius: 0;
+         display: flex; align-items: center; padding: 0 1cqw; gap: .8cqw; }
+  .top .title { font-weight: 600; font-size: 1.05cqw; }
+  .top .species { color: var(--soft); }
+  .top .modes { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: .4cqw; }
+  .top .right { margin-left: auto; display: flex; gap: .5cqw; align-items: center; }
+  .btn { display: inline-block; border: 1px solid var(--line); border-radius: 2cqw; padding: .25cqw .9cqw; background: #fff; cursor: pointer; white-space: nowrap; }
+  .btn.sel { border-color: var(--ink); background: var(--ink); color: #fff; }
+  .btn.small { padding: .15cqw .6cqw; font-size: .85cqw; }
+  .btn.quiet { border-style: dashed; color: var(--soft); }
+  .btn.danger { color: #b3261e; border-color: #d9a29d; }
+
+  .left  { left: .8%; top: 8%; width: 20.5%; padding: .9cqw; }
+  .right { right: .8%; top: 8%; width: 18.5%; padding: .9cqw; }
+  .head { font-weight: 600; font-size: 1.05cqw; display: flex; justify-content: space-between; align-items: baseline; }
+  .kind { font-weight: 400; color: var(--soft); font-size: .85cqw; }
+  .sub { color: var(--soft); font-size: .85cqw; margin: .1cqw 0 .7cqw; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin: .55cqw 0; gap: .6cqw; }
+  .slider { flex: 1; height: .25cqw; background: #c9ced4; position: relative; border-radius: 1cqw; }
+  .slider i { position: absolute; top: 50%; width: .9cqw; height: .9cqw; border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%); }
+  .val { width: 3.2cqw; text-align: right; font-variant-numeric: tabular-nums; }
+  .name { width: 5.2cqw; }
+  .check { width: .95cqw; height: .95cqw; border: 1px solid var(--ink); border-radius: .15cqw; display: inline-grid; place-items: center; font-size: .75cqw; }
+  .radio { width: .95cqw; height: .95cqw; border: 1px solid var(--ink); border-radius: 50%; display: inline-grid; place-items: center; }
+  .radio.on::after { content: ""; width: .5cqw; height: .5cqw; border-radius: 50%; background: var(--ink); }
+  .opt { display: flex; align-items: center; gap: .5cqw; margin: .45cqw 0; }
+  .opt.off { color: #a3a8ae; }
+  .sep { border-top: 1px solid #e2e5e8; margin: .8cqw 0 .6cqw; }
+  .more { color: var(--soft); font-size: .8cqw; margin-bottom: .3cqw; }
+  .btns { display: flex; gap: .4cqw; flex-wrap: wrap; }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5cqw; margin: .6cqw 0 .4cqw; }
+  .tile { aspect-ratio: 1; border: 1px solid var(--line); border-radius: .4cqw; display: grid; place-items: end center; padding-bottom: .3cqw; font-size: .8cqw; background: #f6f7f8; }
+  .tile.new { border-style: dashed; color: var(--soft); place-items: center; }
+  .hint { color: var(--soft); font-size: .8cqw; }
+  .section { margin-top: .9cqw; border-top: 1px solid #e2e5e8; padding-top: .6cqw; }
+  .section .head { cursor: pointer; }
+  .list .item { display: flex; align-items: center; gap: .5cqw; padding: .25cqw .3cqw; border-radius: .3cqw; cursor: pointer; }
+  .list .item:hover { background: #f0f2f4; }
+  .list .item.sel { outline: 2px solid var(--accent); }
+
+  .tip { position: absolute; left: 50%; bottom: 1.6%; transform: translateX(-50%); background: rgba(255,255,255,.9);
+         border: 1px solid var(--line); border-radius: 2cqw; padding: .35cqw 1.2cqw; font-size: .9cqw; white-space: nowrap; }
+  .tip b { font-weight: 600; }
+
+  .notes { max-width: 1500px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; margin-top: 18px; }
+  .notes h2 { font-size: 15px; margin: 0 0 6px; }
+  .notes ol { margin: 0; padding-left: 20px; }
+  .notes li { margin: 3px 0; }
+  .gizmos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .gizmo { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; }
+  .gizmo svg { width: 100%; height: 90px; }
+  .gizmo b { display: block; }
+  .gizmo span { color: var(--soft); font-size: 12px; }
+  table { border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  td, th { border: 1px solid #d5d9dd; padding: 3px 9px; text-align: left; }
+  th { background: #eef0f2; }
+</style>
+</head>
+<body>
+<h1>Dragon Studio: layout wireframe (Shape, bones and parts in one)</h1>
+<div class="bar">
+  <span class="label">Selected:</span>
+  <button data-sel="none">Nothing</button>
+  <button data-sel="bone">A bone</button>
+  <button data-sel="control">A control</button>
+  <button data-sel="part">A part</button>
+  <span class="label" style="margin-left:14px">Controls list:</span>
+  <button id="controlsToggle">open</button>
+</div>
+
+<div class="frame" id="frame">
+  <div class="ground"></div>
+  <div class="backdrop">environment backdrop (the studio's own stage)</div>
+
+  <div class="scene"><svg viewBox="0 0 1000 600" id="scene"></svg></div>
+
+  <div class="box top">
+    <span class="title">Dragon Studio</span><span class="species">Deadly Nadder · Broad Wing adult</span>
+    <span class="modes"><span class="btn sel">Shape</span><span class="btn">Texture</span><span class="btn">Animations</span></span>
+    <span class="right"><span class="btn small quiet">Show bones</span><span class="btn small">?</span><span class="btn">Back to game</span></span>
+  </div>
+
+  <div class="box left" id="left"></div>
+
+  <div class="box right">
+    <div class="head">Shape library</div>
+    <div class="tiles">
+      <div class="tile">Spike</div><div class="tile">Arm</div><div class="tile">Leg</div>
+      <div class="tile">Tail 01</div><div class="tile">Neck</div><div class="tile new">+ New part</div>
+    </div>
+    <div class="hint">Drag a shape onto the dragon</div>
+    <div class="section">
+      <div class="head" id="controlsHead"><span>▸ Controls</span><span class="kind">9</span></div>
+      <div class="list" id="controls"></div>
+    </div>
+  </div>
+
+  <div class="tip" id="tip"></div>
+</div>
+
+<div class="notes">
+  <div>
+    <h2>The ideas in this layout</h2>
+    <ol>
+      <li><b>One Shape mode</b>: bones and parts are both just "things on the dragon" you click. No Bones / Parts tabs.</li>
+      <li><b>Left = the selected thing.</b> Its values (length, thickness, size), its options and its actions, nothing else. With nothing selected it just says what to do.</li>
+      <li><b>Right = adding and finding.</b> The shape library on top. The controls list sits under it, folded by default; clicking one selects it, like clicking it on the dragon.</li>
+      <li><b>Making things is low priority.</b> "Make this bone a control" and "Delete control" sit at the bottom of the panel, under a line.</li>
+      <li><b>Only objects are clickable</b>: a control, a bone or a part. The skin itself does nothing. Hovering an object lights it up; a click selects it, and only then do its handles and the left panel appear. Clicking empty space clears the selection.</li>
+      <li><b>Controls first.</b> The dragon shows its controls (and any bones that belong to no control). Double-click a control to get to its bones; Esc backs out.</li>
+      <li><b>One bar of hints</b> along the bottom, for what's selected now. The ? window keeps the full list.</li>
+      <li><b>Show bones</b> moves to the top bar; Mirror becomes an option of the selection (bone edits, controls and parts alike).</li>
+    </ol>
+  </div>
+  <div>
+    <h2>Standard handles (shown on the selection only)</h2>
+    <div class="gizmos" id="legend"></div>
+    <table>
+      <tr><th>Selected</th><th>Move</th><th>Thickness</th><th>Size</th><th>Length</th></tr>
+      <tr><td>Bone</td><td></td><td>✓</td><td></td><td>✓</td></tr>
+      <tr><td>Control</td><td></td><td></td><td>✓</td><td></td></tr>
+      <tr><td>Part</td><td>✓</td><td>(later)</td><td>✓</td><td>✓</td></tr>
+    </table>
+  </div>
+</div>
+
+<script>
+const A = '#e8890c';
+const controls = ['Left leg', 'Left ball', 'Right leg', 'Right ball', 'Tail 01', 'Head', 'Left eye', 'Right eye', 'Wings'];
+let sel = 'part', control = 'Left leg', controlsOpen = false;
+
+const slider = (label, value, at) =>
+  `<div class="row"><span class="name">${label}</span><span class="slider"><i style="left:${at}%"></i></span><span class="val">${value}</span></div>`;
+const opt = (on, label, kind = 'check', off = false) =>
+  `<div class="opt${off ? ' off' : ''}"><span class="${kind}${kind === 'radio' && on ? ' on' : ''}">${kind === 'check' && on ? '✓' : ''}</span>${label}</div>`;
+
+const panels = {
+  none: () => `
+    <div class="head">Nothing selected</div>
+    <div class="sub">Click a control, a bone or a part on the dragon, or a control in the list</div>
+    <div class="sep"></div>
+    <div class="more">The whole dragon</div>
+    <div class="btns"><span class="btn small">Reset all</span></div>`,
+  bone: () => `
+    <div class="head">Tail02 &gt; Tail03 <span class="kind">bone</span></div>
+    <div class="sub">in the control Tail 01</div>
+    ${slider('Length', '×1.20', 62)}
+    ${slider('Thickness', '×0.95', 46)}
+    ${opt(true, 'Mirror left / right')}
+    <div class="btns" style="margin-top:.6cqw"><span class="btn small">Reset</span></div>
+    <div class="sep"></div>
+    <div class="more">More</div>
+    <div class="btns"><span class="btn small quiet">Make this bone a control</span></div>`,
+  control: () => `
+    <div class="head">${control} <span class="kind">control · 7 bones</span></div>
+    <div class="sub">click the name to rename it</div>
+    ${slider('Size', '×1.00', 33)}
+    ${opt(true, 'On')}
+    ${opt(true, 'Mirror left / right')}
+    <div class="btns" style="margin-top:.6cqw"><span class="btn small">Reset</span><span class="btn small">Edit its bones</span></div>
+    <div class="sep"></div>
+    <div class="more">More</div>
+    <div class="btns"><span class="btn small quiet danger">Delete control</span></div>`,
+  part: () => `
+    <div class="head">Spike <span class="kind">part</span></div>
+    <div class="sub">on Jaw_J · and its twin</div>
+    ${slider('Size', '×0.61', 30)}
+    ${slider('Length', '×0.34', 18)}
+    ${opt(true, 'Mirror left / right')}
+    <div class="more" style="margin-top:.6cqw">Points</div>
+    ${opt(true, 'Along the skin', 'radio')}
+    ${opt(false, 'Keeps its angle', 'radio')}
+    ${opt(false, 'Moves with the other side', 'check', true)}
+    <div class="sep"></div>
+    <div class="btns"><span class="btn small danger">Remove part</span></div>`,
+};
+
+const tips = {
+  none: 'Hover a control, bone or part: it lights up · <b>Click</b> to select · <b>Double-click</b> a control: its bones · <b>Drag a shape</b> in to add it',
+  bone: '<b>End arrow</b>: length · <b>Ring</b>: thickness · <b>Wheel</b>: thickness · <b>R</b> reset · <b>F</b> focus',
+  control: '<b>Ball</b> or <b>wheel</b>: size · <b>Double-click</b>: its bones · <b>R</b> reset · <b>F</b> focus',
+  part: '<b>Arrows</b>: move · <b>Tip arrow</b>: length · <b>Ball</b> or <b>wheel</b>: size · <b>Del</b> remove · <b>M</b> mirror',
+};
+
+// the dragon, side on: silhouette, faint bones, and the selection's handles
+const bones = { head: [720, 180], neck: [650, 245], chest: [585, 305], hips: [400, 320], t1: [300, 345], t2: [200, 342],
+  t3: [115, 312], tip: [55, 296], fl1: [578, 420], fl2: [584, 505], bl1: [398, 420], bl2: [392, 505], w1: [505, 270], w2: [440, 150], w3: [385, 85] };
+const chains = [['head', 'neck', 'chest', 'hips', 't1', 't2', 't3', 'tip'], ['chest', 'fl1', 'fl2'], ['hips', 'bl1', 'bl2'], ['chest', 'w1', 'w2', 'w3']];
+const line = (a, b, s, w, o = 1) => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${s}" stroke-width="${w}" stroke-linecap="round" opacity="${o}"/>`;
+const arrow = (x, y, ang, s = A, size = 16) =>
+  `<path d="M 0 0 L ${-size} ${-size * .6} L ${-size} ${size * .6} Z" fill="${s}" transform="translate(${x} ${y}) rotate(${ang})"/>`;
+const ball = (x, y, r = 11) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${A}" stroke="#fff" stroke-width="2"/>`;
+const ring = (x, y, ang, rx = 9, ry = 30) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="none" stroke="${A}" stroke-width="4" transform="rotate(${ang} ${x} ${y})"/>`;
+const move4 = (x, y, d = 34) => [0, 90, 180, 270].map(a => {
+  const r = a * Math.PI / 180, ex = x + Math.cos(r) * d, ey = y + Math.sin(r) * d * .55;   // flattened: on the skin
+  return line([x + Math.cos(r) * 10, y + Math.sin(r) * 6], [ex, ey], A, 4) + arrow(ex, ey, Math.atan2((ey - y), (ex - x)) * 180 / Math.PI, A, 12);
+}).join('');
+
+function scene() {
+  const s = [];
+  s.push(`<ellipse cx="500" cy="545" rx="330" ry="28" fill="#c3cad1"/>`);
+  s.push(`<polygon points="505,275 440,150 385,85 520,70 640,120 560,285" fill="#c4ccd4"/>`);              // far wing
+  s.push(`<path d="M 400 320 Q 250 370 120 315 T 50 296" stroke="#aeb8c2" stroke-width="34" fill="none" stroke-linecap="round"/>`);
+  s.push(`<path d="M 585 300 Q 640 260 700 185" stroke="#aeb8c2" stroke-width="46" fill="none" stroke-linecap="round"/>`);
+  s.push(`<ellipse cx="490" cy="325" rx="150" ry="68" fill="#aeb8c2"/>`);
+  s.push(`<ellipse cx="725" cy="178" rx="58" ry="30" fill="#aeb8c2"/>`);
+  for (const [a, b] of [['bl1', 'bl2'], ['fl1', 'fl2']]) s.push(line(bones[a], bones[b], '#aeb8c2', 30));
+  s.push(line(bones.hips, bones.bl1, '#aeb8c2', 40), line(bones.chest, bones.fl1, '#aeb8c2', 36));
+  for (const [x, y, h] of [[470, 262, 34], [520, 258, 40], [570, 268, 30], [330, 325, 26], [260, 335, 22], [190, 330, 18]])
+    s.push(`<polygon points="${x - 9},${y} ${x + 9},${y} ${x},${y - h}" fill="${sel === 'part' && x === 520 ? A : '#9aa5b0'}"/>`);
+  // faint bones
+  for (const c of chains) for (let i = 0; i + 1 < c.length; i++) s.push(line(bones[c[i]], bones[c[i + 1]], '#6b7178', 3, .35));
+  for (const k in bones) s.push(`<circle cx="${bones[k][0]}" cy="${bones[k][1]}" r="5" fill="none" stroke="#6b7178" stroke-width="2" opacity=".45"/>`);
+
+  if (sel === 'bone') {                       // Tail02 > Tail03: length arrow at its far end, ring for thickness
+    const [a, b] = [bones.t1, bones.t2];
+    s.push(line(a, b, A, 9));
+    s.push(arrow(b[0] - 14, b[1], 180), arrow(a[0] + 14, a[1] + 1, 0, A, 11));
+    s.push(ring((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, -2));
+  }
+  if (sel === 'control') {                    // a leg: its bones lit, one ball for its size
+    s.push(line(bones.hips, bones.bl1, A, 8), line(bones.bl1, bones.bl2, A, 8));
+    s.push(ball(bones.bl1[0], bones.bl1[1], 13));
+  }
+  if (sel === 'part') {                       // a spike: 4 arrows at its base, a ball for size, the tip arrow for length
+    s.push(move4(520, 262));
+    s.push(ball(520, 240, 8));
+    s.push(line([520, 218], [520, 196], A, 4), arrow(520, 188, -90, A, 12));
+  }
+  if (sel === 'none') s.push(`<text x="500" y="590" text-anchor="middle" font-size="16" fill="#8a9199">no handles until something is clicked</text>`);
+  document.getElementById('scene').innerHTML = s.join('');
+}
+
+function legend() {
+  const cell = (title, note, svg) => `<div class="gizmo"><svg viewBox="0 0 160 90">${svg}</svg><b>${title}</b><span>${note}</span></div>`;
+  const bar = `<rect x="30" y="38" width="100" height="14" rx="7" fill="#c3cad1"/>`;
+  document.getElementById('legend').innerHTML = [
+    cell('Move', '4 arrows at the base', move4(80, 50, 38)),
+    cell('Thickness', 'a ring round it', bar + ring(80, 45, 0, 8, 24)),
+    cell('Size', 'a ball in its middle', bar + ball(80, 45, 11)),
+    cell('Length', 'an arrow at its end', bar + line([130, 45], [146, 45], A, 4) + arrow(152, 45, 0, A, 12)),
+  ].join('');
+}
+
+function render() {
+  document.querySelectorAll('[data-sel]').forEach(b => b.classList.toggle('on', b.dataset.sel === sel));
+  document.getElementById('left').innerHTML = panels[sel]();
+  document.getElementById('tip').innerHTML = tips[sel];
+  document.getElementById('controlsHead').firstElementChild.textContent = (controlsOpen ? '▾' : '▸') + ' Controls';
+  document.getElementById('controlsToggle').textContent = controlsOpen ? 'close' : 'open';
+  document.getElementById('controls').innerHTML = controlsOpen
+    ? controls.map(c => `<div class="item${sel === 'control' && c === control ? ' sel' : ''}" data-control="${c}"><span class="check">✓</span>${c}</div>`).join('')
+    : '';
+  scene();
+}
+
+document.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => { sel = b.dataset.sel; render(); });
+document.getElementById('controlsToggle').onclick = document.getElementById('controlsHead').onclick = () => { controlsOpen = !controlsOpen; render(); };
+document.getElementById('controls').onclick = e => {
+  const item = e.target.closest('[data-control]');
+  if (item) { control = item.dataset.control; sel = 'control'; render(); }
+};
+legend();
+render();
+</script>
+</body>
+</html>

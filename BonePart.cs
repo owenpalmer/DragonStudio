@@ -345,6 +345,30 @@ internal sealed class PartRig
     private readonly Transform[] sources; // the dragon's own (null: it has none of that name)
     private readonly Transform[] others;  // their twins on the other side (null: a middle bone)
     private readonly RigBone[] rig;
+    private readonly SkinnedMeshRenderer skin;
+    private readonly Mesh shared;         // the shape's mesh (every part of the shape has it)
+    private readonly Vector3[] axes;      // each bone's direction (to its children, or on the way it came), in its space
+    private Mesh own;                     // this part's copy, its bind poses stretched, while its length isn't 1
+    private float length = 1;
+
+    /// <summary>Its joint farthest from its base at rest (a wing's tip, a leg's toe, a tail's end): where its handles'
+    /// tip goes, so they run along the part however it was cut and however it's posed.</summary>
+    public Transform Far { get; }
+
+    /// <summary>Longer or shorter along its own skeleton: each joint below the cut one sits this much farther from its
+    /// parent, and each bone's skin is stretched along the bone (its bind pose, as the bone editor does), so it grows
+    /// the way its bones run however they bend. (A scale on the part along one axis would shear it once they turn.)</summary>
+    public float Length
+    {
+        get => length;
+        set
+        {
+            if (value == length)
+                return;
+            length = value;
+            Restretch();
+        }
+    }
 
     /// <summary>Moves with the other side: each bone takes its original's twin's pose, mirrored across the dragon's
     /// middle. A walk's legs are half a step apart, so legs added in front step with the opposite back legs (a trot);
@@ -373,15 +397,81 @@ internal sealed class PartRig
         r.updateWhenOffscreen = true; // its bounds follow the animation (a few hundred vertices)
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.sharedMaterials = shape.Submeshes.Select(s => s < dragonMaterials.Length ? dragonMaterials[s] : dragonMaterials.LastOrDefault()).ToArray();
-        return new PartRig(copies, rig.Select(b => source(b.Name)).ToArray(), rig.Select(b => b.Other != null ? source(b.Other) : null).ToArray(), rig);
+        return new PartRig(copies, rig.Select(b => source(b.Name)).ToArray(), rig.Select(b => b.Other != null ? source(b.Other) : null).ToArray(), rig, r);
     }
 
-    private PartRig(Transform[] bones, Transform[] sources, Transform[] others, RigBone[] rig)
+    private PartRig(Transform[] bones, Transform[] sources, Transform[] others, RigBone[] rig, SkinnedMeshRenderer skin)
     {
         this.bones = bones;
         this.sources = sources;
         this.others = others;
         this.rig = rig;
+        this.skin = skin;
+        shared = skin.sharedMesh;
+        axes = new Vector3[rig.Length];
+        for (int i = 0; i < rig.Length; i++)
+        {
+            Vector3 sum = Vector3.zero;
+            for (int k = 0; k < rig.Length; k++)
+                if (rig[k].Parent == i)
+                    sum += rig[k].Pos;
+            if (sum.sqrMagnitude < 1e-12f) // a last bone: on along the way it came
+                sum = Quaternion.Inverse(rig[i].Rot) * rig[i].Pos;
+            axes[i] = sum.sqrMagnitude > 1e-12f ? sum.normalized : Vector3.up;
+        }
+        // Built at rest under the part's base (bones[0]'s parent): the farthest copy from there.
+        Transform root = bones.Length > 0 ? bones[0].parent : null;
+        float farthest = -1;
+        foreach (Transform b in bones)
+        {
+            float d = root != null ? root.InverseTransformPoint(b.position).sqrMagnitude : 0;
+            if (d > farthest)
+                (farthest, Far) = (d, b);
+        }
+    }
+
+    /// <summary>The bind poses for the length: each bone's stretched along its axis, about its joint (the skin's bone 0
+    /// is the part's own base, left as it is).</summary>
+    private void Restretch()
+    {
+        if (skin == null || shared == null)
+            return;
+        if (length == 1)
+        {
+            if (own != null)
+            {
+                skin.sharedMesh = shared;
+                Object.Destroy(own);
+                own = null;
+            }
+            return;
+        }
+        Matrix4x4[] bind = shared.bindposes;
+        if (bind.Length != rig.Length + 1)
+            return;
+        if (own == null)
+        {
+            own = Object.Instantiate(shared);
+            own.name = shared.name + " (stretched)";
+            skin.sharedMesh = own;
+        }
+        for (int i = 0; i < rig.Length; i++)
+        {
+            Matrix4x4 stretch = Matrix4x4.identity;
+            Vector3 a = axes[i];
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    stretch[r, c] = (r == c ? 1 : 0) + (length - 1) * a[r] * a[c];
+            bind[i + 1] = stretch * bind[i + 1];
+        }
+        own.bindposes = bind;
+    }
+
+    public void Dispose()
+    {
+        if (own != null)
+            Object.Destroy(own);
+        own = null;
     }
 
     /// <summary>The pose bone <paramref name="i"/>'s original would have under its parent if the dragon were
@@ -423,7 +513,7 @@ internal sealed class PartRig
             else
             {
                 bone.localRotation = rotation;
-                bone.localPosition = position;
+                bone.localPosition = position * length;
                 bone.localScale = scale;
             }
         }
