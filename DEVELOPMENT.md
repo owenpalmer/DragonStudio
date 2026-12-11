@@ -131,10 +131,14 @@ The mouse over the UI never reaches the dragon or the camera (nor does a press t
 ## The UI (`StudioUi.cs`)
 
 Laid out from `docs/mockups/studio-layout.html` (the wireframe the user picked, 2026-12-11). A **top bar** the width of
-the screen (the Settings window's base and frame, resized to the window's width in UI units): the title and species
-on the left; the modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`, `Paint`, `Play` in the code) in
-the middle, as in Spore's editors, the current one gold; **Show bones**, the **?** and, over the game, **Back to game**
-on the right. Under it, on the left, the mode's page; on the right, in Shape mode only, the shape library and the
+the screen: the title and species on the left; the modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`,
+`Paint`, `Play` in the code) in the middle, as in Spore's editors, the current one gold; **Show bones**, the **?** and,
+over the game, **Back to game** on the right. SodUi (`client-mods/SodUi`, a plugin of its own and a dependency) lays
+it out from one description (`BuildTopBar`): the Settings window's base and frame across the screen, each group
+fitted inside the frame by what its widgets visibly draw, nothing placed by hand. Its root is its own
+(`Ui.Root(StudioUi.BarName)`, in the studio's scene, on the studio's layer, panel depth 30: over the panels, under the
+help window); `Teardown` hides it. F12 shows SodUi's dev tools over it (outlines, what's under the mouse, the report;
+`Ui.DevToolsHaveMouse` keeps the camera off the panel). Under it, on the left, the mode's page; on the right, in Shape mode only, the shape library and the
 controls list; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
 dragon under it stays clickable). Everything is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
@@ -144,8 +148,8 @@ item cells and their highlight). The windows' scripts don't come along (they wan
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
 settled their own state.
 
-**Help**: the **?** on the top bar (the journal's help button, `BtnDWDragonsJournalHelp*` from its atlas, through
-a sprite of the customisation window's that uses it; lit on hover, pressed on press) opens a window over everything
+**Help**: the **?** on the top bar (SodUi's `HelpButton`: the journal's help button, lit on hover, pressed on press)
+opens a window over everything
 (its own panel, depth 40): the Settings window's base, frame and inset, the hotkeys popup's close button, and in two
 columns what each mouse move and key does (Camera, Shape: selecting, Shape: the handles; Shape: adding parts,
 Texture, Animations, Saving), the action in white, what it does in the panels' faint text, section titles in gold. ✕,
@@ -559,8 +563,8 @@ component plays on its own.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the UI (top bar, the left panel's pages, the right panel, the hint line, the help window), copies
-  of the game's widgets.
+- `StudioUi.cs`: the UI (top bar through SodUi, the left panel's pages, the right panel, the hint line, the help
+  window), copies of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
 - `PartGizmo.cs`: the selected part's handles (arrows and ball: their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file.

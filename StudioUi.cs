@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using SoDMods.SodUi;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -17,7 +18,8 @@ internal enum StudioMode
 }
 
 /// <summary>
-/// The studio's UI: a bar along the top (title, the modes Shape / Texture / Animations, Show bones, help, Back to game),
+/// The studio's UI: a bar along the top (title, the modes Shape / Texture / Animations, Show bones, help, Back to game;
+/// laid out by SodUi),
 /// a panel on the left with one page per mode (in Shape: what's selected, its values, options and actions), a panel on
 /// the right in Shape mode (the shapes to drag on, the list of controls) and a line of hints along the bottom for
 /// what's selected. It's made only of copies of the game's own widgets, taken from two windows' prefabs that load in the dev
@@ -50,9 +52,10 @@ internal sealed class StudioUi
 
     // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size. The
     // top bar is BarHeight high, the whole width. The left panel's origin is the screen's left middle plus
-    // (Margin + Width / 2, 0); it spans 314 (top) to -374. Pages draw inside the inset: x within ±158, y from 298 to
-    // -358. The right panel (Shape mode) is the same height, RightWidth wide, Margin from the right edge.
-    private const int Width = 352, Height = 688, Margin = 12, BarHeight = 64, RightWidth = 320;
+    // (Margin + Width / 2, 0); it spans Top (6 under the bar) to 10 above the screen's bottom. Pages draw inside the
+    // inset: x within ±158, y from InsetTop to InsetBottom. The right panel (Shape mode) is the same height, RightWidth wide, Margin from the right edge.
+    private const int Width = 352, Margin = 12, BarHeight = 89, RightWidth = 320;
+    private const int Height = 768 - BarHeight - 6 - 10; // the panels: under the bar, 10 off the bottom
     private const float Top = 384 - BarHeight - 6, InsetTop = Top - 16, InsetBottom = Top - Height + 16;
 
     private static readonly Color Gold = new(1f, 0.83f, 0.3f), Faint = new(0.75f, 0.78f, 0.72f);
@@ -60,7 +63,6 @@ internal sealed class StudioUi
     private GameObject custom, options; // the loaded prefabs: only copied from
     private GameObject root, holder;
     private readonly Dictionary<StudioMode, GameObject> pages = new();
-    private readonly Dictionary<StudioMode, KAButton> modeButtons = new();
     private readonly Queue<Action> pending = new();
     private int layer;
 
@@ -181,14 +183,10 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ help: a ? button and its window
 
-    // The journal's help button (its atlas, through a sprite of the customization window's that uses it).
-    private const string HelpSpritePath = "UiCategoryMenu/Anchor-Center/Panel (Non-Clipped)/HScrollBar/ArrowLeft/Background";
-    private const string HelpUp = "BtnDWDragonsJournalHelpUp", HelpLit = "BtnDWDragonsJournalHelpHighlight", HelpDown = "BtnDWDragonsJournalHelpDown";
     private const int HelpW = 1040, HelpH = 700, HelpRow = 22, HelpHeaderRow = 32;
     private const float HelpKeyWidth = 220, HelpTextWidth = 250, HelpColumnGap = 40;
 
     private GameObject helpWindow;
-    private UISprite helpButton;
 
     /// <summary>The help window is open (the editors leave the keys alone then).</summary>
     public bool HelpOpen => helpWindow != null && helpWindow.activeSelf;
@@ -333,62 +331,27 @@ internal sealed class StudioUi
         _ => mode.ToString(),
     };
 
-    private UISprite barBase, barFrame;
-    private BoxCollider barBlock;
-    private int barWidth;
-    private KAToggleButton showBonesToggle;
+    /// <summary>SodUi's name for the top bar (<see cref="Ui.Show"/>): its own root, in the studio's scene.</summary>
+    public const string BarName = "dragon-studio-bar";
 
     /// <summary>The bar along the top, the screen's width: the title and species on the left; the modes in the middle,
     /// as in Spore's editors (the current one in gold); Show bones, the ? (the journal's help button) and, over the game,
-    /// Back to game on the right. On the Settings window's dark base in its metal frame, like the panels.</summary>
+    /// Back to game on the right. SodUi lays it out (the Settings window's base and frame, the groups fitted inside the
+    /// frame by what they draw), on the studio's layer, over the panels (20) and under the help window (40).</summary>
     private void BuildTopBar(StudioMode[] modes)
     {
-        Transform top = Anchored("Anchor-Top", UIAnchor.Side.Top).transform;
-        const float y = -BarHeight / 2f;
-        barBase = Sprite(options, BasePath, top, "BarBase", 0, y, 1200, BarHeight, -30);
-        barFrame = Sprite(options, FramePath, top, "BarFrame", 0, y + 3, 1200 - 14, BarHeight - 8, -29);
-        barBlock = barBase.gameObject.AddComponent<BoxCollider>(); // clicks on it stay off the dragon
-        FitBar();
-        const int w = 132, gap = 8;
-        for (int i = 0; i < modes.Length; i++)
-        {
-            StudioMode mode = modes[i];
-            modeButtons[mode] = Button(top, "Mode" + mode, (i - (modes.Length - 1) / 2f) * (w + gap), y, w, 42,
-                Title(mode), 21, () => SetMode(mode), scale: 0.8f);
-        }
-
-        Transform left = Anchored("Anchor-TopLeft", UIAnchor.Side.TopLeft).transform;
-        HelpLabel(left, "Title", Margin + 16, -20, 320, 21, "Dragon Studio", Color.white, height: 24);
-        HelpLabel(left, "Species", Margin + 16, -39, 320, 14, DevScene.SpeciesTitle, Faint, height: 16);
-
-        Transform right = Anchored("Anchor-TopRight", UIAnchor.Side.TopRight).transform;
-        float x = -Margin - 4;
-        if (GameSession.Active)
-        {
-            Button(right, "BackToGame", x - 76, y, 152, 42, "Back to game", 19, DevScene.RequestClose, scale: 0.8f);
-            x -= 164;
-        }
-        helpButton = Sprite(custom, HelpSpritePath, right, "HelpButton", x - 26, y, 54, 47, 10);
-        helpButton.spriteName = HelpUp;
-        helpButton.gameObject.AddComponent<BoxCollider>().size = new Vector3(54, 47, 1);
-        UIEventListener events = UIEventListener.Get(helpButton.gameObject);
-        events.onHover += (_, over) => helpButton.spriteName = over ? HelpLit : HelpUp;
-        events.onPress += (_, down) => helpButton.spriteName = down ? HelpDown : HelpLit;
-        OnClick(helpButton.gameObject, () => SetHelp(!HelpOpen));
-        x -= 64;
-        showBonesToggle = Toggle(right, "ShowBones", x - 88, y, 176, 42, "Show bones", ShowBones, on => ShowBones = on);
-    }
-
-    /// <summary>The bar's sprites as wide as the screen (in UI units: 768 high, so the width follows the window's shape).</summary>
-    private void FitBar()
-    {
-        int width = Mathf.CeilToInt(Screen.width / Unit) + 4;
-        if (width == barWidth || barBase == null)
-            return;
-        barWidth = width;
-        barBase.width = width;
-        barFrame.width = width - 14;
-        barBlock.size = new Vector3(width, BarHeight, 1);
+        // Its sizes as the user set them with knobs (2026-12-11).
+        Ui.Show(BarName, Ui.Bar(height: BarHeight,
+                left: Ui.Stack(
+                    Ui.Label("Dragon Studio", 26, Color.white),
+                    Ui.Label(DevScene.SpeciesTitle, 15, Faint)).Gap(5),
+                center: Ui.Row(modes.Select(m => (Node)Ui.Button(Title(m), () => SetMode(m)).Lit(() => Mode == m)).ToArray())
+                          .SameWidth().Gap(9),
+                right: Ui.Row(
+                    Ui.Toggle("Show bones", () => ShowBones, on => ShowBones = on),
+                    Ui.HelpButton(() => SetHelp(!HelpOpen)),
+                    GameSession.Active ? Ui.Button("Back to game", DevScene.RequestClose) : null).Gap(21))
+            .Margin(9).Gap(80), Edge.Top, depth: 30, layer: layer);
     }
 
     // ------------------------------------------------------------------ the right panel (Shape): shapes and controls
@@ -483,8 +446,6 @@ internal sealed class StudioUi
             page.Value.SetActive(page.Key == mode);
         if (rightBar != null)
             rightBar.SetActive(mode == StudioMode.Shape);
-        foreach (var b in modeButtons)
-            Highlight(b.Value, b.Key == mode);
     }
 
     // A button's sprites' own colours, for Highlight.
@@ -507,15 +468,15 @@ internal sealed class StudioUi
     {
         if (root == null)
             return;
-        GameObject hovered = UICamera.hoveredObject;
-        bool over = hovered != null && hovered.transform.IsChildOf(root.transform);
+        GameObject hovered = UICamera.hoveredObject, bar = Ui.Root(BarName);
+        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || bar != null && hovered.transform.IsChildOf(bar.transform)) ||
+                    Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
         bool down = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2);
         bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
         if (down)
             pressStartedHere = over;
         HasMouse = held ? pressStartedHere : over;
         sliding = held && pressStartedHere;
-        FitBar();
 
         while (pending.Count > 0)
         {
@@ -542,8 +503,6 @@ internal sealed class StudioUi
         }
         RefreshMaker();
         RefreshHint();
-        if (showBonesToggle != null && showBonesToggle.IsChecked() != ShowBones)
-            showBonesToggle.SetChecked(ShowBones);
         FileDialog.Tick();
         if (Mode == StudioMode.Paint)
             TickPaint();

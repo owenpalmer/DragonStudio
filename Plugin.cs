@@ -15,6 +15,7 @@ namespace SoDMods.DragonStudio;
 /// it works, PLAN.md for the plan.
 /// </summary>
 [BepInPlugin(Guid, Name, Version)]
+[BepInDependency("sodmods.sodui")] // SodUi lays out the top bar
 public class Plugin : BaseUnityPlugin
 {
     public const string Guid = "sodmods.dragonstudio", Name = "Dragon Studio", Version = "0.1.0";
