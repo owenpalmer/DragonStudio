@@ -172,12 +172,12 @@ One plugin, three layers.
    view); the Shape page became sections like Paint's (Selected, Controls, View), the Controls section listing every
    control (tick: on / off; click: select; the player's own can be deleted, the mod's only turned off).
    Next: the set the user picks, limits per control.
+2d. **Region controls**: spine length, eye position, horn length, teeth, nostrils, as added bones (weights over
+   vertices the user selects, see 3) or shape keys. Species by species.
 2e. **Parts** (started 2026-12-10, `Parts.cs`): Shape's second tab, for things added on (eventually tails, legs,
    wings, spikes). First: a cube, dragged from the sidebar onto the dragon, sitting on the skin along its normal,
    attached to the bone under it; move, size, remove; saved per species. Next: mirrored parts, rotating about the
    normal, real shapes.
-2d. **Region controls**: spine length, eye position, horn length, teeth, nostrils, as added bones (weights over
-   vertices the user selects, see 3) or shape keys. Species by species.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.
