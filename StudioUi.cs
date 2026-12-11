@@ -356,9 +356,9 @@ internal sealed class StudioUi
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
         AddScrollBar(page);
 
-        AddSection(content.transform, "Colours", 198, BuildColours);
+        AddSection(content.transform, "Colours", 226, BuildColours);
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(content.transform, m.ToString(), 150, s => BuildMap(s, m));
+            AddSection(content.transform, m.ToString(), 156, s => BuildMap(s, m));
         LayoutSections();
         scroll.ResetPosition();
     }
@@ -478,13 +478,21 @@ internal sealed class StudioUi
         colours.localScale = Vector3.one * 0.72f;
         GameObject picker = Copy(custom, PickerPath, colours, "Palette", 0, 0);
         palette = picker.transform.Find("Background").GetComponent<UITexture>();
+        // Its frame (and the strip the slots stand on) taller at the bottom: the round slot buttons overhang it there.
+        foreach (string part in new[] { "BkgInfoTooltip", "BkgBasePreviewBuy" })
+        {
+            UIWidget w = picker.transform.Find(part).GetComponent<UIWidget>();
+            Vector3 at = w.transform.localPosition;
+            w.height += 32;
+            w.transform.localPosition = at - new Vector3(0, 16, 0);
+        }
         UIEventListener.Get(picker).onPress += (_, down) => picking = down;
         marker = Copy(custom, MarkerPath, colours, "Marker", 0, 20).transform;
         Transform slotRow = Child(colours, "Slots").transform;
         for (int i = 0; i < 3; i++)
         {
             int s = i;
-            GameObject b = Copy(custom, SlotsPath + SlotButtons[i], slotRow, Painter.Slots[i], (i - 1) * 84, -110); // centred: no Reset
+            GameObject b = Copy(custom, SlotsPath + SlotButtons[i], slotRow, Painter.Slots[i], (i - 1) * 84, -118); // centred: no Reset
             slotButtons[i] = b.GetComponent<KAToggleButton>();
             slotButtons[i]._Grouped = true;
             swatches[i] = b.transform.Find("Background").GetComponent<UIWidget>();
@@ -509,14 +517,14 @@ internal sealed class StudioUi
     {
         Transform body = s.Body;
         s.Map = m;
-        s.Thumb = Thumb(body, "Thumb", -98, -46);
-        Button(body, "Change", 40, -25, 170, 38, "Change…", 19, () => Change(s, m));
-        s.Original = Button(body, "Original", 40, -67, 170, 38, "Use default", 19, () =>
+        s.Thumb = Thumb(body, "Thumb", -98, -48);
+        Button(body, "Change", 40, -22, 170, 38, "Change…", 19, () => Change(s, m)); // the ovals' rims stand out past
+        s.Original = Button(body, "Original", 40, -74, 170, 38, "Use default", 19, () => // their height: 52 apart
         {
             DevScene.Painter?.Restore(m);
             s.Note = null;
         });
-        s.Path = Label(body, "Path", 0, -118, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
+        s.Path = Label(body, "Path", 0, -128, ScrollWidth - 12, 48, 14, "", Faint); // wrapped by hand, at its slashes
     }
 
     /// <summary>Picks an image file for a map in the system's file chooser (starting in the Textures folder).</summary>
