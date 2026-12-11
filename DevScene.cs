@@ -32,6 +32,8 @@ internal static class DevScene
 
     public static SanctuaryPet Pet { get; private set; }
     public static BoneEditor Editor { get; private set; }
+    public static StudioUi Ui { get; private set; }
+    public static Painter Painter { get; private set; }
     private static Camera camera;
     private static Transform ground;
 
@@ -64,6 +66,8 @@ internal static class DevScene
         Cursor.visible = true;
         Hooks.Set(Tick, OnGui, OnPostRender);
         Host.StartCoroutine(LoadDragon(root.transform));
+        Ui = new StudioUi();
+        Host.StartCoroutine(Ui.Load()); // its objects are a root of this scene too
         return "dev scene built";
     }
 
@@ -80,6 +84,9 @@ internal static class DevScene
         Pet = null;
         Editor?.Dispose();
         Editor = null;
+        Painter?.Dispose();
+        Painter = null;
+        Ui = null;
     }
 
     // ------------------------------------------------------------------ per frame
@@ -93,7 +100,17 @@ internal static class DevScene
         {
             if (camera == null)
                 return;
+            Ui?.Tick();
+            bool uiHasMouse = Ui != null && Ui.HasMouse;
+            if (Editor != null)
+            {
+                Editor.Active = Ui == null || Ui.Mode == StudioMode.Shape;
+                Editor.ShowBones = Ui == null || Ui.ShowBones;
+                Editor.MouseBlocked = uiHasMouse;
+            }
             Editor?.Tick(camera);
+            Painter?.Tick();
+            PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
                 ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
             if (Input.GetKeyDown(KeyCode.F))
@@ -102,7 +119,8 @@ internal static class DevScene
                 Play(Pet, ClipIndex + 1);
             if (Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
-            UpdateCamera(leftDragOrbits: Editor == null || !Editor.OwnsLeftButton, wheelZooms: Editor == null || !Editor.OwnsWheel);
+            UpdateCamera(mouse: !uiHasMouse, leftDragOrbits: Editor == null || !Editor.Active || !Editor.OwnsLeftButton,
+                wheelZooms: Editor == null || !Editor.Active || !Editor.OwnsWheel);
         }
         catch (Exception e)
         {
@@ -115,6 +133,7 @@ internal static class DevScene
         try
         {
             Editor?.OnGui(camera);
+            HelpLine();
         }
         catch (Exception e)
         {
@@ -133,6 +152,28 @@ internal static class DevScene
         {
             Report(e);
         }
+    }
+
+    private static GUIStyle helpStyle;
+
+    /// <summary>What the mouse and keys do in the current mode, along the bottom of the screen.</summary>
+    private static void HelpLine()
+    {
+        if (Event.current.type != EventType.Repaint)
+            return;
+        float px = Screen.height / 600f;
+        helpStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
+        helpStyle.fontSize = Mathf.RoundToInt(11 * px);
+        string help = (Ui?.Mode ?? StudioMode.Shape) switch
+        {
+            StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag along a bone: length" +
+                                "  ·  scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all  ·  M: mirror  ·  ",
+            StudioMode.Paint => "",
+            _ => "Space / Backspace: next / previous animation  ·  ",
+        };
+        help += "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
+        float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
+        GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);
     }
 
     /// <summary>Logs an exception from the per-frame code once (not every frame).</summary>
@@ -273,6 +314,7 @@ internal static class DevScene
         Present(pet, root);
         Pet = pet;
         Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
+        Painter = new Painter(pet, Species);
         Timeline.Mark("Nadder animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
                            $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());
@@ -295,10 +337,10 @@ internal static class DevScene
             behaviour.enabled = false;
         Clips = pet.animation.Cast<AnimationState>().Select(s => s.name).OrderBy(n => n).ToList();
         // The species' idle (_AnimNameIdle) is a sit for the Nadder; a designer wants to see it standing.
-        int idle = Clips.IndexOf(StandingIdle);
-        if (idle < 0)
-            idle = Math.Max(0, Clips.IndexOf(pet._AnimNameIdle));
-        Play(pet, idle);
+        idleIndex = Clips.IndexOf(StandingIdle);
+        if (idleIndex < 0)
+            idleIndex = Math.Max(0, Clips.IndexOf(pet._AnimNameIdle));
+        Play(pet, idleIndex);
     }
 
     // ------------------------------------------------------------------ animation
@@ -307,6 +349,28 @@ internal static class DevScene
     public static List<string> Clips { get; private set; } = new();
     public static int ClipIndex { get; private set; }
     public static string Clip => ClipIndex < Clips.Count ? Clips[ClipIndex] : "";
+    private static int idleIndex;
+
+    /// <summary>Off: a clip plays once, then the dragon goes back to its idle.</summary>
+    public static bool Loop { get; private set; } = true;
+
+    public static void SetLoop(bool loop)
+    {
+        Loop = loop;
+        if (Pet != null && Clips.Count > 0)
+            Pet.animation[Clip].wrapMode = WrapFor(ClipIndex);
+    }
+
+    private static WrapMode WrapFor(int index) => Loop || index == idleIndex ? UnityEngine.WrapMode.Loop : UnityEngine.WrapMode.ClampForever;
+
+    private static void PlayOnce()
+    {
+        if (Loop || Pet == null || Clips.Count == 0 || ClipIndex == idleIndex)
+            return;
+        AnimationState state = Pet.animation[Clip];
+        if (state != null && state.normalizedTime >= 1)
+            Play(Pet, idleIndex);
+    }
 
     public static void Play(SanctuaryPet pet, int index)
     {
@@ -314,7 +378,8 @@ internal static class DevScene
             return;
         ClipIndex = (index % Clips.Count + Clips.Count) % Clips.Count;
         AnimationState state = pet.animation[Clip];
-        state.wrapMode = WrapMode.Loop;
+        state.wrapMode = WrapFor(ClipIndex);
+        state.time = 0; // from the start, also when it's already playing
         // StopAll: SanctuaryPet.ApplyAnimation puts the flight clips on layer 1, which a plain cross-fade leaves playing.
         pet.animation.CrossFade(Clip, 0.2f, PlayMode.StopAll);
         Plugin.Log.LogInfo($"dev scene: playing {Clip} ({ClipIndex + 1}/{Clips.Count})");
@@ -347,22 +412,22 @@ internal static class DevScene
 
     /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the
     /// wheel zooms. F frames the dragon; Space / Backspace: next / previous animation.</summary>
-    private static void UpdateCamera(bool leftDragOrbits, bool wheelZooms)
+    private static void UpdateCamera(bool mouse, bool leftDragOrbits, bool wheelZooms)
     {
-        Vector3 mouse = Input.mousePosition, delta = mouse - lastMouse;
-        lastMouse = mouse;
-        if ((leftDragOrbits && Input.GetMouseButton(0)) || Input.GetMouseButton(1))
+        Vector3 at = Input.mousePosition, delta = at - lastMouse;
+        lastMouse = at;
+        if (mouse && ((leftDragOrbits && Input.GetMouseButton(0)) || Input.GetMouseButton(1)))
         {
             yaw += delta.x * 0.3f;
             pitch = Mathf.Clamp(pitch - delta.y * 0.3f, -15, 85);
         }
-        if (Input.GetMouseButton(2))
+        if (mouse && Input.GetMouseButton(2))
         {
             float speed = distance * 0.0016f;
             pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
         }
         float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0 && wheelZooms)
+        if (wheel != 0 && mouse && wheelZooms)
             distance = Mathf.Clamp(distance * Mathf.Pow(0.88f, wheel), 1, 80);
         PlaceCamera(camera);
     }

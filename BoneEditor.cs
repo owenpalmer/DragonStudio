@@ -75,13 +75,14 @@ internal sealed class BoneEditor : IDisposable
     private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
     private readonly string species, designPath;
     private float pose, poseTarget; // 0: the animation, 1: the default pose
-    private Segment hover, drag;
+    private Segment hover, drag, selected;
     private bool mirror = true;     // a change to one side goes to the other too
+    private bool active = true;
     private bool hoverDragon, pressed, pressOnNothing;
     private float dragStartLength, dragReach;
     private Vector2 dragStart, dragAxis, pressAt;
     private Material lineMaterial;
-    private GUIStyle labelStyle, helpStyle;
+    private GUIStyle labelStyle;
 
     // The legs' skin, for keeping the feet on the ground (see GroundShift): vertices weighted mostly to a leg bone,
     // with their weights pointing into footBones (indices into skinBones; footMatrices: their skinning matrices).
@@ -111,6 +112,61 @@ internal sealed class BoneEditor : IDisposable
 
     /// <summary>The mouse is on a bone, so the wheel sets its radius instead of zooming.</summary>
     public bool OwnsWheel => (drag ?? hover) != null;
+
+    /// <summary>Shape mode: the bones are drawn and editable, and the dragon takes its default pose under the mouse.
+    /// Off (the other modes): nothing is drawn and the animation plays; the design still applies.</summary>
+    public bool Active
+    {
+        get => active;
+        set
+        {
+            if (active == value)
+                return;
+            active = value;
+            if (!value)
+            {
+                hover = drag = null;
+                pressed = hoverDragon = false;
+                poseTarget = 0;
+            }
+        }
+    }
+
+    /// <summary>Bones drawn and pickable (Shape mode's "Show bones"); hidden, the default pose still follows the mouse.</summary>
+    public bool ShowBones { get; set; } = true;
+
+    /// <summary>The mouse is on the sidebar: it neither picks bones nor poses the dragon.</summary>
+    public bool MouseBlocked { get; set; }
+
+    /// <summary>A change to one side goes to the other too (M).</summary>
+    public bool Mirror
+    {
+        get => mirror;
+        set => mirror = value;
+    }
+
+    // The selected bone (the last one clicked or dragged), for the sidebar.
+    public bool HasSelection => selected != null;
+    public string SelectedLabel => selected?.Label ?? "";
+    public float SelectedLength => selected?.Length ?? 1;
+    public float SelectedRadius => selected?.Radius ?? 1;
+    public bool SelectedHasTwin => selected?.Mirror != null;
+
+    public void ResetSelected()
+    {
+        if (selected == null)
+            return;
+        foreach (Segment s in Mirrored(selected))
+            s.Length = s.Radius = 1;
+        Save();
+    }
+
+    public void ResetAll()
+    {
+        foreach (Segment s in segments)
+            s.Length = s.Radius = 1;
+        Save();
+    }
 
     public BoneEditor(SanctuaryPet pet, Transform prefab, string species)
     {
@@ -432,7 +488,8 @@ internal sealed class BoneEditor : IDisposable
         pose = Mathf.MoveTowards(pose, poseTarget, Time.unscaledDeltaTime / BlendSeconds);
         ApplyPose();
         Project(camera);
-        HandleMouse(camera);
+        if (active)
+            HandleMouse(camera);
     }
 
     /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → lengths. With a
@@ -556,13 +613,13 @@ internal sealed class BoneEditor : IDisposable
 
         if (drag == null)
         {
-            hover = PickBone(mouse);
-            hoverDragon = hover == null && !anyButton && HitDragon(camera, mouse);
+            hover = MouseBlocked || !ShowBones ? null : PickBone(mouse);
+            hoverDragon = !MouseBlocked && hover == null && !anyButton && HitDragon(camera, mouse);
             if (!anyButton && (hover != null || hoverDragon))
                 poseTarget = 1; // hovering the dragon: its default pose
         }
 
-        if (Input.GetMouseButtonDown(0))
+        if (Input.GetMouseButtonDown(0) && !MouseBlocked)
         {
             pressed = true;
             pressAt = mouse;
@@ -590,16 +647,20 @@ internal sealed class BoneEditor : IDisposable
         {
             if (drag != null)
             {
+                selected = drag; // clicked or dragged: the sidebar shows it
                 drag = null;
                 Save();
             }
             else if (pressed && pressOnNothing && (mouse - pressAt).magnitude < 5 * Px)
+            {
                 poseTarget = 0; // a click on empty space: back to the animation
+                selected = null;
+            }
             pressed = false;
         }
 
         float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0 && (drag ?? hover) is { } turned)
+        if (wheel != 0 && !MouseBlocked && (drag ?? hover) is { } turned)
         {
             float r = Mathf.Clamp(turned.Radius * Mathf.Pow(RadiusPerNotch, wheel), MinFactor, MaxFactor);
             foreach (Segment s in Mirrored(turned))
@@ -610,12 +671,8 @@ internal sealed class BoneEditor : IDisposable
         if (Input.GetKeyDown(KeyCode.R))
         {
             if (ctrl)
-            {
-                foreach (Segment s in segments)
-                    s.Length = s.Radius = 1;
-                Save();
-            }
-            else if ((drag ?? hover) is { } lit)
+                ResetAll();
+            else if ((drag ?? hover ?? selected) is { } lit)
             {
                 foreach (Segment s in Mirrored(lit))
                     s.Length = s.Radius = 1;
@@ -723,9 +780,11 @@ internal sealed class BoneEditor : IDisposable
             lineMaterial.SetInt("_ZWrite", 0);
             lineMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
         }
+        if (!active || !ShowBones)
+            return;
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
-        Segment lit = drag ?? hover, twin = lit != null && mirror ? lit.Mirror : null;
+        Segment lit = drag ?? hover ?? selected, twin = lit != null && mirror ? lit.Mirror : null;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
@@ -838,13 +897,11 @@ internal sealed class BoneEditor : IDisposable
 
     public void OnGui(Camera camera)
     {
-        if (Event.current.type != EventType.Repaint)
+        if (Event.current.type != EventType.Repaint || !active || !ShowBones)
             return;
         float px = Px;
         labelStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleLeft, richText = true };
-        helpStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
         labelStyle.fontSize = Mathf.RoundToInt(13 * px);
-        helpStyle.fontSize = Mathf.RoundToInt(11 * px);
 
         if ((drag ?? hover) is { } s && Visible(s))
         {
@@ -858,13 +915,6 @@ internal sealed class BoneEditor : IDisposable
             float x = mid.x + 40 * px, y = Screen.height - mid.y - 56 * px;
             GUI.Box(new Rect(Mathf.Min(x, Screen.width - size.x - 12 * px), Mathf.Max(y, 4), size.x + 8 * px, size.y + 4 * px), text, labelStyle);
         }
-
-        string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag along a bone: length" +
-                      "  ·  scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all" +
-                      $"  ·  M: mirror left / right ({(mirror ? "<b>on</b>" : "off")})  ·  right drag: orbit  ·  wheel: zoom" +
-                      "  ·  F: frame  ·  Space: next animation";
-        float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
-        GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);
     }
 
     // ------------------------------------------------------------------ the design file

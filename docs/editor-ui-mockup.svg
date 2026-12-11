@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="900" viewBox="0 0 1320 900" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3039"/><stop offset="1" stop-color="#3a414c"/></linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8e949c"/><stop offset="1" stop-color="#b2b6bc"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c3234"/><stop offset="1" stop-color="#1d2224"/></linearGradient>
+    <linearGradient id="brown" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b4526"/><stop offset="1" stop-color="#3f2814"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a8822f"/><stop offset="1" stop-color="#e2bd5a"/></linearGradient>
+    <linearGradient id="rainbow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff1a1a"/><stop offset="0.17" stop-color="#ffe21a"/><stop offset="0.33" stop-color="#2bd42b"/>
+      <stop offset="0.5" stop-color="#22d6e0"/><stop offset="0.67" stop-color="#2440ff"/><stop offset="0.83" stop-color="#d81ee0"/><stop offset="1" stop-color="#ff1a4a"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.85"/></linearGradient>
+    <symbol id="dragon" viewBox="0 0 420 220">
+      <path d="M48,92 Q64,70 96,74 Q132,66 160,86 Q196,94 236,100 Q276,104 316,112 Q356,110 410,104 L410,112 Q356,122 316,130 Q290,144 276,148 L268,186 L274,214 L246,218 L232,216 L252,204 L248,186 L256,150 Q226,140 200,130 Q166,122 140,118 Q118,124 92,130 Q64,130 50,114 Z" fill="#2f5f72"/>
+      <path d="M196,100 L240,52 L300,22 L352,10 L410,2 L352,44 L316,72 L270,102 Z" fill="#3d6d80" opacity="0.85"/>
+      <path d="M100,72 L110,40 M106,70 L130,44 M112,74 L142,56" stroke="#e6cf7a" stroke-width="3"/>
+      <circle cx="78" cy="94" r="3" fill="#ffd34d"/>
+    </symbol>
+    <g id="tabs-shape">
+      <rect x="0" y="0" width="86" height="28" rx="4" fill="#e9dfc4" stroke="#1b2224" stroke-width="2"/><text x="43" y="19" text-anchor="middle" font-size="14" fill="#2a2a2a" font-weight="bold">Shape</text>
+      <rect x="90" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="133" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Paint</text>
+      <rect x="180" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="223" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Play</text>
+    </g>
+    <g id="tabs-paint">
+      <rect x="0" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="43" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Shape</text>
+      <rect x="90" y="0" width="86" height="28" rx="4" fill="#e9dfc4" stroke="#1b2224" stroke-width="2"/><text x="133" y="19" text-anchor="middle" font-size="14" fill="#2a2a2a" font-weight="bold">Paint</text>
+      <rect x="180" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="223" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Play</text>
+    </g>
+    <g id="tabs-play">
+      <rect x="0" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="43" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Shape</text>
+      <rect x="90" y="0" width="86" height="28" rx="4" fill="#465659" stroke="#1b2224" stroke-width="2"/><text x="133" y="19" text-anchor="middle" font-size="14" fill="#e8e8e8">Paint</text>
+      <rect x="180" y="0" width="86" height="28" rx="4" fill="#e9dfc4" stroke="#1b2224" stroke-width="2"/><text x="223" y="19" text-anchor="middle" font-size="14" fill="#2a2a2a" font-weight="bold">Play</text>
+    </g>
+  </defs>
+
+  <rect width="1320" height="900" fill="#14181c"/>
+  <text x="24" y="34" fill="#fff" font-size="20" font-weight="bold">DragonStudio editor (mockup): three modes, like Spore's Build / Paint / Test Drive</text>
+  <text x="24" y="56" fill="#9aa6b5" font-size="13">Every panel, tab, slider, button and swatch is a copy of the game's own widgets (dragon customisation and Settings windows).</text>
+
+  <!-- ============ SHAPE ============ -->
+  <g transform="translate(24,76)">
+    <text x="0" y="0" fill="#ffd34d" font-size="15" font-weight="bold">1  Shape: bones shown, default pose under the mouse</text>
+    <g transform="translate(0,10)">
+      <rect width="640" height="400" fill="url(#sky)"/><rect y="170" width="640" height="230" fill="url(#ground)"/>
+      <use href="#dragon" x="230" y="110" width="400" height="210"/>
+      <g transform="translate(220,0)">
+        <g stroke="#fff" stroke-width="1.5" fill="#fff" fill-opacity="0.45">
+          <path d="M262,234 L240,228 L210,222 L240,232 Z"/><path d="M210,222 L180,214 L150,206 L178,220 Z"/>
+          <path d="M150,206 L126,200 L94,196 L124,206 Z"/><path d="M262,234 L300,236 L350,236 L300,242 Z"/>
+          <path d="M262,234 L258,262 L252,300 L264,262 Z"/><path d="M262,234 L300,200 L372,124 L304,206 Z"/>
+        </g>
+        <path d="M94,196 L74,190 L52,196 L74,200 Z" fill="#ffd34d" stroke="#1b2224" stroke-width="1.5"/>
+        <g fill="#ffd34d" stroke="#1b2224" stroke-width="1"><path d="M40,199 L50,193 L50,205 Z"/><path d="M28,199 L38,193 L38,205 Z" transform="rotate(180 33 199)"/><path d="M74,182 L68,174 L80,174 Z"/><path d="M74,208 L68,216 L80,216 Z"/></g>
+        <rect x="74" y="150" width="150" height="22" rx="3" fill="#151a1c" stroke="#7a7f76"/><text x="82" y="166" fill="#ffd34d" font-size="12" font-weight="bold">Head_J  length ×1.2</text>
+      </g>
+      <use href="#tabs-shape" x="10" y="8"/>
+      <!-- sidebar -->
+      <g transform="translate(-420,0)">
+        <rect x="430" y="44" width="266" height="304" rx="8" fill="url(#metal)" stroke="#8a8f86" stroke-width="3"/>
+        <text x="563" y="72" text-anchor="middle" fill="#f0ead8" font-size="15" font-weight="bold">Neck_J &gt; Head_J</text>
+        <text x="446" y="102" fill="#f0ead8" font-size="13">Length</text>
+        <rect x="446" y="110" width="180" height="8" rx="4" fill="#111"/><rect x="446" y="110" width="108" height="8" rx="4" fill="url(#gold)"/><circle cx="554" cy="114" r="8" fill="#d8b04e" stroke="#4a3510" stroke-width="2"/>
+        <text x="638" y="118" fill="#f0ead8" font-size="11">×1.20</text>
+        <text x="446" y="146" fill="#f0ead8" font-size="13">Radius</text>
+        <rect x="446" y="154" width="180" height="8" rx="4" fill="#111"/><rect x="446" y="154" width="80" height="8" rx="4" fill="url(#gold)"/><circle cx="526" cy="158" r="8" fill="#d8b04e" stroke="#4a3510" stroke-width="2"/>
+        <text x="638" y="162" fill="#f0ead8" font-size="11">×0.90</text>
+        <circle cx="456" cy="194" r="9" fill="#27410e" stroke="#c8e08a" stroke-width="2"/><path d="M451,194 L455,198 L462,189" stroke="#c8e08a" stroke-width="2.5" fill="none"/>
+        <text x="472" y="199" fill="#f0ead8" font-size="13">Mirror left / right</text>
+        <circle cx="456" cy="222" r="9" fill="#1d2224" stroke="#8a8f86" stroke-width="2"/>
+        <text x="472" y="227" fill="#f0ead8" font-size="13">Show bones</text>
+        <rect x="446" y="252" width="114" height="30" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="503" y="272" text-anchor="middle" fill="#f3e6c8" font-size="12">Reset bone</text>
+        <rect x="570" y="252" width="114" height="30" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="627" y="272" text-anchor="middle" fill="#f3e6c8" font-size="12">Reset all</text>
+        <text x="563" y="312" text-anchor="middle" fill="#9fb0b6" font-size="10.5">Click a bone to pick it here;</text>
+        <text x="563" y="326" text-anchor="middle" fill="#9fb0b6" font-size="10.5">drag it for length, scroll for radius</text>
+      </g>
+      <rect y="372" width="640" height="28" fill="#0e1214" opacity="0.85"/><text x="320" y="391" text-anchor="middle" fill="#d6dde2" font-size="11.5">hover the dragon: default pose · click empty space: idle · right drag: orbit · wheel: zoom</text>
+    </g>
+  </g>
+
+  <!-- ============ PAINT ============ -->
+  <g transform="translate(676,76)">
+    <text x="0" y="0" fill="#ffd34d" font-size="15" font-weight="bold">2  Paint: bones hidden, the dragon idles</text>
+    <g transform="translate(0,10)">
+      <rect width="640" height="400" fill="url(#sky)"/><rect y="170" width="640" height="230" fill="url(#ground)"/>
+      <use href="#dragon" x="272" y="110" width="360" height="190"/>
+      <use href="#tabs-paint" x="8" y="8"/>
+      <!-- sidebar -->
+      <g transform="translate(-358,0)">
+        <rect x="366" y="44" width="266" height="322" rx="8" fill="url(#metal)" stroke="#8a8f86" stroke-width="3"/>
+        <text x="499" y="66" text-anchor="middle" fill="#f0ead8" font-size="13" font-weight="bold">Skin · Pattern · Details</text>
+        <g font-size="11" fill="#f0ead8" text-anchor="middle">
+          <circle cx="414" cy="94" r="16" fill="#2f81a0" stroke="#e8e8e8" stroke-width="3"/><text x="414" y="124">Skin</text>
+          <rect x="483" y="78" width="32" height="32" rx="16" fill="#555"/><circle cx="499" cy="94" r="16" fill="#c0392b" opacity="0.9"/><path d="M486,90 Q494,84 499,92 T512,98" stroke="#ff9a2a" stroke-width="3" fill="none"/><text x="499" y="124">Pattern</text>
+          <circle cx="584" cy="94" r="16" fill="#ffe088" stroke="#8a8f86" stroke-width="2"/><text x="584" y="124">Details</text>
+        </g>
+        <rect x="440" y="130" width="42" height="18" rx="7" fill="#e9dfc4"/><text x="461" y="143" text-anchor="middle" fill="#2a2a2a" font-size="10">colour</text>
+        <rect x="486" y="130" width="50" height="18" rx="7" fill="#465659"/><text x="511" y="143" text-anchor="middle" fill="#e8e8e8" font-size="10">texture</text>
+        <rect x="378" y="156" width="242" height="34" fill="url(#rainbow)"/><rect x="378" y="156" width="242" height="34" fill="url(#fade)"/>
+        <text x="499" y="210" text-anchor="middle" fill="#f0ead8" font-size="13" font-weight="bold">Texture maps</text>
+        <g font-size="9.5" fill="#d6dde2" text-anchor="middle">
+          <rect x="380" y="218" width="54" height="54" rx="4" fill="#173847" stroke="#ffd34d" stroke-width="2.5"/><text x="407" y="284">Colours</text>
+          <rect x="440" y="218" width="54" height="54" rx="4" fill="#777"/><text x="467" y="284">Detail</text>
+          <rect x="500" y="218" width="54" height="54" rx="4" fill="#111"/><rect x="506" y="226" width="20" height="14" fill="#e00"/><rect x="530" y="244" width="18" height="20" fill="#0c0"/><rect x="508" y="252" width="14" height="14" fill="#03e"/><text x="527" y="284">Mask</text>
+          <rect x="560" y="218" width="54" height="54" rx="4" fill="#8080ff"/><text x="587" y="284">Normal</text>
+        </g>
+        <rect x="380" y="294" width="74" height="28" rx="11" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="417" y="312" text-anchor="middle" fill="#f3e6c8" font-size="11.5">Save</text>
+        <rect x="462" y="294" width="74" height="28" rx="11" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="499" y="312" text-anchor="middle" fill="#f3e6c8" font-size="11.5">Replace…</text>
+        <rect x="544" y="294" width="74" height="28" rx="11" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="581" y="312" text-anchor="middle" fill="#f3e6c8" font-size="11.5">Original</text>
+        <text x="499" y="346" text-anchor="middle" fill="#9fb0b6" font-size="10">Replace… lists the PNGs in DragonStudio/Textures</text>
+      </g>
+      <rect y="372" width="640" height="28" fill="#0e1214" opacity="0.85"/><text x="320" y="391" text-anchor="middle" fill="#d6dde2" font-size="11.5">pick a slot, then a colour or a texture · right drag: orbit · wheel: zoom</text>
+    </g>
+  </g>
+
+  <!-- ============ PLAY ============ -->
+  <g transform="translate(24,496)">
+    <text x="0" y="0" fill="#ffd34d" font-size="15" font-weight="bold">3  Play: bones hidden, animations on buttons</text>
+    <g transform="translate(0,10)">
+      <rect width="640" height="400" fill="url(#sky)"/><rect y="170" width="640" height="230" fill="url(#ground)"/>
+      <use href="#dragon" x="250" y="100" width="380" height="200"/>
+      <use href="#tabs-play" x="8" y="8"/>
+      <!-- sidebar -->
+      <g transform="translate(-402,0)">
+        <rect x="410" y="44" width="266" height="322" rx="8" fill="url(#metal)" stroke="#8a8f86" stroke-width="3"/>
+        <rect x="418" y="54" width="64" height="304" rx="4" fill="#15191b"/>
+        <g font-size="11" text-anchor="middle">
+          <rect x="422" y="60" width="56" height="30" rx="5" fill="#465659"/><text x="450" y="79" fill="#e8e8e8">Idle</text>
+          <rect x="422" y="96" width="56" height="30" rx="5" fill="#e9dfc4"/><text x="450" y="115" fill="#2a2a2a" font-weight="bold">Ground</text>
+          <rect x="422" y="132" width="56" height="30" rx="5" fill="#465659"/><text x="450" y="151" fill="#e8e8e8">Flight</text>
+          <rect x="422" y="168" width="56" height="30" rx="5" fill="#465659"/><text x="450" y="187" fill="#e8e8e8">Actions</text>
+          <rect x="422" y="204" width="56" height="30" rx="5" fill="#465659"/><text x="450" y="223" fill="#e8e8e8">Moods</text>
+        </g>
+        <g font-size="11.5" fill="#f3e6c8" text-anchor="middle">
+          <rect x="494" y="60" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="535" y="81">Walk</text>
+          <rect x="584" y="60" width="82" height="34" rx="12" fill="url(#brown)" stroke="#ffd34d" stroke-width="2.5"/><text x="625" y="81">Run</text>
+          <rect x="494" y="100" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="535" y="121">Jump</text>
+          <rect x="584" y="100" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="625" y="121">Pounce</text>
+          <rect x="494" y="140" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="535" y="161">Land</text>
+          <rect x="584" y="140" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="625" y="161">Duck</text>
+          <rect x="494" y="180" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="535" y="201">Swim</text>
+          <rect x="584" y="180" width="82" height="34" rx="12" fill="url(#brown)" stroke="#1b1208" stroke-width="2"/><text x="625" y="201">Door ram</text>
+        </g>
+        <circle cx="504" cy="300" r="9" fill="#27410e" stroke="#c8e08a" stroke-width="2"/><path d="M499,300 L503,304 L510,295" stroke="#c8e08a" stroke-width="2.5" fill="none"/>
+        <text x="520" y="305" fill="#f0ead8" font-size="12">Loop</text>
+        <text x="580" y="340" text-anchor="middle" fill="#9fb0b6" font-size="10">off: plays once, then idles</text>
+      </g>
+      <rect y="372" width="640" height="28" fill="#0e1214" opacity="0.85"/><text x="320" y="391" text-anchor="middle" fill="#d6dde2" font-size="11.5">click an animation to play it · right drag: orbit · wheel: zoom</text>
+    </g>
+  </g>
+
+  <!-- notes -->
+  <g transform="translate(676,506)" font-size="12.5" fill="#c9d1dc">
+    <text x="0" y="0" fill="#fff" font-size="15" font-weight="bold">Where the pieces come from</text>
+    <text x="0" y="24">Mode tabs: the Settings window's tabs (Audio / Visual …)</text>
+    <text x="0" y="44">Sidebar: the dragon customisation window's metal frame</text>
+    <text x="0" y="64">Sliders, checkboxes: Settings (Music slider, name checkbox)</text>
+    <text x="0" y="84">Buttons: the brown Settings buttons (Default, Credits …)</text>
+    <text x="0" y="104">Swatches + palette: the game's dragon colour picker</text>
+    <text x="0" y="124">Thumbnails: its item cells; category strip: its category menu</text>
+    <text x="0" y="152" fill="#fff" font-size="15" font-weight="bold">Skin · Pattern · Details</text>
+    <text x="0" y="176">The game's three tint colours (primary, secondary, tertiary),</text>
+    <text x="0" y="194">not three maps: one colour mask says where each goes, and one</text>
+    <text x="0" y="212">grey detail map shades all of them. "texture" is new: your image</text>
+    <text x="0" y="230">fills that slot's area, baked into one full-colour map.</text>
+    <text x="0" y="258" fill="#fff" font-size="15" font-weight="bold">What each mode does to the dragon</text>
+    <text x="0" y="282">Shape: bones drawn; hover = default pose, click away = idle</text>
+    <text x="0" y="302">Paint: no bones; it idles (orbit to see all sides)</text>
+    <text x="0" y="322">Play: no bones; the buttons drive the animation</text>
+    <text x="0" y="342">The mouse over the sidebar never moves bones or the camera</text>
+  </g>
+</svg>
