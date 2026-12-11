@@ -6,56 +6,85 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// Bone scaling, Spore style. Every bone the mesh is weighted to is drawn over the dragon (x-ray) as a tapered line
-/// from its joint to each of its child joints (a short stub along its direction when it has none): in the rig a bone
-/// is a joint transform, and the stretch of body towards its children is what it moves. Hovering the dragon blends it
-/// into its default pose (the prefab's own transforms: the rig's bind pose) and a click on empty space blends it back
-/// to its animation. Grab a bone anywhere along it and drag up to make it bigger, down to make it smaller
-/// (both sides at once while mirroring: M toggles it):
-/// <list type="bullet">
-/// <item>plain drag: the bone and everything attached to it (<see cref="Bone.Scale"/>), like the game's own
-/// growth-stage bones (Head_Scale, Wing_Scale);</item>
-/// <item>Shift-drag: only the bone's own skin (<see cref="Bone.Own"/>): its children get the inverse scale and stay
-/// where they are, so what's beyond keeps its size and place.</item>
-/// </list>
-/// The animations key every joint's scale, so the pose is rebuilt each frame after the animation (the plugin's
-/// LateUpdate): what the animation wrote this frame is the base (a value we wrote ourselves and nobody overwrote means
-/// the bone isn't animated), blended towards the default pose, times the scales. The design is saved to
-/// BepInEx/config/DragonStudio/&lt;species&gt;.json after every change and loaded on every (re)build.
+/// Bone shaping, Spore style. A bone, here, runs from a joint the mesh is weighted to, to one of its child joints (or
+/// is a short stub past a joint without any: toes, wing tips, eyes, the tail tip), and is drawn over the dragon as a
+/// tapered kite. Each has a <see cref="Segment.Length"/> (drag along it) and a <see cref="Segment.Radius"/> (scroll on
+/// it). Hovering the dragon blends it into its default pose (the prefab's own transforms: the rig's bind pose) and a
+/// click on empty space blends it back to its animation; left and right are mirrored (M).
+/// <para>
+/// Length moves the child joint along the bone (what hangs off it keeps its size). The skin goes with it through the
+/// bind poses: each bone's skin is stretched along its axis by the length and around it by the radius, in its joint's
+/// space, so the transforms (and the animations on them) never carry the shape. A joint that starts several bones
+/// (Hips_J: both legs and the tail) has its skin split between them, softly, by distance: the body mesh is copied and
+/// gets one bone entry (the same transform, its own bind pose) per bone.
+/// </para>
+/// The pose is rebuilt every frame after the animation (the plugin's LateUpdate): what the animation wrote this frame
+/// is the base (a value we wrote ourselves and nobody overwrote means the transform isn't animated), blended towards
+/// the default pose, then the lengths. The design is saved to BepInEx/config/DragonStudio/&lt;species&gt;.json after
+/// every change and loaded on every (re)build.
 /// </summary>
-internal sealed class BoneEditor
+internal sealed class BoneEditor : IDisposable
 {
     private const float BlendSeconds = 0.3f, MinFactor = 0.25f, MaxFactor = 4f;
     private const float BobSeconds = 0.35f; // each of the two smoothing stages for the animation's part of GroundShift
-    private const float PixelsPerDoubling = 150; // vertical drag, at the 600 px render height
+    private const float RadiusPerNotch = 1.06f;
 
+    /// <summary>A transform of the rig under Main_Root: the pose is rebuilt on all of them every frame.</summary>
     private sealed class Bone
     {
         public Transform T;
         public string Name;
-        public Bone Parent;      // managed parent transform (null right under the top)
         public Bone JointParent; // nearest joint above
         public readonly List<Bone> JointChildren = new();
-        public bool Joint;       // weighted in the mesh: drawn and editable
-        public Bone Mirror;      // the same bone on the other side (Arm_L_J ↔ Arm_R_J), if any
+        public readonly List<Segment> Segments = new(); // the bones starting at this joint
+        public bool Joint;       // weighted in the mesh
+        public int SkinIndex = -1;
         public Vector3 RestPos, RestScale, BasePos, BaseScale, WrotePos, WroteScale;
         public Quaternion RestRot, BaseRot, WroteRot;
         public bool Wrote;
-        public float Scale = 1, Own = 1;
-        public Vector3 Screen;                         // the joint, in pixels; z: depth in front of the camera
-        public readonly List<Vector3> Ends = new();    // where its drawn lines end (child joints, or the stub's tip)
-        public bool Edited => Scale != 1 || Own != 1;
+        public Vector3 Screen; // pixels; z: depth in front of the camera
+    }
+
+    /// <summary>What the editor calls a bone: from a joint to a child joint, or a stub past a joint without any.</summary>
+    private sealed class Segment
+    {
+        public Bone From, To; // To null: a stub
+        public string Key, Label;
+        public Segment Mirror;
+        public float Length = 1, Radius = 1;
+        public int SkinIndex;            // its entry in the body's bones
+        public Vector3 Axis;             // unit, in From's bind space
+        public Vector3 MeshStart, MeshEnd;
+        public Vector3 Start, End;       // pixels
+        public bool Edited => Length != 1 || Radius != 1;
     }
 
     private readonly List<Bone> bones = new(), joints = new();
+    private readonly List<Segment> segments = new();
     private readonly SkinnedMeshRenderer[] skins;
+    private readonly SkinnedMeshRenderer body;
+    private readonly int[][] triangles;
+    private readonly Mesh baked = new();
+    private Mesh skinMesh;                           // our copy of the body mesh
+    private Transform[] skinBones = new Transform[0]; // its bones: the original ones, then the extra entries
+    private Matrix4x4[] restBind = new Matrix4x4[0], shapedBind = new Matrix4x4[0];
+    private readonly string species, designPath;
+    private float pose, poseTarget; // 0: the animation, 1: the default pose
+    private Segment hover, drag;
+    private bool mirror = true;     // a change to one side goes to the other too
+    private bool hoverDragon, pressed, pressOnNothing;
+    private float dragStartLength, dragReach;
+    private Vector2 dragStart, dragAxis, pressAt;
+    private Material lineMaterial;
+    private GUIStyle labelStyle, helpStyle;
 
     // The legs' skin, for keeping the feet on the ground (see GroundShift): vertices weighted mostly to a leg bone,
-    // with their weights pointing into footBones (indices into the body's bones; footMatrices: their skinning matrices).
+    // with their weights pointing into footBones (indices into skinBones; footMatrices: their skinning matrices).
     private struct FootVertex
     {
         public Vector3 P;
@@ -64,57 +93,60 @@ internal sealed class BoneEditor
     }
     private FootVertex[] feet = new FootVertex[0];
     private int[] footBones = new int[0];
-    private Matrix4x4[] footMatrices = new Matrix4x4[0], bindposes;
-    private Transform[] skinBones;
+    private Matrix4x4[] footMatrices = new Matrix4x4[0];
 
-    /// <summary>How far the ground has to move (negative: down) so the feet stand on it as they would unscaled:
+    /// <summary>How far the ground has to move (negative: down) so the feet stand on it as they would unshaped:
     /// longer legs lower the ground instead of lifting the dragon, so the camera keeps its framing.</summary>
     public float GroundShift { get; private set; }
 
-    // GroundShift = the design's part (the default pose's shift: no animation, changes only with the scales, applied at
-    // once) + the animation's part (what each frame adds to it: it bobs with every step, so it's smoothed twice).
+    // GroundShift = the design's part (the default pose's shift: no animation, changes only with the design, applied
+    // at once) + the animation's part (what each frame adds to it: it bobs with every step, so it's smoothed twice).
     private float restShift, bob1, bob2;
-    private float[] restShiftFor; // the factors restShift was measured with
-    private readonly int[][] triangles;
-    private readonly Mesh baked = new();
-    private readonly string species, designPath;
-    private float pose, poseTarget; // 0: the animation, 1: the default pose
-    private Bone hover, drag;
-    private bool mirror = true; // a change to one side goes to the other too
-    private bool dragOwn, hoverDragon, pressed, pressOnNothing;
-    private float dragStartFactor;
-    private Vector2 dragStart, pressAt;
-    private Material lineMaterial;
-    private GUIStyle labelStyle, helpStyle;
+    private float[] designSeen; // the lengths and radii the bind poses and restShift were made for
 
-    public int JointCount => joints.Count;
+    public int BoneCount => segments.Count;
 
     /// <summary>The left button is dragging a bone, so it doesn't turn the camera.</summary>
     public bool OwnsLeftButton => drag != null;
+
+    /// <summary>The mouse is on a bone, so the wheel sets its radius instead of zooming.</summary>
+    public bool OwnsWheel => (drag ?? hover) != null;
 
     public BoneEditor(SanctuaryPet pet, Transform prefab, string species)
     {
         this.species = species;
         skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null).ToArray();
-        SkinnedMeshRenderer body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
+        body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
         HashSet<Transform> weighted = WeightedBones(body);
         // Main_Root carries the growth stage's scale (4.68 for an adult): it stays the game's.
         Transform top = Find(pet.transform, "Main_Root") ?? body.rootBone?.parent ?? pet.transform;
         Transform prefabTop = prefab == null ? null : Find(prefab, top.name);
-        Collect(top, prefabTop, null, null, weighted);
-        FindFeet(body, top);
+        Collect(top, prefabTop, null, weighted);
         foreach (Bone b in joints)
             b.JointParent?.JointChildren.Add(b);
-        Dictionary<string, Bone> byName = joints.GroupBy(b => b.Name).ToDictionary(g => g.Key, g => g.First());
-        foreach (Bone b in joints)
-            if (OtherSide(b.Name) is { } other && byName.TryGetValue(other, out Bone m) && m != b)
-                b.Mirror = m;
+        if (body.sharedMesh.isReadable)
+        {
+            BuildSegments();
+            SplitSkin();
+            FindFeet(top);
+        }
+        else
+            Plugin.Log.LogWarning($"bone editor: {body.sharedMesh.name} isn't readable, so there's nothing to shape");
         triangles = skins.Select(s => s.sharedMesh.isReadable ? s.sharedMesh.triangles : new int[0]).ToArray();
         designPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".json");
         Load();
     }
 
-    private void Collect(Transform t, Transform prefabT, Bone parent, Bone jointParent, HashSet<Transform> weighted)
+    public void Dispose()
+    {
+        if (skinMesh != null)
+            Object.Destroy(skinMesh);
+        if (lineMaterial != null)
+            Object.Destroy(lineMaterial);
+        Object.Destroy(baked);
+    }
+
+    private void Collect(Transform t, Transform prefabT, Bone jointParent, HashSet<Transform> weighted)
     {
         for (int i = 0; i < t.childCount; i++)
         {
@@ -122,7 +154,7 @@ internal sealed class BoneEditor
             Transform pc = prefabT == null ? null : prefabT.Find(c.name);
             Bone b = new()
             {
-                T = c, Name = c.name, Parent = parent, JointParent = jointParent, Joint = weighted.Contains(c),
+                T = c, Name = c.name, JointParent = jointParent, Joint = weighted.Contains(c),
                 RestPos = pc != null ? pc.localPosition : c.localPosition,
                 RestRot = pc != null ? pc.localRotation : c.localRotation,
                 RestScale = pc != null ? pc.localScale : c.localScale,
@@ -130,7 +162,7 @@ internal sealed class BoneEditor
             bones.Add(b);
             if (b.Joint)
                 joints.Add(b);
-            Collect(c, pc, b, b.Joint ? b : jointParent, weighted);
+            Collect(c, pc, b.Joint ? b : jointParent, weighted);
         }
     }
 
@@ -154,14 +186,175 @@ internal sealed class BoneEditor
         return set;
     }
 
-    /// <summary>The legs' skin: vertices weighted mostly to a bone named Leg... or one below it.</summary>
-    private void FindFeet(SkinnedMeshRenderer body, Transform top)
+    private static Transform Find(Transform root, string name)
     {
-        Mesh mesh = body.sharedMesh;
-        if (!mesh.isReadable)
-            return;
-        skinBones = body.bones;
-        bindposes = mesh.bindposes;
+        if (root.name == name)
+            return root;
+        for (int i = 0; i < root.childCount; i++)
+            if (Find(root.GetChild(i), name) is { } found)
+                return found;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ bones and their skin
+
+    /// <summary>One bone per joint → child joint (a child in the same place, like Root_J → Hips_J, makes none), or a
+    /// stub when there's no child. The first bone of a joint keeps the joint's skin entry; others get new ones.</summary>
+    private void BuildSegments()
+    {
+        Transform[] original = body.bones;
+        Matrix4x4[] bind = body.sharedMesh.bindposes;
+        List<Transform> bonesOut = original.ToList();
+        List<Matrix4x4> bindOut = bind.ToList();
+        foreach (Bone b in joints)
+            b.SkinIndex = Array.IndexOf(original, b.T);
+        Vector3 MeshPosition(Bone b) => bind[b.SkinIndex].inverse.MultiplyPoint3x4(Vector3.zero);
+
+        foreach (Bone p in joints)
+        {
+            if (p.SkinIndex < 0)
+                continue;
+            Vector3 start = MeshPosition(p);
+            foreach (Bone c in p.JointChildren)
+            {
+                if (c.SkinIndex < 0)
+                    continue;
+                Vector3 end = MeshPosition(c);
+                if ((end - start).sqrMagnitude < 1e-8f)
+                    continue;
+                p.Segments.Add(new Segment
+                {
+                    From = p, To = c, Key = p.Name + ">" + c.Name, Label = p.Name + " > " + c.Name,
+                    Axis = bind[p.SkinIndex].MultiplyPoint3x4(end).normalized, MeshStart = start, MeshEnd = end,
+                });
+            }
+            if (p.Segments.Count == 0 && p.JointParent is { SkinIndex: >= 0 } before)
+            {
+                Vector3 from = MeshPosition(before), along = -bind[p.SkinIndex].MultiplyPoint3x4(from);
+                p.Segments.Add(new Segment
+                {
+                    From = p, Key = p.Name, Label = p.Name,
+                    Axis = along.sqrMagnitude > 1e-10f ? along.normalized : Vector3.forward,
+                    MeshStart = start, MeshEnd = start + (start - from) * 0.5f,
+                });
+            }
+            for (int i = 0; i < p.Segments.Count; i++)
+            {
+                Segment s = p.Segments[i];
+                if (i == 0)
+                    s.SkinIndex = p.SkinIndex;
+                else
+                {
+                    s.SkinIndex = bonesOut.Count;
+                    bonesOut.Add(p.T);
+                    bindOut.Add(bind[p.SkinIndex]);
+                }
+                segments.Add(s);
+            }
+        }
+
+        Dictionary<string, Segment> byKey = segments.GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.First());
+        foreach (Segment s in segments)
+        {
+            string key = (OtherSide(s.From.Name) ?? s.From.Name) + (s.To == null ? "" : ">" + (OtherSide(s.To.Name) ?? s.To.Name));
+            if (byKey.TryGetValue(key, out Segment m) && m != s)
+                s.Mirror = m;
+        }
+        skinBones = bonesOut.ToArray();
+        restBind = bindOut.ToArray();
+        shapedBind = (Matrix4x4[])restBind.Clone();
+    }
+
+    /// <summary>The body mesh, copied, with the skin of each joint that starts several bones shared out between them:
+    /// a vertex goes to the bones it's nearest to (distance to each bone's line), blending where they're about as near
+    /// (within a fifth of its distance from the joint), so the shapes meet without a seam. Four weights at most.</summary>
+    private void SplitSkin()
+    {
+        skinMesh = Object.Instantiate(body.sharedMesh);
+        skinMesh.name = body.sharedMesh.name + " (DragonStudio)";
+        Dictionary<int, List<Segment>> shared = joints.Where(j => j.Segments.Count > 1).ToDictionary(j => j.SkinIndex, j => j.Segments);
+        Vector3[] vertices = skinMesh.vertices;
+        BoneWeight[] weights = skinMesh.boneWeights;
+        List<KeyValuePair<int, float>> entries = new(16);
+        float[] near = new float[64];
+
+        for (int v = 0; v < vertices.Length; v++)
+        {
+            Vector3 x = vertices[v];
+            BoneWeight w = weights[v];
+            entries.Clear();
+            void Add(int bone, float weight)
+            {
+                if (weight <= 0)
+                    return;
+                if (!shared.TryGetValue(bone, out List<Segment> segs))
+                {
+                    entries.Add(new KeyValuePair<int, float>(bone, weight));
+                    return;
+                }
+                float nearest = float.MaxValue, total = 0;
+                for (int i = 0; i < segs.Count; i++)
+                    nearest = Mathf.Min(nearest, near[i] = DistanceToSegment(x, segs[i].MeshStart, segs[i].MeshEnd));
+                float soft = 0.2f * Vector3.Distance(x, segs[0].MeshStart) + 1e-5f;
+                for (int i = 0; i < segs.Count; i++)
+                    total += near[i] = Mathf.Exp(-(near[i] - nearest) / soft);
+                for (int i = 0; i < segs.Count; i++)
+                    if (near[i] / total > 0.02f)
+                        entries.Add(new KeyValuePair<int, float>(segs[i].SkinIndex, weight * near[i] / total));
+            }
+            Add(w.boneIndex0, w.weight0);
+            Add(w.boneIndex1, w.weight1);
+            Add(w.boneIndex2, w.weight2);
+            Add(w.boneIndex3, w.weight3);
+            entries.Sort((a, b) => b.Value.CompareTo(a.Value));
+            int n = Mathf.Min(4, entries.Count);
+            float sum = 0;
+            for (int i = 0; i < n; i++)
+                sum += entries[i].Value;
+            BoneWeight o = new();
+            if (n > 0) { o.boneIndex0 = entries[0].Key; o.weight0 = entries[0].Value / sum; }
+            if (n > 1) { o.boneIndex1 = entries[1].Key; o.weight1 = entries[1].Value / sum; }
+            if (n > 2) { o.boneIndex2 = entries[2].Key; o.weight2 = entries[2].Value / sum; }
+            if (n > 3) { o.boneIndex3 = entries[3].Key; o.weight3 = entries[3].Value / sum; }
+            weights[v] = o;
+        }
+        skinMesh.boneWeights = weights;
+        skinMesh.bindposes = restBind;
+        body.sharedMesh = skinMesh;
+        body.bones = skinBones;
+    }
+
+    private static float DistanceToSegment(Vector3 p, Vector3 a, Vector3 b)
+    {
+        Vector3 ab = b - a;
+        float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-10f));
+        return Vector3.Distance(p, a + ab * t);
+    }
+
+    /// <summary>Each shaped bone's bind pose: its skin stretched along the bone by its length and around it by its
+    /// radius, about the joint, in the joint's space.</summary>
+    private void UpdateBindposes()
+    {
+        Array.Copy(restBind, shapedBind, restBind.Length);
+        foreach (Segment s in segments)
+            if (s.Edited)
+                shapedBind[s.SkinIndex] = Stretch(s.Axis, s.Length, s.Radius) * restBind[s.SkinIndex];
+        if (skinMesh != null)
+            skinMesh.bindposes = shapedBind;
+    }
+
+    private static Matrix4x4 Stretch(Vector3 axis, float length, float radius)
+    {
+        Matrix4x4 m = Matrix4x4.identity;
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                m[i, j] = (i == j ? radius : 0) + (length - radius) * axis[i] * axis[j];
+        return m;
+    }
+
+    /// <summary>The legs' skin: vertices weighted mostly to a bone named Leg... or one below it.</summary>
+    private void FindFeet(Transform top)
+    {
         bool[] inLeg = new bool[skinBones.Length];
         for (int i = 0; i < skinBones.Length; i++)
             for (Transform t = skinBones[i]; t != null && t != top; t = t.parent)
@@ -170,8 +363,8 @@ internal sealed class BoneEditor
                     inLeg[i] = true;
                     break;
                 }
-        Vector3[] vertices = mesh.vertices;
-        BoneWeight[] weights = mesh.boneWeights;
+        Vector3[] vertices = skinMesh.vertices;
+        BoneWeight[] weights = skinMesh.boneWeights;
         Dictionary<int, int> slots = new();
         int Slot(int bone)
         {
@@ -183,12 +376,7 @@ internal sealed class BoneEditor
         for (int v = 0; v < vertices.Length; v++)
         {
             BoneWeight w = weights[v];
-            int dominant = w.boneIndex0;
-            float most = w.weight0;
-            if (w.weight1 > most) { dominant = w.boneIndex1; most = w.weight1; }
-            if (w.weight2 > most) { dominant = w.boneIndex2; most = w.weight2; }
-            if (w.weight3 > most) { dominant = w.boneIndex3; }
-            if (!inLeg[dominant])
+            if (!inLeg[w.boneIndex0]) // sorted: the first weight is the largest
                 continue;
             list.Add(new FootVertex
             {
@@ -206,11 +394,11 @@ internal sealed class BoneEditor
         footMatrices = new Matrix4x4[footBones.Length];
     }
 
-    /// <summary>The lowest point of the legs' skin as posed now (world height), skinned by hand.</summary>
-    private float LowestFoot()
+    /// <summary>The lowest point of the legs' skin as posed now (world height), skinned by hand with these bind poses.</summary>
+    private float LowestFoot(Matrix4x4[] bind)
     {
         for (int i = 0; i < footBones.Length; i++)
-            footMatrices[i] = skinBones[footBones[i]].localToWorldMatrix * bindposes[footBones[i]];
+            footMatrices[i] = skinBones[footBones[i]].localToWorldMatrix * bind[footBones[i]];
         float lowest = float.MaxValue;
         foreach (FootVertex v in feet)
         {
@@ -237,16 +425,6 @@ internal sealed class BoneEditor
         return null;
     }
 
-    private static Transform Find(Transform root, string name)
-    {
-        if (root.name == name)
-            return root;
-        for (int i = 0; i < root.childCount; i++)
-            if (Find(root.GetChild(i), name) is { } found)
-                return found;
-        return null;
-    }
-
     // ------------------------------------------------------------------ per frame (LateUpdate)
 
     public void Tick(Camera camera)
@@ -257,8 +435,8 @@ internal sealed class BoneEditor
         HandleMouse(camera);
     }
 
-    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → scales. With
-    /// scales, the pose is written once without them first, to see where the feet would be.</summary>
+    /// <summary>Base pose (what the animation wrote, or the last base) → blend to the default pose → lengths. With a
+    /// design, the pose is written once without the lengths first, to see where the feet would be.</summary>
     private void ApplyPose()
     {
         float k = Mathf.SmoothStep(0, 1, pose);
@@ -274,42 +452,69 @@ internal sealed class BoneEditor
             if (!b.Wrote || s != b.WroteScale)
                 b.BaseScale = s;
         }
-        bool edited = false;
-        foreach (Bone b in joints)
-            edited |= b.Edited;
+        bool changed = !DesignUnchanged(), edited = false;
+        if (changed)
+            UpdateBindposes();
+        foreach (Segment s in segments)
+            edited |= s.Edited;
         if (edited && feet.Length > 0)
         {
-            if (!DesignUnchanged())
+            if (changed)
             {
-                Write(1, scaled: false);
-                float restNatural = LowestFoot();
-                Write(1, scaled: true);
-                restShift = LowestFoot() - restNatural;
+                Write(1, lengths: false);
+                float restNatural = LowestFoot(restBind);
+                Write(1, lengths: true);
+                restShift = LowestFoot(shapedBind) - restNatural;
             }
-            Write(k, scaled: false);
-            float natural = LowestFoot();
-            Write(k, scaled: true);
-            SmoothBob(LowestFoot() - natural - restShift);
+            Write(k, lengths: false);
+            float natural = LowestFoot(restBind);
+            Write(k, lengths: true);
+            SmoothBob(LowestFoot(shapedBind) - natural - restShift);
         }
         else
         {
-            Write(k, scaled: true);
+            Write(k, lengths: true);
             restShift = 0;
             SmoothBob(0);
         }
         GroundShift = restShift + bob2;
     }
 
-    /// <summary>Are the factors the ones <see cref="restShift"/> was measured with? (If not, they are noted now.)</summary>
+    private void Write(float k, bool lengths)
+    {
+        foreach (Bone b in bones)
+        {
+            b.WrotePos = Vector3.Lerp(b.BasePos, b.RestPos, k);
+            b.WroteRot = Quaternion.Slerp(b.BaseRot, b.RestRot, k);
+            b.WroteScale = Vector3.Lerp(b.BaseScale, b.RestScale, k);
+            b.T.localPosition = b.WrotePos;
+            b.T.localRotation = b.WroteRot;
+            b.T.localScale = b.WroteScale;
+            b.Wrote = true;
+        }
+        if (!lengths)
+            return;
+        // Parents' bones come first (segments are in hierarchy order), so each length works on the moved joints.
+        foreach (Segment s in segments)
+        {
+            if (s.To == null || s.Length == 1)
+                continue;
+            Transform to = s.To.T;
+            to.position += (s.Length - 1) * (to.position - s.From.T.position);
+            s.To.WrotePos = to.localPosition;
+        }
+    }
+
+    /// <summary>Are the lengths and radii the ones the bind poses were made for? (If not, they are noted now.)</summary>
     private bool DesignUnchanged()
     {
-        bool same = restShiftFor != null;
-        restShiftFor ??= new float[joints.Count * 2];
-        for (int i = 0; i < joints.Count; i++)
+        bool same = designSeen != null;
+        designSeen ??= new float[segments.Count * 2];
+        for (int i = 0; i < segments.Count; i++)
         {
-            same &= restShiftFor[2 * i] == joints[i].Scale && restShiftFor[2 * i + 1] == joints[i].Own;
-            restShiftFor[2 * i] = joints[i].Scale;
-            restShiftFor[2 * i + 1] = joints[i].Own;
+            same &= designSeen[2 * i] == segments[i].Length && designSeen[2 * i + 1] == segments[i].Radius;
+            designSeen[2 * i] = segments[i].Length;
+            designSeen[2 * i + 1] = segments[i].Radius;
         }
         return same;
     }
@@ -322,48 +527,31 @@ internal sealed class BoneEditor
         bob2 += (bob1 - bob2) * a;
     }
 
-    private void Write(float k, bool scaled)
-    {
-        foreach (Bone b in bones)
-        {
-            float parentOwn = scaled ? b.Parent?.Own ?? 1f : 1f, factor = scaled ? b.Scale * b.Own / parentOwn : 1f;
-            b.WrotePos = Vector3.Lerp(b.BasePos, b.RestPos, k) / parentOwn;
-            b.WroteRot = Quaternion.Slerp(b.BaseRot, b.RestRot, k);
-            b.WroteScale = Vector3.Lerp(b.BaseScale, b.RestScale, k) * factor;
-            b.T.localPosition = b.WrotePos;
-            b.T.localRotation = b.WroteRot;
-            b.T.localScale = b.WroteScale;
-            b.Wrote = true;
-        }
-    }
-
-    /// <summary>Joints and the ends of their lines on screen. A joint without child joints gets a stub half as long
-    /// as the bone leading to it, pointing the same way.</summary>
+    /// <summary>Joints and bones on screen. A stub is half as long as the bone leading to it, pointing the same way.</summary>
     private void Project(Camera camera)
     {
         foreach (Bone b in joints)
             b.Screen = camera.WorldToScreenPoint(b.T.position);
-        foreach (Bone b in joints)
+        foreach (Segment s in segments)
         {
-            b.Ends.Clear();
-            foreach (Bone c in b.JointChildren)
-                if ((c.T.position - b.T.position).sqrMagnitude > 1e-6f)
-                    b.Ends.Add(c.Screen);
-            if (b.Ends.Count == 0 && b.JointParent != null)
-            {
-                Vector3 along = b.T.position - b.JointParent.T.position;
-                b.Ends.Add(camera.WorldToScreenPoint(b.T.position + along * 0.5f));
-            }
+            s.Start = s.From.Screen;
+            if (s.To != null)
+                s.End = s.To.Screen;
+            else if (s.From.JointParent != null)
+                s.End = camera.WorldToScreenPoint(s.From.T.position + (s.From.T.position - s.From.JointParent.T.position) * 0.5f);
+            else
+                s.End = s.Start;
         }
     }
 
     private static float Px => Screen.height / 600f; // sizes are designed at the 600 px render height
 
+    private static bool Visible(Segment s) => s.Start.z > 0 && s.End.z > 0 && ((Vector2)s.End - (Vector2)s.Start).sqrMagnitude >= 1;
+
     private void HandleMouse(Camera camera)
     {
         Vector2 mouse = Input.mousePosition;
         bool anyButton = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
-        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
         if (drag == null)
@@ -382,22 +570,21 @@ internal sealed class BoneEditor
             if (hover != null)
             {
                 drag = hover;
-                dragOwn = shift;
                 dragStart = mouse;
-                dragStartFactor = dragOwn ? hover.Own : hover.Scale;
+                dragStartLength = hover.Length;
+                Vector2 along = (Vector2)hover.End - (Vector2)hover.Start;
+                dragAxis = along.magnitude > 3 * Px ? along.normalized : Vector2.up;
+                dragReach = Mathf.Max(along.magnitude, 40 * Px);
                 poseTarget = 1;
             }
         }
         if (drag != null && Input.GetMouseButton(0))
         {
-            // Up: bigger, down: smaller; a quarter of the screen height doubles (or halves) it.
-            float f = dragStartFactor * Mathf.Pow(2, (mouse.y - dragStart.y) / (PixelsPerDoubling * Px));
-            f = Mathf.Clamp(f, MinFactor, MaxFactor);
-            foreach (Bone b in Mirrored(drag))
-                if (dragOwn)
-                    b.Own = f;
-                else
-                    b.Scale = f;
+            // Along the bone, the tip follows the mouse: out is longer, in is shorter.
+            float moved = Vector2.Dot(mouse - dragStart, dragAxis);
+            float f = Mathf.Clamp(dragStartLength * (1 + moved / dragReach), MinFactor, MaxFactor);
+            foreach (Segment s in Mirrored(drag))
+                s.Length = f;
         }
         if (Input.GetMouseButtonUp(0))
         {
@@ -411,18 +598,27 @@ internal sealed class BoneEditor
             pressed = false;
         }
 
+        float wheel = Input.mouseScrollDelta.y;
+        if (wheel != 0 && (drag ?? hover) is { } turned)
+        {
+            float r = Mathf.Clamp(turned.Radius * Mathf.Pow(RadiusPerNotch, wheel), MinFactor, MaxFactor);
+            foreach (Segment s in Mirrored(turned))
+                s.Radius = r;
+            Save();
+        }
+
         if (Input.GetKeyDown(KeyCode.R))
         {
             if (ctrl)
             {
-                foreach (Bone b in joints)
-                    b.Scale = b.Own = 1;
+                foreach (Segment s in segments)
+                    s.Length = s.Radius = 1;
                 Save();
             }
             else if ((drag ?? hover) is { } lit)
             {
-                foreach (Bone b in Mirrored(lit))
-                    b.Scale = b.Own = 1;
+                foreach (Segment s in Mirrored(lit))
+                    s.Length = s.Radius = 1;
                 Save();
             }
         }
@@ -431,34 +627,29 @@ internal sealed class BoneEditor
     }
 
     /// <summary>The bone, and its other side while mirroring.</summary>
-    private IEnumerable<Bone> Mirrored(Bone b)
+    private IEnumerable<Segment> Mirrored(Segment s)
     {
-        yield return b;
-        if (mirror && b.Mirror != null)
-            yield return b.Mirror;
+        yield return s;
+        if (mirror && s.Mirror != null)
+            yield return s.Mirror;
     }
 
-    /// <summary>The bone whose line is under the mouse. Where lines meet at a joint, the bone starting there wins
-    /// over the one ending there; overlapping lines: the nearer one.</summary>
-    private Bone PickBone(Vector2 mouse)
+    /// <summary>The bone under the mouse. Where bones meet at a joint, the one starting there wins over the one
+    /// ending there; overlapping bones: the nearer one.</summary>
+    private Segment PickBone(Vector2 mouse)
     {
         float reach = 7 * Px, best = float.MaxValue;
-        Bone pick = null;
-        foreach (Bone b in joints)
+        Segment pick = null;
+        foreach (Segment s in segments)
         {
-            if (b.Screen.z <= 0)
+            if (!Visible(s))
                 continue;
-            foreach (Vector3 end in b.Ends)
+            float d = DistanceToSegment(mouse, s.Start, s.End, out float t);
+            float score = d + t * 3 * Px + s.Start.z * 0.001f;
+            if (d <= reach && score < best)
             {
-                if (end.z <= 0)
-                    continue;
-                float d = DistanceToSegment(mouse, b.Screen, end, out float t);
-                float score = d + t * 3 * Px + b.Screen.z * 0.001f;
-                if (d <= reach && score < best)
-                {
-                    best = score;
-                    pick = b;
-                }
+                best = score;
+                pick = s;
             }
         }
         return pick;
@@ -534,80 +725,83 @@ internal sealed class BoneEditor
         }
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
-        Bone lit = drag ?? hover, twin = lit != null && mirror ? lit.Mirror : null;
+        Segment lit = drag ?? hover, twin = lit != null && mirror ? lit.Mirror : null;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
         GL.Begin(GL.TRIANGLES);
-        foreach (Bone b in joints)
-            if (b != lit && b != twin)
-                DrawBone(b, b.Edited ? Edited : Plain, alpha, px);
+        foreach (Segment s in segments)
+            if (s != lit && s != twin)
+                DrawBone(s, s.Edited ? Edited : Plain, alpha, px);
         foreach (Bone b in joints)
             if (b.Screen.z > 0)
                 Disc(b.Screen, 2.2f * px, Fade(Outline, 0.8f * alpha));
-        if (twin != null && twin.Screen.z > 0)
-        {
+        if (twin != null)
             DrawBone(twin, Lit, 1, px);
-            SizeGizmo(twin, px, arrows: false);
-        }
-        if (lit != null && lit.Screen.z > 0)
+        if (lit != null)
         {
             DrawBone(lit, Lit, 1, px);
-            SizeGizmo(lit, px, arrows: true);
+            Handles(lit, px);
         }
         GL.End();
         GL.PopMatrix();
     }
 
-    /// <summary>A bone: a kite from its joint to each end, widest near the joint (like Blender's bones).</summary>
-    private static void DrawBone(Bone b, Color color, float alpha, float px)
+    /// <summary>A kite from the bone's joint to its end, widest near the joint (like Blender's bones), as wide as its
+    /// radius.</summary>
+    private static void DrawBone(Segment s, Color color, float alpha, float px)
     {
-        if (b.Screen.z <= 0)
+        if (!Visible(s))
             return;
-        foreach (Vector3 end3 in b.Ends)
-        {
-            if (end3.z <= 0)
-                continue;
-            Vector2 a = b.Screen, e = end3, d = e - a;
-            float len = d.magnitude;
-            if (len < 1)
-                continue;
-            Vector2 dir = d / len, n = new(-dir.y, dir.x);
-            float w = Mathf.Clamp(len * 0.11f, 2.5f * px, 8 * px);
-            Vector2 m = a + dir * Mathf.Min(len * 0.2f, 16 * px), left = m + n * w, right = m - n * w;
-            Color fill = Fade(color, (color == Lit ? 0.9f : 0.55f) * alpha), edge = Fade(Outline, 0.9f * alpha);
-            Triangle(a, left, e, fill);
-            Triangle(a, e, right, fill);
-            float t = 1.2f * px;
-            Line(a, left, t, edge);
-            Line(left, e, t, edge);
-            Line(e, right, t, edge);
-            Line(right, a, t, edge);
-        }
+        Kite(s, px, out Vector2 a, out Vector2 e, out Vector2 left, out Vector2 right, out _);
+        Color fill = Fade(color, (color == Lit ? 0.9f : 0.55f) * alpha), edge = Fade(Outline, 0.9f * alpha);
+        Triangle(a, left, e, fill);
+        Triangle(a, e, right, fill);
+        float t = 1.2f * px;
+        Line(a, left, t, edge);
+        Line(left, e, t, edge);
+        Line(e, right, t, edge);
+        Line(right, a, t, edge);
     }
 
-    /// <summary>On the lit bone's joint: a ring as big as its scale (20 px at ×1) and the up / down arrows.</summary>
-    private void SizeGizmo(Bone b, float px, bool arrows)
+    private static void Kite(Segment s, float px, out Vector2 a, out Vector2 e, out Vector2 left, out Vector2 right, out float width)
     {
-        Vector2 c = b.Screen;
-        float factor = drag != null ? (dragOwn ? b.Own : b.Scale) : b.Scale * b.Own;
-        float r = 20 * px * factor;
-        const int dashes = 32;
-        for (int i = 0; i < dashes; i += 2)
-        {
-            float a0 = i * Mathf.PI * 2 / dashes, a1 = (i + 1) * Mathf.PI * 2 / dashes;
-            Line(c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, 1.8f * px, Lit);
-        }
-        foreach (float up in arrows ? new[] { 1f, -1f } : new float[0])
-        {
-            Vector2 baseCenter = c + new Vector2(0, up * (r + 6 * px)), tip = baseCenter + new Vector2(0, up * 11 * px);
-            Vector2 l = baseCenter + new Vector2(-7 * px, 0), rr = baseCenter + new Vector2(7 * px, 0);
-            Triangle(l + new Vector2(-1.5f * px, -up * 1.5f * px), rr + new Vector2(1.5f * px, -up * 1.5f * px), tip + new Vector2(0, up * 2 * px), Outline);
-            Triangle(l, rr, tip, Lit);
-        }
-        Disc(c, 4 * px, Outline);
-        Disc(c, 2.8f * px, Lit);
+        a = s.Start;
+        e = s.End;
+        Vector2 d = e - a;
+        float len = d.magnitude;
+        Vector2 dir = d / len, n = new(-dir.y, dir.x);
+        width = Mathf.Clamp(Mathf.Clamp(len * 0.11f, 2.5f * px, 8 * px) * s.Radius, 1.5f * px, 18 * px);
+        Vector2 m = a + dir * Mathf.Min(len * 0.2f, 16 * px);
+        left = m + n * width;
+        right = m - n * width;
+    }
+
+    /// <summary>The lit bone's handles: a double arrow past its end along it (drag: length) and arrows out from its
+    /// widest point to the sides (scroll: radius).</summary>
+    private static void Handles(Segment s, float px)
+    {
+        if (!Visible(s))
+            return;
+        Kite(s, px, out Vector2 a, out Vector2 e, out Vector2 left, out Vector2 right, out float width);
+        Vector2 dir = (e - a).normalized, n = new(-dir.y, dir.x);
+        Vector2 near = e + dir * 7 * px, far = e + dir * 34 * px;
+        Line(near + dir * 6 * px, far - dir * 6 * px, 3.4f * px, Outline);
+        Line(near + dir * 6 * px, far - dir * 6 * px, 2 * px, Lit);
+        Arrow(far - dir * 8 * px, dir, px);
+        Arrow(near + dir * 8 * px, -dir, px);
+        Vector2 m = (left + right) / 2;
+        Arrow(m + n * (width + 5 * px), n, px * 0.75f);
+        Arrow(m - n * (width + 5 * px), -n, px * 0.75f);
+    }
+
+    /// <summary>An arrow head with its base centred on <paramref name="at"/>, pointing along <paramref name="dir"/>.</summary>
+    private static void Arrow(Vector2 at, Vector2 dir, float px)
+    {
+        Vector2 n = new(-dir.y, dir.x), tip = at + dir * 10 * px;
+        Triangle(at + n * 8 * px - dir * 1.5f * px, at - n * 8 * px - dir * 1.5f * px, tip + dir * 2 * px, Outline);
+        Triangle(at + n * 6.5f * px, at - n * 6.5f * px, tip, Lit);
     }
 
     private static Color Fade(Color c, float a) => new(c.r, c.g, c.b, c.a * a);
@@ -652,25 +846,23 @@ internal sealed class BoneEditor
         labelStyle.fontSize = Mathf.RoundToInt(13 * px);
         helpStyle.fontSize = Mathf.RoundToInt(11 * px);
 
-        if ((drag ?? hover) is { } b && b.Screen.z > 0)
+        if ((drag ?? hover) is { } s && Visible(s))
         {
-            string text = $"<b>{b.Name}</b>";
-            if (mirror && b.Mirror != null)
-                text += $" + {b.Mirror.Name}";
-            text += $"  ×{b.Scale.ToString("0.00", CultureInfo.InvariantCulture)}";
-            if (b.Own != 1)
-                text += $"   own ×{b.Own.ToString("0.00", CultureInfo.InvariantCulture)}";
-            if (drag != null)
-                text += dragOwn ? "   <i>this bone only</i>" : "   <i>and what's attached</i>";
+            string text = $"<b>{s.Label}</b>";
+            if (mirror && s.Mirror != null)
+                text += "  <i>+ other side</i>";
+            text += $"   length ×{s.Length.ToString("0.00", CultureInfo.InvariantCulture)}" +
+                    $"   radius ×{s.Radius.ToString("0.00", CultureInfo.InvariantCulture)}";
             Vector2 size = labelStyle.CalcSize(new GUIContent(text));
-            float x = b.Screen.x + 40 * px, y = Screen.height - b.Screen.y - 46 * px;
+            Vector2 mid = ((Vector2)s.Start + (Vector2)s.End) / 2;
+            float x = mid.x + 40 * px, y = Screen.height - mid.y - 56 * px;
             GUI.Box(new Rect(Mathf.Min(x, Screen.width - size.x - 12 * px), Mathf.Max(y, 4), size.x + 8 * px, size.y + 4 * px), text, labelStyle);
         }
 
-        string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag a bone up / down: bigger / smaller" +
-                      "  ·  Shift: this bone only  ·  R: reset bone  ·  Ctrl+R: reset all" +
-                      $"  ·  M: mirror left / right ({(mirror ? "<b>on</b>" : "off")})  ·  right drag: orbit  ·  F: frame" +
-                      "  ·  Space: next animation";
+        string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag along a bone: length" +
+                      "  ·  scroll on a bone: radius  ·  R: reset bone  ·  Ctrl+R: reset all" +
+                      $"  ·  M: mirror left / right ({(mirror ? "<b>on</b>" : "off")})  ·  right drag: orbit  ·  wheel: zoom" +
+                      "  ·  F: frame  ·  Space: next animation";
         float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
         GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);
     }
@@ -684,11 +876,11 @@ internal sealed class BoneEditor
             StringBuilder sb = new();
             sb.Append("{\n  \"species\": \"").Append(species).Append("\",\n  \"bones\": [");
             bool first = true;
-            foreach (Bone b in joints.Where(b => b.Edited))
+            foreach (Segment s in segments.Where(s => s.Edited))
             {
-                sb.Append(first ? "\n" : ",\n").Append("    { \"bone\": \"").Append(b.Name).Append("\", \"scale\": ")
-                  .Append(b.Scale.ToString("0.###", CultureInfo.InvariantCulture)).Append(", \"own\": ")
-                  .Append(b.Own.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
+                sb.Append(first ? "\n" : ",\n").Append("    { \"bone\": \"").Append(s.Key).Append("\", \"length\": ")
+                  .Append(s.Length.ToString("0.###", CultureInfo.InvariantCulture)).Append(", \"radius\": ")
+                  .Append(s.Radius.ToString("0.###", CultureInfo.InvariantCulture)).Append(" }");
                 first = false;
             }
             sb.Append(first ? "]\n}\n" : "\n  ]\n}\n");
@@ -708,18 +900,27 @@ internal sealed class BoneEditor
         try
         {
             string text = File.ReadAllText(designPath);
+            if (text.Contains("\"scale\"") && !text.Contains("\"length\""))
+            {
+                // The first version's joint scales: they mean something else now. Kept aside, not applied.
+                string old = Path.ChangeExtension(designPath, ".joint-scales.json");
+                File.Delete(old);
+                File.Move(designPath, old);
+                Plugin.Log.LogInfo($"bone editor: the old joint-scale design moved to {old}");
+                return;
+            }
             int n = 0;
             foreach (Match m in Regex.Matches(text,
-                         "\"bone\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"scale\"\\s*:\\s*([-0-9.eE+]+)\\s*,\\s*\"own\"\\s*:\\s*([-0-9.eE+]+)"))
+                         "\"bone\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"length\"\\s*:\\s*([-0-9.eE+]+)\\s*,\\s*\"radius\"\\s*:\\s*([-0-9.eE+]+)"))
             {
-                Bone b = joints.FirstOrDefault(j => j.Name == m.Groups[1].Value);
-                if (b == null)
+                Segment s = segments.FirstOrDefault(x => x.Key == m.Groups[1].Value);
+                if (s == null)
                     continue;
-                b.Scale = Mathf.Clamp(float.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
-                b.Own = Mathf.Clamp(float.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
+                s.Length = Mathf.Clamp(float.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
+                s.Radius = Mathf.Clamp(float.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), MinFactor, MaxFactor);
                 n++;
             }
-            Plugin.Log.LogInfo($"bone editor: {n} scaled bones from {designPath}; {feet.Length} leg vertices keep the feet grounded");
+            Plugin.Log.LogInfo($"bone editor: {n} shaped bones from {designPath}");
         }
         catch (Exception e)
         {

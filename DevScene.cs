@@ -78,6 +78,7 @@ internal static class DevScene
         foreach (GameObject go in scene.GetRootGameObjects())
             Object.Destroy(go);
         Pet = null;
+        Editor?.Dispose();
         Editor = null;
     }
 
@@ -101,7 +102,7 @@ internal static class DevScene
                 Play(Pet, ClipIndex + 1);
             if (Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
-            UpdateCamera(leftDragOrbits: Editor == null || !Editor.OwnsLeftButton);
+            UpdateCamera(leftDragOrbits: Editor == null || !Editor.OwnsLeftButton, wheelZooms: Editor == null || !Editor.OwnsWheel);
         }
         catch (Exception e)
         {
@@ -274,7 +275,7 @@ internal static class DevScene
         Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
         Timeline.Mark("Nadder animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
-                           $"{Editor.JointCount} bones) ready; " + Timeline.Summary());
+                           $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());
         Frame();
     }
 
@@ -346,7 +347,7 @@ internal static class DevScene
 
     /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the
     /// wheel zooms. F frames the dragon; Space / Backspace: next / previous animation.</summary>
-    private static void UpdateCamera(bool leftDragOrbits)
+    private static void UpdateCamera(bool leftDragOrbits, bool wheelZooms)
     {
         Vector3 mouse = Input.mousePosition, delta = mouse - lastMouse;
         lastMouse = mouse;
@@ -361,7 +362,7 @@ internal static class DevScene
             pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
         }
         float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0)
+        if (wheel != 0 && wheelZooms)
             distance = Mathf.Clamp(distance * Mathf.Pow(0.88f, wheel), 1, 80);
         PlaceCamera(camera);
     }
