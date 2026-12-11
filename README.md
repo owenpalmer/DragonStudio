@@ -60,7 +60,8 @@ item cells and their highlight). The windows' scripts don't come along (they wan
 clicks arrive through NGUI's `UIEventListener` and are handled in the next LateUpdate, once the game's widgets have
 settled their own state. The help line along the bottom is the same game text on the inset sprite.
 
-- **Shape**: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
+- **Shape**: two tabs over the page (the game's tabs, faded downwards): **Bones** and **Parts** (see Parts below).
+  Bones: bones drawn, editing as in the table above. A scrolling panel of sections, like Paint's:
   - **Selected**: the selected bone (name, length, radius, "and the other side" while mirroring) or control (its
     name in a text field to type over: the customisation window's dragon name box, without its window's script; its
     size and bones), or "Inside: <control>"; **Add control** on the selected bone, or for a control **Delete
@@ -72,6 +73,10 @@ settled their own state. The help line along the bottom is the same game text on
     or not (the Selected section's button, like edits on the dragon, does both sides while mirroring). The header
     says how many are on / off.
   - **View**: Mirror left / right, Show bones.
+
+  Parts: no bones drawn (the bone editor's mouse and keys are off; the dragon still takes its default pose under the
+  mouse). **Shapes**: tiles to press and drag onto the dragon (the customisation window's cells; the cube's icon is
+  drawn by `CubeIcon`). **Selected part**: its shape, bone and size (×1: a new part's), Remove part.
 - **Paint**: bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -122,6 +127,31 @@ remembered login. Of those 15 s: 4 s before Unity's clock starts, plugins at 8 s
 the dev scene's own work 1.3 s (pet types, the Nadder bundle, its animations). The plugin logs these milestones on
 the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 10 cores gave 47 s, and the desktop's
 "Not Responding" dialog while Unity started).
+
+## Parts (`Parts.cs`)
+
+Things added onto the dragon; for now one shape, a cube (later: tails, legs, wings, spikes).
+
+- **Adding**: press the Cube tile and drag. Over the dragon the cube sits on the skin under the mouse, up along the
+  skin's normal there (smooth: the vertices' normals, by the hit's barycentric weights; turned to face the camera,
+  for wing membranes), forward along the dragon's own forward flattened onto the surface, its bottom face 20% of its
+  size into the skin (curved skin leaves no gap under the edges). Elsewhere it hangs under the mouse, a corner
+  towards the camera. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
+  triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
+  dropped anywhere else (the sidebar included) it's gone. The dragon holds its default pose while a part is carried.
+- **Editing** (Parts tab only): drag a part to move it the same way (dropped off the dragon, it goes back where it
+  was); wheel on a part: its size (6% a notch, about its base); Delete or **Remove part**: removes the selected one;
+  a click off the parts deselects. The camera's left drag and wheel are left alone while they're on a part.
+- **Size**: a new part is 2% of the skeleton's bind-pose box diagonal (0.21 on the Nadder, a fifth of its head). The
+  skin renderer's bounds are no use for this (twice the dragon).
+- **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
+  the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
+- **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
+  "rotation", "size" }` per part, relative to the bone (written after every change).
+- **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
+  `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
+  bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
+  so it tested a dragon a fifth the size inside the real one; both use the full matrix now.
 
 ## Controls (`BoneEditor.cs`, `controls/`)
 
@@ -245,6 +275,7 @@ component plays on its own.
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
 - `StudioUi.cs`: the sidebar (modes, pages, help line), copies of the game's widgets.
+- `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing), the parts file.
 - `Painter.cs`: colours, texture maps, the paint file.
 - `FileDialog.cs`: the system's file chooser from inside Wine.
 - `docs/editor-ui-mockup.svg`: the sidebar's mockup.

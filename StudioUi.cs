@@ -16,6 +16,13 @@ internal enum StudioMode
     Play,
 }
 
+/// <summary>Shape mode's two tabs: the bones (lengths, radii, controls) and parts added on.</summary>
+internal enum ShapeTab
+{
+    Bones,
+    Parts,
+}
+
 /// <summary>
 /// The editor's sidebar, on the left of the screen: mode tabs (Shape / Paint / Play) over a frame with one page per
 /// mode. It's made only of copies of the game's own widgets, taken from two windows' prefabs that load in the dev
@@ -68,6 +75,9 @@ internal sealed class StudioUi
     /// <summary>The mouse is on the sidebar, or a press that started there is still held: the editor and the camera
     /// leave it alone.</summary>
     public bool HasMouse { get; private set; }
+
+    /// <summary>Is this screen point on the sidebar? (The UI is 768 units tall: the sidebar is Margin + Width wide.)</summary>
+    public bool Covers(Vector2 screen) => root != null && screen.x <= (Margin + Width) * Screen.height / 768f;
 
     // ------------------------------------------------------------------ loading and building
 
@@ -174,6 +184,9 @@ internal sealed class StudioUi
         const string camera = "right drag: orbit  ·  middle drag: pan  ·  wheel: zoom  ·  F: frame the dragon";
         string help = Mode switch // constants: no new string per frame
         {
+            StudioMode.Shape when Tab == ShapeTab.Parts =>
+                "drag a shape from the sidebar onto the dragon  ·  drag a part: move it (off the dragon: it goes back)  ·  " +
+                "wheel on a part: its size  ·  Delete: remove the selected part  ·  " + camera,
             StudioMode.Shape => "hover the dragon: default pose  ·  click empty space: animation  ·  drag a bone: length  ·  " +
                                 "scroll: radius  ·  drag a control: size  ·  double-click: its bones  ·  Esc: back out  ·  " +
                                 "R: reset  ·  Ctrl+R: reset all  ·  M: mirror  ·  " + camera,
@@ -258,8 +271,10 @@ internal sealed class StudioUi
                 Plugin.Log.LogError("sidebar: " + e);
             }
         }
-        if (Mode == StudioMode.Shape)
+        if (Mode == StudioMode.Shape && Tab == ShapeTab.Bones)
             RefreshShape();
+        if (Mode == StudioMode.Shape && Tab == ShapeTab.Parts)
+            RefreshParts();
         FileDialog.Tick();
         if (Mode == StudioMode.Paint)
             TickPaint();
@@ -280,9 +295,39 @@ internal sealed class StudioUi
     private Panel shapePanel;
     private Section controlsSection;
 
+    public ShapeTab Tab { get; private set; } = ShapeTab.Bones;
+    private readonly Dictionary<ShapeTab, GameObject> shapeTabPages = new();
+    private readonly Dictionary<ShapeTab, KAToggleButton> shapeTabs = new();
+    private const float ShapeTabsY = InsetTop - 30, ShapePanelTop = InsetTop - 60;
+
     private void BuildShape(Transform page)
     {
-        Panel panel = shapePanel = BuildPanel(page);
+        // Two tabs over the page: Bones and Parts.
+        Transform row = Child(page, "Tabs").transform;
+        ShapeTab[] tabs = { ShapeTab.Bones, ShapeTab.Parts };
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            ShapeTab tab = tabs[i];
+            shapeTabs[tab] = TabButton(row, "Tab" + tab, ScrollX + (i - 0.5f) * 138, ShapeTabsY, 134, 44, tab.ToString(), 20, down: true,
+                () => SetShapeTab(tab));
+            shapeTabPages[tab] = Child(page, tab + "Tab");
+        }
+        BuildBones(shapeTabPages[ShapeTab.Bones].transform);
+        BuildParts(shapeTabPages[ShapeTab.Parts].transform);
+        SetShapeTab(Tab);
+    }
+
+    private void SetShapeTab(ShapeTab tab)
+    {
+        Tab = tab;
+        foreach (var page in shapeTabPages)
+            page.Value.SetActive(page.Key == tab);
+        shapeTabs[tab].SetChecked(true);
+    }
+
+    private void BuildBones(Transform page)
+    {
+        Panel panel = shapePanel = BuildPanel(page, ShapePanelTop);
         AddSection(panel, "Selected", 208, BuildSelected);
         controlsSection = AddSection(panel, "Controls", 52, _ => { });
         AddSection(panel, "View", 114, BuildView);
@@ -572,6 +617,133 @@ internal sealed class StudioUi
 
     private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
+    // ------------------------------------------------------------------ Shape > Parts
+
+    private Panel partsPanel;
+    private UILabel partTitle, partInfo;
+    private KAButton removePart;
+    private Texture2D cubeIcon;
+
+    private void BuildParts(Transform page)
+    {
+        Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
+        AddSection(panel, "Shapes", 136, BuildShapes);
+        AddSection(panel, "Selected part", 150, BuildSelectedPart);
+        LayoutSections(panel);
+        panel.Scroll.ResetPosition();
+    }
+
+    /// <summary>The shapes to add, as tiles (the customisation window's cells): press one and drag it onto the dragon.</summary>
+    private void BuildShapes(Section section)
+    {
+        Transform body = section.Body;
+        const float x = -SectionWidth / 2f + 60;
+        UITexture tile = Thumb(body, "Cube", x, -56);
+        tile.mainTexture = cubeIcon ??= CubeIcon(128);
+        NGUITools.AddWidgetCollider(tile.gameObject);
+        UIEventListener.Get(tile.gameObject).onPress += (_, down) =>
+        {
+            if (down)
+                pending.Enqueue(() => DevScene.Parts?.BeginNew("cube"));
+        };
+        Label(body, "CubeName", x, -118, 100, 26, 18, "Cube");
+        Label(body, "ShapesHint", x + 136, -56, 150, 90, 17, "Drag a shape\nonto the dragon", Faint);
+    }
+
+    private void BuildSelectedPart(Section section)
+    {
+        Transform body = section.Body;
+        const int w = SectionWidth;
+        Box(body, "PartBox", 0, -50, w, 88);
+        partTitle = Label(body, "PartName", 0, -30, w - 20, 36, 24, "");
+        partInfo = Label(body, "PartInfo", 0, -72, w - 20, 40, 18, "", Faint);
+        removePart = Button(body, "Remove", 0, -124, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
+    }
+
+    private (bool, object, string, float, int) shownPart;
+    private bool partShown;
+
+    private void RefreshParts()
+    {
+        Parts parts = DevScene.Parts;
+        if (parts == null || partTitle == null)
+            return;
+        float wheel = Input.mouseScrollDelta.y;
+        if (HasMouse && wheel != 0)
+            partsPanel.Scroll.Scroll(wheel * 0.1f);
+        var now = (parts.HasSelection, parts.SelectedKey, parts.SelectedBone, (float)Math.Round(parts.SelectedSize, 3), parts.Count);
+        if (partShown && shownPart.Equals(now))
+            return;
+        partShown = true;
+        shownPart = now;
+        if (parts.HasSelection)
+        {
+            SetText(partTitle, parts.SelectedName);
+            SetText(partInfo, $"on {parts.SelectedBone}    size ×{F(parts.SelectedSize)}");
+        }
+        else
+        {
+            SetText(partTitle, parts.Count == 0 ? "No parts yet" : "Click a part");
+            SetText(partInfo, parts.Count == 0 ? "" : parts.Count == 1 ? "1 part on the dragon" : $"{parts.Count} parts on the dragon");
+        }
+        removePart.SetDisabled(!parts.HasSelection);
+    }
+
+    /// <summary>An isometric cube, three shades of the parts' colour, outlined.</summary>
+    private static Texture2D CubeIcon(int n)
+    {
+        Texture2D t = new(n, n, TextureFormat.RGBA32, false) { name = "Cube icon", wrapMode = TextureWrapMode.Clamp };
+        float c = n / 2f, r = n * 0.4f;
+        Vector2 top = new(c, c + r), left = new(c - r * 0.87f, c + r * 0.5f), right = new(c + r * 0.87f, c + r * 0.5f), mid = new(c, c),
+                down = new(0, -r);
+        Vector2[][] faces = { new[] { top, right, mid, left }, new[] { left, mid, mid + down, left + down }, new[] { mid, right, right + down, mid + down } };
+        float[] shades = { 1f, 0.74f, 0.55f };
+        Color face = new(0.85f, 0.83f, 0.78f), edge = new(0.22f, 0.2f, 0.18f);
+        Color32[] pixels = new Color32[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                Vector2 p = new(x + 0.5f, y + 0.5f);
+                Color col = Color.clear;
+                for (int f = 0; f < faces.Length; f++)
+                    if (Inside(faces[f], p))
+                    {
+                        col = EdgeDistance(faces[f], p) < 1.6f ? edge : face * shades[f];
+                        col.a = 1;
+                        break;
+                    }
+                pixels[y * n + x] = col;
+            }
+        t.SetPixels32(pixels);
+        t.Apply();
+        return t;
+    }
+
+    private static bool Inside(Vector2[] poly, Vector2 p)
+    {
+        bool pos = false, neg = false;
+        for (int i = 0; i < poly.Length; i++)
+        {
+            Vector2 a = poly[i], b = poly[(i + 1) % poly.Length];
+            float cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            pos |= cross > 0;
+            neg |= cross < 0;
+        }
+        return !(pos && neg);
+    }
+
+    private static float EdgeDistance(Vector2[] poly, Vector2 p)
+    {
+        float best = float.MaxValue;
+        for (int i = 0; i < poly.Length; i++)
+        {
+            Vector2 a = poly[i], b = poly[(i + 1) % poly.Length], ab = b - a;
+            float k = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+            best = Mathf.Min(best, (a + ab * k - p).magnitude);
+        }
+        return best;
+    }
+
     // ------------------------------------------------------------------ Paint: a scrolling panel of collapsible sections
 
     // The panel fills the inset: content (clipped) from x -156 to 124, the scrollbar right of it.
@@ -601,6 +773,7 @@ internal sealed class StudioUi
     /// <summary>A page's scrolling panel and its sections.</summary>
     private sealed class Panel
     {
+        public float Top;
         public Transform Content;
         public UIScrollView Scroll;
         public readonly List<Section> Sections = new();
@@ -620,13 +793,13 @@ internal sealed class StudioUi
 
     /// <summary>A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the
     /// palette takes drags).</summary>
-    private Panel BuildPanel(Transform page)
+    private Panel BuildPanel(Transform page, float top = ClipTop)
     {
         GameObject content = Child(page, "Scroll");
         UIPanel clip = content.AddComponent<UIPanel>();
         clip.depth = 21;
         clip.clipping = UIDrawCall.Clipping.SoftClip;
-        clip.baseClipRegion = new Vector4(ScrollX, (ClipTop + ClipBottom) / 2, ScrollWidth, ClipTop - ClipBottom);
+        clip.baseClipRegion = new Vector4(ScrollX, (top + ClipBottom) / 2, ScrollWidth, top - ClipBottom);
         clip.clipSoftness = new Vector2(0, 6);
         UIScrollView scroll = content.AddComponent<UIScrollView>();
         scroll.movement = UIScrollView.Movement.Vertical;
@@ -635,16 +808,16 @@ internal sealed class StudioUi
         scroll.disableDragIfFits = true;
         scroll.scrollWheelFactor = 800f; // this NGUI scales wheel input by the UI root's tiny world scale (ModSettings)
         scroll.showScrollBars = UIScrollView.ShowCondition.OnlyIfNeeded;
-        AddScrollBar(page, scroll);
-        return new Panel { Content = content.transform, Scroll = scroll };
+        AddScrollBar(page, scroll, top);
+        return new Panel { Top = top, Content = content.transform, Scroll = scroll };
     }
 
     /// <summary>The Graphics settings' scrollbar, right of the panel (in the sidebar's panel, which isn't clipped).</summary>
-    private void AddScrollBar(Transform page, UIScrollView scroll)
+    private void AddScrollBar(Transform page, UIScrollView scroll, float top)
     {
         const float inset = 26; // room for the arrows at either end
-        float height = ClipTop - ClipBottom - 2 * inset;
-        GameObject bar = Copy(options, ScrollBarPath, page, "ScrollBar", ScrollX + ScrollWidth / 2f + 16, ClipTop - inset, g =>
+        float height = top - ClipBottom - 2 * inset;
+        GameObject bar = Copy(options, ScrollBarPath, page, "ScrollBar", ScrollX + ScrollWidth / 2f + 16, top - inset, g =>
         {
             foreach (string part in new[] { "Background", "Foreground" })
             {
@@ -714,7 +887,7 @@ internal sealed class StudioUi
     /// <summary>Stacks the headers and the open sections' bodies from the top, then lets the scroll view re-measure.</summary>
     private void LayoutSections(Panel panel)
     {
-        float y = ClipTop - 4;
+        float y = panel.Top - 4;
         foreach (Section s in panel.Sections)
         {
             s.Header.localPosition = new Vector3(ScrollX, y - HeaderHeight / 2f, 0);
@@ -981,7 +1154,7 @@ internal sealed class StudioUi
         for (int i = 0; i < Categories.Length; i++)
         {
             string c = Categories[i];
-            categoryTabs[c] = Tab(column, "Cat" + c, -112, InsetTop - 36 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
+            categoryTabs[c] = TabButton(column, "Cat" + c, -112, InsetTop - 36 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
         }
         loopToggle = Toggle(page, "Loop", 0, -264, Width - 64, 50, "Loop", DevScene.Loop, on => DevScene.SetLoop(on));
         BuildClipLists();
@@ -1178,7 +1351,7 @@ internal sealed class StudioUi
     /// <summary>A tab (Settings: Gameplay). Siblings form a radio group. The game's tabs stand in a column, and their
     /// background fades out to the right, into the page beside them; <paramref name="down"/> turns that fade
     /// downwards, for a row of tabs over the page.</summary>
-    private KAToggleButton Tab(Transform parent, string name, float x, float y, int w, int h, string text, int fontSize, bool down, Action onClick)
+    private KAToggleButton TabButton(Transform parent, string name, float x, float y, int w, int h, string text, int fontSize, bool down, Action onClick)
     {
         GameObject go = Copy(options, TabPath, parent, name, x, y, g =>
         {

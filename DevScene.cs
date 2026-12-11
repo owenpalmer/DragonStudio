@@ -34,6 +34,7 @@ internal static class DevScene
     public static BoneEditor Editor { get; private set; }
     public static StudioUi Ui { get; private set; }
     public static Painter Painter { get; private set; }
+    internal static Parts Parts { get; private set; }
     private static Camera camera;
     private static Transform ground;
 
@@ -106,6 +107,8 @@ internal static class DevScene
         Editor = null;
         Painter?.Dispose();
         Painter = null;
+        Parts?.Dispose();
+        Parts = null;
         Ui = null;
     }
 
@@ -122,14 +125,25 @@ internal static class DevScene
                 return;
             Ui?.Tick();
             bool uiHasMouse = Ui != null && Ui.HasMouse;
+            bool partsTab = Ui != null && Ui.Mode == StudioMode.Shape && Ui.Tab == ShapeTab.Parts;
+            if (Parts != null)
+            {
+                Parts.Active = partsTab;
+                Parts.MouseBlocked = uiHasMouse;
+                Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
+                Parts.KeysBlocked = UICamera.inputHasFocus;
+                Parts.Hover(camera);
+            }
             if (Editor != null)
             {
                 Editor.Active = Ui == null || Ui.Mode == StudioMode.Shape;
-                Editor.ShowBones = Ui == null || Ui.ShowBones;
-                Editor.MouseBlocked = uiHasMouse;
-                Editor.KeysBlocked = UICamera.inputHasFocus; // typing a control's name
+                Editor.ShowBones = (Ui == null || Ui.ShowBones) && !partsTab; // the Parts tab: no bones
+                Editor.MouseBlocked = uiHasMouse || (Parts?.HasMouse ?? false);
+                Editor.KeysBlocked = UICamera.inputHasFocus || partsTab; // typing a control's name
+                Editor.HoldPose = Parts?.Dragging ?? false;
             }
             Editor?.Tick(camera);
+            Parts?.Tick(camera); // on the dragon as the editor posed it
             Painter?.Tick();
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
@@ -141,8 +155,9 @@ internal static class DevScene
                 Play(Pet, ClipIndex + 1);
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
-            UpdateCamera(mouse: !uiHasMouse, leftDragOrbits: Editor == null || !Editor.Active || !Editor.OwnsLeftButton,
-                wheelZooms: Editor == null || !Editor.Active || !Editor.OwnsWheel);
+            UpdateCamera(mouse: !uiHasMouse,
+                leftDragOrbits: (Editor == null || !Editor.Active || !Editor.OwnsLeftButton) && !(Parts?.OwnsLeftButton ?? false),
+                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false));
         }
         catch (Exception e)
         {
@@ -311,6 +326,7 @@ internal static class DevScene
         Pet = pet;
         Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
         Painter = new Painter(pet, Species);
+        Parts = new Parts(pet, Species);
         Timeline.Mark("Nadder animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
                            $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());

@@ -184,8 +184,11 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>Bones drawn and pickable (Shape mode's "Show bones"); hidden, the default pose still follows the mouse.</summary>
     public bool ShowBones { get; set; } = true;
 
-    /// <summary>The mouse is on the sidebar: it neither picks bones nor poses the dragon.</summary>
+    /// <summary>The mouse is on the sidebar (or on a part): it neither picks bones nor poses the dragon.</summary>
     public bool MouseBlocked { get; set; }
+
+    /// <summary>The dragon keeps its default pose (a part is being dragged onto it).</summary>
+    public bool HoldPose { get; set; }
 
     /// <summary>A change to one side goes to the other too (M).</summary>
     public bool Mirror
@@ -557,6 +560,8 @@ internal sealed class BoneEditor : IDisposable
 
     public void Tick(Camera camera)
     {
+        if (HoldPose && active)
+            poseTarget = 1;
         pose = Mathf.MoveTowards(pose, poseTarget, Time.unscaledDeltaTime / BlendSeconds);
         ApplyPose();
         Project(camera);
@@ -994,10 +999,12 @@ internal sealed class BoneEditor : IDisposable
             SkinnedMeshRenderer skin = skins[s];
             if (!skin.enabled || !skin.gameObject.activeInHierarchy || triangles[s].Length == 0)
                 continue;
+            // BakeMesh(useScale: true) gives the renderer's own space, unscaled: its whole matrix (with the 4.65 scale the
+            // Nadder's skin has) takes that to the world. (Leaving the scale out tested a dragon a fifth the size.)
             skin.BakeMesh(baked, true);
             baked.GetVertices(bakedVertices);
             List<Vector3> v = bakedVertices;
-            Matrix4x4 toLocal = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one).inverse;
+            Matrix4x4 toLocal = skin.transform.worldToLocalMatrix;
             Vector3 o = toLocal.MultiplyPoint3x4(ray.origin), dir = toLocal.MultiplyVector(ray.direction);
             int[] tri = triangles[s];
             for (int i = 0; i + 2 < tri.Length; i += 3)
