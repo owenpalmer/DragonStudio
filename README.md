@@ -26,6 +26,8 @@ your dragon as it always was, and nothing is sent to the server.
 - **Which way a part points** (Selected part): **Points along the skin** (it stands out of the skin, as spikes do)
   or **Keeps its angle** (a part you made keeps the angle it had on the dragon: legs hang down wherever you put
   them). Parts you made keep their angle, spikes point along the skin.
+- **Moves with the other side** (Selected part): a part you cut from a left or right bone moves like the opposite
+  side, mirrored. Legs added in front then step with the opposite back legs, a trot.
 
 ![Shape, Parts tab: a selected spike and its twin, with its arrows](docs/shape-parts.webp)
 

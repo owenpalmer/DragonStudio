@@ -62,6 +62,8 @@ internal sealed class Parts
         /// <summary>Moved over the skin it keeps the angle it was made with (a part cut at a bone: the one it had on
         /// the dragon, so a leg hangs down anywhere; any other: upright), instead of standing out of the skin.</summary>
         public bool KeepsAngle;
+        /// <summary>A part cut at a side's bone moves as the other side does, mirrored (legs added in front: a trot).</summary>
+        public bool OtherSide;
         public Transform T => Go.transform;
     }
 
@@ -139,6 +141,28 @@ internal sealed class Parts
     public float SelectedSize => selected == null ? 0 : WorldSize(selected) / selected.Kind.NewSize;
 
     public float SelectedLength => selected?.Length ?? 1;
+
+    /// <summary>The selected part is cut at a side's bone: it can move with either side.</summary>
+    public bool SelectedHasSides => selected?.Rig != null && selected.Kind.Bone.Rig.Any(b => b.Other != null);
+    public bool SelectedOtherSide => selected?.OtherSide ?? false;
+
+    /// <summary>The selected part (and its twin, while mirroring) moves with its own side or the other.</summary>
+    public void SetOtherSide(bool other)
+    {
+        if (selected == null || selected.OtherSide == other)
+            return;
+        SetOtherSide(selected, other);
+        if (Mirror && selected.Twin != null)
+            SetOtherSide(selected.Twin, other);
+        Save();
+    }
+
+    private static void SetOtherSide(Part p, bool other)
+    {
+        p.OtherSide = other;
+        if (p.Rig != null)
+            p.Rig.OtherSide = other;
+    }
 
     /// <summary>The selected part keeps its angle (true) or points along the skin (false).</summary>
     public bool SelectedKeepsAngle => selected?.KeepsAngle ?? false;
@@ -686,6 +710,7 @@ internal sealed class Parts
         twin.T.SetPositionAndRotation(Reflect(p.T.position), Quaternion.LookRotation(ReflectDirection(p.T.forward), ReflectDirection(p.T.up)));
         twin.Length = p.Length;
         twin.KeepsAngle = p.KeepsAngle;
+        SetOtherSide(twin, p.OtherSide);
         SetWorldSize(twin, WorldSize(p));
         twin.OnDragon = true;
         if (!twin.Go.activeSelf)
@@ -806,6 +831,7 @@ internal sealed class Parts
         if (kind.Bone != null)
         {
             p.Rig = PartRig.Build(go, kind.Bone, Named, dragonMaterials);
+            p.Rig.OtherSide = p.OtherSide; // kept when it's made again (the other side's cut)
             p.Renderer = go.GetComponent<SkinnedMeshRenderer>();
             p.Material ??= GlowMaterial();
             p.Plain = p.Renderer.sharedMaterials;
@@ -1252,6 +1278,8 @@ internal sealed class Parts
                     sb.Append(", \"mirrored\": true"); // a bone part's other side
                 if (p.KeepsAngle)
                     sb.Append(", \"keepsAngle\": true");
+                if (p.OtherSide)
+                    sb.Append(", \"otherSide\": true");
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -1296,6 +1324,7 @@ internal sealed class Parts
                 Part p = Make(shape, kind);
                 // Without it: pointing along the skin (parts saved before there was a choice were placed that way).
                 p.KeepsAngle = Regex.IsMatch(o, "\"keepsAngle\"\\s*:\\s*true");
+                SetOtherSide(p, Regex.IsMatch(o, "\"otherSide\"\\s*:\\s*true"));
                 Transform t = p.T;
                 t.SetParent(bone, false);
                 if (pos.Length == 3)

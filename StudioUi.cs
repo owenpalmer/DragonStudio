@@ -774,7 +774,7 @@ internal sealed class StudioUi
     {
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
         shapesSection = AddSection(panel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
-        AddSection(panel, "Selected part", 256, BuildSelectedPart);
+        AddSection(panel, "Selected part", 306, BuildSelectedPart);
         AddSection(panel, "View", 58, section =>
             partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
                 on => { if (DevScene.Editor != null) DevScene.Editor.Mirror = on; }));
@@ -860,10 +860,12 @@ internal sealed class StudioUi
             _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(false)));
         keepsAngle = Toggle(body, "KeepsAngle", 0, -176, w, 48, "Keeps its angle", false,
             _ => pending.Enqueue(() => DevScene.Parts?.SetKeepsAngle(true)));
-        removePart = Button(body, "Remove", 0, -230, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
+        otherSide = Toggle(body, "OtherSide", 0, -226, w, 48, "Moves with the other side", false,
+            on => pending.Enqueue(() => DevScene.Parts?.SetOtherSide(on)));
+        removePart = Button(body, "Remove", 0, -280, w - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
     }
 
-    private KAToggleButton alongSkin, keepsAngle;
+    private KAToggleButton alongSkin, keepsAngle, otherSide;
     private (bool, object, string, float, float, int, bool, bool) shownPart;
     private bool partShown;
 
@@ -886,6 +888,8 @@ internal sealed class StudioUi
             alongSkin.SetChecked(any && !keeps);
         if (keepsAngle.IsChecked() != (any && keeps))
             keepsAngle.SetChecked(any && keeps);
+        if (otherSide.IsChecked() != (any && parts.SelectedOtherSide))
+            otherSide.SetChecked(any && parts.SelectedOtherSide);
         if (partShown && shownPart.Equals(now))
             return;
         partShown = true;
@@ -905,6 +909,7 @@ internal sealed class StudioUi
         removePart.SetDisabled(!parts.HasSelection);
         alongSkin.SetDisabled(!parts.HasSelection);
         keepsAngle.SetDisabled(!parts.HasSelection);
+        otherSide.SetDisabled(!parts.HasSelection || !parts.SelectedHasSides);
     }
 
     // ------------------------------------------------------------------ Shape > Parts > Add new part
