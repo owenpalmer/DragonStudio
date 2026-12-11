@@ -289,9 +289,7 @@ internal sealed class Parts
             return;
         }
         Transform t = p.T;
-        Bounds b = p.Kind.Mesh.bounds;
-        float reach = Mathf.Max(b.extents.x, b.extents.z) * WorldSize(p);
-        gizmo.Show(camera, BasePoint(p), t.up, t.right, t.forward, reach, Tip(p));
+        gizmo.Show(camera, BasePoint(p), t.up, t.right, t.forward, Reach(p), Tip(p));
     }
 
     // ------------------------------------------------------------------ lengthening (the tip's arrow)
@@ -439,7 +437,7 @@ internal sealed class Parts
     {
         if (!Mirror)
             return;
-        if (Mathf.Abs(Vector3.Dot(p.T.position - pet.position, pet.right)) < WorldSize(p) * 0.5f)
+        if (Mathf.Abs(Vector3.Dot(BasePoint(p) - pet.position, pet.right)) < Reach(p)) // it would overlap its twin
         {
             if (p.Twin != null)
                 p.Twin.Go.SetActive(false);
@@ -580,6 +578,13 @@ internal sealed class Parts
 
     /// <summary>Its size (relative to its bone) and its length on top: the part's scale.</summary>
     private static void SetLocalSize(Part p, float size) => p.T.localScale = new Vector3(size, size * p.Length, size);
+
+    /// <summary>How far its base reaches out from its axis (world): half a cube's width, a spike's base radius.</summary>
+    private static float Reach(Part p)
+    {
+        Bounds b = p.Kind.Mesh.bounds;
+        return Mathf.Max(b.extents.x, b.extents.z) * WorldSize(p);
+    }
 
     /// <summary>The middle of its top (along its axis).</summary>
     private static Vector3 Tip(Part p) => p.T.TransformPoint(0, p.Kind.TopY, 0);

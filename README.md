@@ -170,7 +170,8 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Mirroring** (on with the bone editor's Mirror): a part off the centre line has a **twin**, its mirror image
   across the dragon's middle (the pet's own left / right: the Nadder's bones are symmetric about its x = 0), on the
   other side's bone (`_L_` / `_R_` swapped; a middle bone is its own), made as soon as a dragged part leaves the
-  centre line. Within half its size of the centre line a part has none: carried there, its twin hides, and dropped
+  centre line. Closer to the centre line than its base reaches out (half a cube's width, a spike's base radius:
+  it would overlap its twin) a part has none: carried there, its twin hides, and dropped
   there, the twin is removed. Moving, sizing and removing one does the same to its twin; with mirroring off they're
   edited apart, still paired (removing one then leaves the other on its own). A twin's rotation is the reflection's
   (forward and up reflected): fine for a cube; a shape with a handedness will need its mesh flipped too.
