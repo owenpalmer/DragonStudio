@@ -273,9 +273,19 @@ internal sealed class StudioUi
             DevScene.Painter?.ResetColors();
             PlaceMarker();
         });
+        // The slot's colour or an image (one from the Textures folder, laid out by the body's UVs like the maps).
+        slotImageToggle = Toggle(page, "SlotImage", 0, 58, Width - 64, 42, "", false, _ =>
+        {
+            if (DevScene.Painter?.HasSlotImage(slot) == true)
+                DevScene.Painter.ClearSlotImage(slot);
+            else
+                ShowFiles(true, slot);
+        });
         SelectSlot(0);
         BuildMaps(page);
     }
+
+    private KAToggleButton slotImageToggle;
 
     // ------------------------------------------------------------------ Paint: texture maps
 
@@ -342,29 +352,40 @@ internal sealed class StudioUi
         ShowFiles(false);
     }
 
-    private void ToggleFiles() => ShowFiles(fileList.childCount == 0);
+    private void ToggleFiles() => ShowFiles(fileList.childCount == 0 || fileSlot >= 0);
 
-    /// <summary>The images in the Textures folder, newest first (six at most), as buttons under the maps.</summary>
-    private void ShowFiles(bool show)
+    private int fileSlot = -1; // the file list is for: a slot's image, or (-1) the selected map
+
+    /// <summary>The images in the Textures folder, newest first (six at most), as buttons under the maps; for the
+    /// selected map, or for slot <paramref name="forSlot"/>.</summary>
+    private void ShowFiles(bool show, int forSlot = -1)
     {
         foreach (Transform c in fileList.Cast<Transform>().ToList())
             Object.Destroy(c.gameObject);
         fileList.DetachChildren();
         if (!show)
+        {
+            if (fileSlot >= 0 && note != null && note.StartsWith("Use which"))
+                note = null;
+            fileSlot = -1;
             return;
+        }
+        fileSlot = forSlot;
         List<string> files = Painter.Images();
         if (files.Count == 0)
         {
             note = "No images yet: Save one, or put PNGs in BepInEx/config/DragonStudio/Textures";
             return;
         }
-        note = "Use which image for " + map + "?";
+        note = "Use which image for " + (fileSlot >= 0 ? Painter.Slots[fileSlot] : map.ToString()) + "?";
         for (int i = 0; i < Math.Min(6, files.Count); i++)
         {
             string file = files[i];
             Button(fileList, "File" + i, i % 2 == 0 ? -76 : 76, -210 - i / 2 * 38, 148, 34, System.IO.Path.GetFileName(file), 15, () =>
             {
-                note = DevScene.Painter != null && DevScene.Painter.Replace(map, file) ? null : "Couldn't read that image";
+                Painter painter = DevScene.Painter;
+                bool ok = painter != null && (fileSlot >= 0 ? painter.SetSlotImage(fileSlot, file) : painter.Replace(map, file));
+                note = ok ? null : "Couldn't read that image";
                 ShowFiles(false);
             });
         }
@@ -385,6 +406,10 @@ internal sealed class StudioUi
               (map == Map.Colours ? "\nThe colours don't apply over it" : "")
             : map switch
             {
+                Map.Colours when Enumerable.Range(0, 3).Any(painter.HasSlotImage) =>
+                    string.Join(", ", Enumerable.Range(0, 3).Where(painter.HasSlotImage)
+                        .Select(i => Painter.Slots[i] + ": " + System.IO.Path.GetFileName(painter.SlotFile(i))).ToArray()) +
+                    "\nBaked into one map, reloads when a file changes",
                 Map.Colours => "The detail map tinted by your colours, where the mask says",
                 Map.Detail => "The game's: grey where your colours go",
                 Map.Mask => "The game's: black Skin, green Pattern, blue Details, red untinted",
@@ -402,6 +427,9 @@ internal sealed class StudioUi
     {
         slot = s;
         slotButtons[s].SetChecked(true);
+        slotImageToggle?.SetText(Painter.Slots[s] + ": use an image");
+        if (fileSlot >= 0)
+            ShowFiles(false);
         PlaceMarker();
     }
 
@@ -414,6 +442,8 @@ internal sealed class StudioUi
             if (swatches[i].color != painter.GetColor(i))
                 swatches[i].color = painter.GetColor(i);
         RefreshMaps(painter);
+        if (slotImageToggle.IsChecked() != painter.HasSlotImage(slot)) // it shows the slot's state, whatever was clicked
+            slotImageToggle.SetChecked(painter.HasSlotImage(slot));
         if (!markerPlaced)
             PlaceMarker();
         if (picking && Input.GetMouseButton(0))
