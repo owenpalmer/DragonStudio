@@ -21,24 +21,25 @@ Broad Wing Nadders in the game.
   `KAUI.OnClick`) instead of sending `OnClick` to the widget, so a `UIEventListener` on it never hears one (sending
   `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The studio UI's widgets belong to no window, so
   theirs come through as plain NGUI events.
-- **Over the game**: the button opens the same studio as the dev boot, as a second scene (`DragonStudio`) next to the
-  level, its stage 5000 below the level's origin (its camera reaches 500, so nothing of the level is in view), the
-  level still loaded and running underneath. While it's open: every camera of the game is off (checked every frame:
-  the customization window's preview camera comes back on otherwise) along with their `UICamera`s and every light of
-  the level (they'd light the studio's dragon); the game's UI camera (`PfKAUIManager`, which the studio UI shares) draws
-  and sends clicks to only the studio UI's own layer (`StudioUi.Layer`, 20, unused by the game), so the game's windows
-  are hidden and inert without being touched; the system cursor is shown. Not done over the game: the dev boot's
-  lighter settings (no physics, 30 fps) and its audio listener (the level's camera's stays). The studio's dragon is
-  made kinematic (physics runs). **Back to game** (top right, a copy of the Settings window's button) closes it at the
-  start of the next frame: the studio's objects and scene go and everything switched off comes back on. That list
-  (Unity objects and plain values) is kept in AppDomain data, so a build hot-reloaded while the studio is open can
-  still close it.
-- **The game's current dragon and the studio's scene**: the studio's scene is the active one while it's open (its
-  lighting is the active scene's), and the game's current dragon destroys itself when the active scene changes
-  (`SanctuaryManager` hooks `SanctuaryPet.OnSceneChanged` to `SceneManager.activeSceneChanged`, for level changes).
-  So it's unhooked while the studio is open and hooked again after (without this, your dragon was gone from the hub
-  after every visit to the studio). Anything else the game creates while the studio is open lands in the studio's
-  scene and goes with it.
+- **Over the game** (`GameSession.cs`): the button opens the same studio as the dev boot (scene `DragonStudio`, its
+  stage still 5000 below the origin) **in place of the level** (the user's call: nothing of the level should run behind
+  the studio). Freezing the level in place was tried first: deactivating its roots saved about half a core but lost
+  its ambient sounds on the way back and destroyed the dragon's `AvatarFollower`, so the level goes the game's way
+  instead. Opening: where the player stands is kept (the last position on the ground, or swimming; none when flying),
+  `SnChannel.KillAll()`, `AvAvatar.SetActive(false)`, the studio's scene is made and made active, then every other
+  scene is unloaded and, once they're gone, the level's bundle is released and unused assets freed (what the game's
+  own transition does, `RsResourceManager.ProcessTransitionLevel`). Measured over the hub: 147% → 83% of a core, 198
+  → 126 MB allocated. The game's current dragon goes with the level's scene (the studio's dragon is its own copy).
+  The game's managers stay (DontDestroyOnLoad): any camera or light of theirs is off (checked every frame) along with
+  their `UICamera`s, and the game's UI camera (`PfKAUIManager`, which the studio UI shares) draws and sends clicks to
+  only the studio UI's own layer (`StudioUi.Layer`, 20, unused by the game); the system cursor is shown. The studio's
+  dragon is made kinematic. **Back to game** (top right) closes it at the start of the next frame: the studio's
+  objects go, what was switched off comes back on, and `RsResourceManager.LoadLevel` loads the level again (its
+  loading screen replaces the studio's scene, the dragon is made again, the MMO room joined), with
+  `AvAvatar.pStartLocation = pSpawnAtSetPosition` and the kept position, as the avatar customization does it. The
+  journal the studio was opened from goes with the level; tested from its Studio button: back on the same spot, the
+  avatar idle, no window left holding input. What was changed is kept in AppDomain data (Unity objects and plain
+  values), so a build hot-reloaded while the studio is open can still close it.
 - The studio edits the species' design (the same files as the dev boot); which Broad Wing Nadder it was opened from
   doesn't matter.
 - **The design on the dragons in the game** (`GameLooks.cs`): every one of the player's own Broad Wing Nadders the
@@ -138,7 +139,12 @@ it out from one description (`BuildTopBar`): the Settings window's base and fram
 fitted inside the frame by what its widgets visibly draw, nothing placed by hand. Its root is its own
 (`Ui.Root(StudioUi.BarName)`, in the studio's scene, on the studio's layer, panel depth 30: over the panels, under the
 help window); `Teardown` hides it. F12 shows SodUi's dev tools over it (outlines, what's under the mouse, the report;
-`Ui.DevToolsHaveMouse` keeps the camera off the panel). Under it, on the left, the mode's page; on the right, in Shape mode only, the shape library and the
+`Ui.DevToolsHaveMouse` keeps the camera off the panel). Under it, on the left, the mode's page: the panel itself is
+SodUi's too (`BuildLeft`: `Ui.Panel` at `Edge.Left`, flush against the screen's side and meeting the bar's edge, the
+user's call), and so is Shape mode's selection (the name box, the factor rows, the toggles and buttons for a bone, a
+control or a part, bound to the values `RefreshSelection` keeps: texts only when they change, so no garbage every
+frame). The Texture and Animations pages and the part maker are still placed by hand, in the old root (panel depth
+20, drawn over SodUi's panel at depth 10), in the same place; on the right, in Shape mode only, the shape library and the
 controls list; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
 dragon under it stays clickable). Everything is a copy of the game's own widgets
 from two windows' prefabs that load in the dev scene without a login: the Settings window (`PfUiOptionsDO`: its dark
@@ -557,7 +563,7 @@ component plays on its own.
 - `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`; opened
   by the dev boot or over the game.
-- `GameSession.cs`: the Studio button on the customization screen, opening the studio over the game and closing it.
+- `GameSession.cs`: the Studio button on the customization screen, opening the studio in place of the level and loading the level again after.
 - `GameLooks.cs`: the design on the player's Broad Wing Nadders in the game.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the

@@ -12,7 +12,8 @@ your dragon as it always was, and nothing is sent to the server.
 ## Features
 
 - **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
-  over the game; **Back to game** closes it. The game keeps running underneath.
+  in place of the level you're in (the level is unloaded while you design: nothing of it runs or plays behind the
+  studio); **Back to game** loads the level again, with its usual loading screen, and puts you back where you stood.
 - **Shape**: bones, controls and parts in one mode. Click one on the dragon to select it (hovering lights it up; the
   skin itself does nothing). The panel on the left then shows what it is, its values as sliders (length, thickness,
   size), its options and actions, and it gets handles, the same for everything: an **arrow at its end** for its

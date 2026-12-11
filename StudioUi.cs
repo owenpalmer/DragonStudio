@@ -52,11 +52,12 @@ internal sealed class StudioUi
 
     // Layout in UI pixels: the game's UI camera shows 768 of them from top to bottom, whatever the window's size. The
     // top bar is BarHeight high, the whole width. The left panel's origin is the screen's left middle plus
-    // (Margin + Width / 2, 0); it spans Top (6 under the bar) to 10 above the screen's bottom. Pages draw inside the
-    // inset: x within ±158, y from InsetTop to InsetBottom. The right panel (Shape mode) is the same height, RightWidth wide, Margin from the right edge.
-    private const int Width = 352, Margin = 12, BarHeight = 89, RightWidth = 320;
-    private const int Height = 768 - BarHeight - 6 - 10; // the panels: under the bar, 10 off the bottom
-    private const float Top = 384 - BarHeight - 6, InsetTop = Top - 16, InsetBottom = Top - Height + 16;
+    // (Width / 2, 0); it spans Top (right under the bar) to the screen's bottom, flush against the screen's edge (the
+    // user's call: floating panels looked loose). Pages draw inside the inset: x within ±158, y from InsetTop to
+    // InsetBottom. The right panel (Shape mode) is the same height, RightWidth wide, flush against the right edge.
+    private const int Width = 352, BarHeight = 89, RightWidth = 320;
+    private const int Height = 768 - BarHeight; // the panels: from under the bar to the bottom
+    private const float Top = 384 - BarHeight, InsetTop = Top - 16, InsetBottom = Top - Height + 16;
 
     private static readonly Color Gold = new(1f, 0.83f, 0.3f), Faint = new(0.75f, 0.78f, 0.72f);
 
@@ -85,10 +86,10 @@ internal sealed class StudioUi
     private static float Unit => Screen.height / 768f; // pixels per UI unit
 
     /// <summary>The view of the dragon is what the UI leaves free, in pixels: right of the left panel...</summary>
-    public float ViewLeft => Built ? (Margin + Width) * Unit : 0;
+    public float ViewLeft => Built ? Width * Unit : 0;
 
     /// <summary>...left of the right panel (when it's shown: Shape mode)...</summary>
-    public float ViewRight => Built && rightBar != null && rightBar.activeSelf ? Screen.width - (Margin + RightWidth) * Unit : Screen.width;
+    public float ViewRight => Built && rightBar != null && rightBar.activeSelf ? Screen.width - RightWidth * Unit : Screen.width;
 
     /// <summary>...and below the top bar (from the screen's bottom).</summary>
     public float ViewTop => Built ? Screen.height - BarHeight * Unit : Screen.height;
@@ -147,22 +148,16 @@ internal sealed class StudioUi
         a.side = UIAnchor.Side.Left;
         a.runOnlyOnce = false;
         Transform side = Child(anchor.transform, "Sidebar").transform;
-        side.localPosition = new Vector3(Margin + Width / 2f, 0, 0);
+        side.localPosition = new Vector3(Width / 2f, 0, 0);
 
-        // The Settings window's backdrop, in its proportions: base, frame 24 x 18 smaller and 8 up, content inset.
-        float middle = Top - Height / 2f;
-        UISprite frameBase = Sprite(options, BasePath, side, "Base", 0, middle, Width, Height, -30);
-        Sprite(options, FramePath, side, "Frame", 0, middle + 8, Width - 24, Height - 18, -29);
-        Sprite(options, InsetPath, side, "Inset", 0, (InsetTop + InsetBottom) / 2, Width - 36, Mathf.RoundToInt(InsetTop - InsetBottom), -28);
-        // A collider over all of it: clicks on the sidebar's empty parts stay off the dragon.
-        BoxCollider block = frameBase.gameObject.AddComponent<BoxCollider>();
-        block.size = new Vector3(Width, Height, 1);
-
+        // The panel itself (the Settings window's backdrop) is SodUi's (BuildLeft); the pages not moved to SodUi yet are
+        // drawn over it from here, in the same place (this root's panel is drawn after it).
         StudioMode[] modes = { StudioMode.Shape, StudioMode.Paint, StudioMode.Play };
         foreach (StudioMode mode in modes)
             pages[mode] = Child(side, mode + "Page");
         BuildHelp();
         BuildTopBar(modes);
+        BuildLeft();
         BuildRight();
         BuildHint();
         BuildShape(pages[StudioMode.Shape].transform);
@@ -369,7 +364,7 @@ internal sealed class StudioUi
         Transform anchor = Anchored("Anchor-Right", UIAnchor.Side.Right).transform;
         rightBar = Child(anchor, "RightPanel");
         Transform side = rightBar.transform;
-        side.localPosition = new Vector3(-(Margin + RightWidth / 2f), 0, 0);
+        side.localPosition = new Vector3(-RightWidth / 2f, 0, 0);
         float middle = Top - Height / 2f;
         UISprite b = Sprite(options, BasePath, side, "Base", 0, middle, RightWidth, Height, -30);
         Sprite(options, FramePath, side, "Frame", 0, middle + 8, RightWidth - 24, Height - 18, -29);
@@ -464,12 +459,15 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ per frame
 
+    /// <summary>Is <paramref name="go"/> part of what SodUi shows under <paramref name="surface"/>?</summary>
+    private static bool On(GameObject go, string surface) => Ui.Root(surface) is { } r && go.transform.IsChildOf(r.transform);
+
     public void Tick()
     {
         if (root == null)
             return;
-        GameObject hovered = UICamera.hoveredObject, bar = Ui.Root(BarName);
-        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || bar != null && hovered.transform.IsChildOf(bar.transform)) ||
+        GameObject hovered = UICamera.hoveredObject;
+        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName)) ||
                     Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
         bool down = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2);
         bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
@@ -526,104 +524,114 @@ internal sealed class StudioUi
         Part,
     }
 
-    /// <summary>A slider for a factor, on a log scale (×0.5 and ×2 equally far from ×1), its value written beside it.</summary>
+    /// <summary>A factor's row as the selection has it: its slider's place (0 to 1, on a log scale: ×0.5 and ×2
+    /// equally far from ×1) and its value as written beside it (a new text only when it changes: no garbage every
+    /// frame, which means more frequent collections, which stall).</summary>
     private sealed class ValueRow
     {
-        public GameObject Go;
-        public UISlider Slider;
-        public UILabel Value;
-        public float Min = 0.25f, Max = 4f;
+        public float Min = 0.25f, Max = 4f, Place = 0.5f;
+        public string Text = "×1.00";
         public int ShownHundredths = int.MinValue;
+        public float Factor(float place) => Mathf.Exp(Mathf.Lerp(Mathf.Log(Min), Mathf.Log(Max), place));
     }
 
-    private GameObject selectionPage, noneGroup, boneGroup, controlGroup, partGroup;
-    private Selection shownKind = (Selection)(-1);
-    private UILabel selTitle, selSub;
-    private UIInput controlName;
-    private object nameFor; // the control whose name the field holds
-    private ValueRow boneLength, boneThickness, controlLength, controlThickness, controlSize, partSize, partLength;
-    private KAToggleButton boneMirror, controlMirror, partMirror, alongSkin, keepsAngle, otherSide;
-    private KAButton makeControl, deleteControl;
-    private UILabel deleteControlText;
+    public const string LeftName = "dragon-studio-left";
+    private Selection shownKind = Selection.None;
+    private bool makerBusy; // the part maker has the left panel (its page, by hand, over it)
+    private string selTitle = "", selSub = "", deleteText = "Delete control";
+    private readonly ValueRow boneLength = new(), boneThickness = new(), controlLength = new(), controlThickness = new(),
+                              controlSize = new(), partSize = new(), partLength = new();
     private Action saveOnRelease; // a slider was dragged: saved once the button is up
     private (Selection, object, string, int, bool, bool) shownHeader;
     private bool headerShown;
 
-    /// <summary>The Shape page: a box naming what's selected (a control's name can be typed over), then that thing's
-    /// values, options and actions; rarer actions at the bottom, under More. In place of all that while a part is being
-    /// made: the part maker's steps.</summary>
-    private void BuildShape(Transform page)
+    /// <summary>The Shape page by hand: only the part maker now (the selection is SodUi's, in BuildLeft).</summary>
+    private void BuildShape(Transform page) => BuildNewPart(page);
+
+    /// <summary>The left panel (SodUi), flush against the screen's left side under the bar. In Shape mode: a box naming
+    /// what's selected (a control's name can be typed over), then that thing's values, options and actions; rarer
+    /// actions at the bottom, under More. Its texts and values are kept by RefreshSelection; what's asked every frame
+    /// is guarded (a click on Remove takes the selection away before the panel hides that page).</summary>
+    private void BuildLeft()
     {
-        selectionPage = Child(page, "Selection");
-        Transform t = selectionPage.transform;
-        Box(t, "SelBox", 0, BoxY, PanelW, 92);
-        selTitle = Label(t, "Title", 0, TitleY, PanelW - 20, 36, 24, "");
-        controlName = NameField(t, "ControlName", 0, TitleY - 4, PanelW - 32);
-        controlName.gameObject.SetActive(false);
-        selSub = Label(t, "Sub", 0, SubY, PanelW - 20, 40, 17, "", Faint, lines: 2);
-        noneGroup = BuildNothing(t);
-        boneGroup = BuildBone(t);
-        controlGroup = BuildControl(t);
-        partGroup = BuildPart(t);
-        BuildNewPart(page);
+        BoneEditor E() => DevScene.Editor;
+        BoneEditor Picked() => DevScene.Editor is { HasSelection: true } e ? e : null;
+        Parts P() => DevScene.Parts is { HasSelection: true } p ? p : null;
+        bool Is(Selection s) => shownKind == s;
+
+        Node selection = Ui.Stack(
+                Ui.Box(Ui.Stack(
+                        Ui.Label(() => selTitle, 24).Centered().MaxWidth(PanelW - 24).If(() => !Is(Selection.Control)),
+                        Ui.TextField(() => E() is { SelectedIsControl: true } e ? e.SelectedControlName : "", RenameControl)
+                          .If(() => Is(Selection.Control)),
+                        Ui.Label(() => selSub, 17, Faint).Centered())
+                    .Centered().Gap(4)).Height(92),
+                Ui.Stack(
+                        Heading("The whole dragon"),
+                        WideButton("Reset all proportions", () => E()?.ResetAll()))
+                    .Gap(8).If(() => Is(Selection.None)),
+                Ui.Stack(
+                        FactorRow("Length", boneLength, f => EditBones(e => e.SetSelectedLength(f))),
+                        FactorRow("Thickness", boneThickness, f => EditBones(e => e.SetSelectedRadius(f))),
+                        MirrorToggle(),
+                        SmallButton("Reset", () => E()?.ResetSelected()).Width(160).Align(0.5f),
+                        Heading("More"),
+                        WideButton("Make this bone a control", () => E()?.AddControl()).Disabled(() => !(Picked()?.CanAddControl ?? false)))
+                    .Gap(8).If(() => Is(Selection.Bone)),
+                Ui.Stack(
+                        // Length and thickness go on every bone in it (on top of their own), size scales the whole branch.
+                        FactorRow("Length", controlLength, f => EditBones(e => e.SetSelectedLength(f))),
+                        FactorRow("Thickness", controlThickness, f => EditBones(e => e.SetSelectedRadius(f))),
+                        FactorRow("Size", controlSize, f => EditBones(e => e.SetSelectedSize(f))),
+                        MirrorToggle(),
+                        Ui.Row(SmallButton("Reset", () => E()?.ResetSelected()), SmallButton("Edit its bones", () => E()?.EnterSelected())).Gap(16),
+                        Heading("More"),
+                        Ui.Button(() => deleteText, () => E()?.RemoveControl()).Scale(ButtonScale))
+                    .Gap(8).If(() => Is(Selection.Control)),
+                Ui.Stack(
+                        FactorRow("Size", partSize, f => EditParts(p => p.SetSelectedSize(f))),
+                        FactorRow("Length", partLength, f => EditParts(p => p.SetSelectedLength(f))).If(() => P()?.SelectedCanLengthen ?? false),
+                        // Mirrored: a twin on the other side, edited with it (M too).
+                        RowToggle("Mirror left / right", () => P()?.SelectedMirroring ?? false, on => DevScene.Parts?.SetMirroring(on)),
+                        // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own
+                        // angle. A click on a ticked one would untick it: the part's own setting decides, every frame.
+                        Heading("Points"),
+                        RowToggle("Along the skin", () => !(P()?.SelectedKeepsAngle ?? false), _ => DevScene.Parts?.SetKeepsAngle(false)),
+                        RowToggle("Keeps its angle", () => P()?.SelectedKeepsAngle ?? false, _ => DevScene.Parts?.SetKeepsAngle(true)),
+                        RowToggle("Moves with the other side", () => P()?.SelectedOtherSide ?? false, on => DevScene.Parts?.SetOtherSide(on))
+                            .Disabled(() => !(P()?.SelectedHasSides ?? false)),
+                        WideButton("Remove part", () => DevScene.Parts?.RemoveSelected()))
+                    .Gap(8).If(() => Is(Selection.Part)))
+            .Gap(12).If(() => Mode == StudioMode.Shape && !makerBusy);
+
+        Ui.Show(LeftName, Ui.Panel(selection, Width, Height), Edge.Left, depth: 10, layer: layer);
     }
 
-    private GameObject BuildNothing(Transform parent)
-    {
-        GameObject g = Child(parent, "Nothing");
-        Transform t = g.transform;
-        HelpLabel(t, "Whole", -PanelW / 2f + 4, RowsTop, PanelW, 17, "The whole dragon", Faint, height: 26);
-        Button(t, "ResetAll", 0, RowsTop - 42, PanelW - 20, 40, "Reset all proportions", 18, () => DevScene.Editor?.ResetAll(), scale: 0.72f);
-        return g;
-    }
+    private const float ButtonScale = 0.7f; // the panel's buttons: the game's at 70% (about 44 high)
 
-    private GameObject BuildBone(Transform parent)
-    {
-        GameObject g = Child(parent, "Bone");
-        Transform t = g.transform;
-        boneLength = FactorRow(t, "Length", RowsTop, f => EditBones(e => e.SetSelectedLength(f)));
-        boneThickness = FactorRow(t, "Thickness", RowsTop - 50, f => EditBones(e => e.SetSelectedRadius(f)));
-        boneMirror = Toggle(t, "Mirror", 0, RowsTop - 106, PanelW, 48, "Mirror left / right", true, SetEditorMirror);
-        Button(t, "Reset", 0, RowsTop - 160, 160, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
-        HelpLabel(t, "More", -PanelW / 2f + 4, RowsTop - 214, PanelW, 17, "More", Faint, height: 26);
-        makeControl = Button(t, "MakeControl", 0, RowsTop - 252, PanelW - 20, 40, "Make this bone a control", 18,
-            () => DevScene.Editor?.AddControl(), scale: 0.72f);
-        return g;
-    }
+    private static Node Heading(string text) => Ui.Stack(Ui.Space(4), Ui.Label(text, 17, Faint));
 
-    private GameObject BuildControl(Transform parent)
-    {
-        GameObject g = Child(parent, "Control");
-        Transform t = g.transform;
-        // Length and thickness go on every bone in it (on top of their own), size scales the whole branch.
-        controlLength = FactorRow(t, "Length", RowsTop, f => EditBones(e => e.SetSelectedLength(f)));
-        controlThickness = FactorRow(t, "Thickness", RowsTop - 50, f => EditBones(e => e.SetSelectedRadius(f)));
-        controlSize = FactorRow(t, "Size", RowsTop - 100, f => EditBones(e => e.SetSelectedSize(f)));
-        controlMirror = Toggle(t, "Mirror", 0, RowsTop - 156, PanelW, 48, "Mirror left / right", true, SetEditorMirror);
-        Button(t, "Reset", -77, RowsTop - 210, 142, 40, "Reset", 18, () => DevScene.Editor?.ResetSelected(), scale: 0.72f);
-        Button(t, "EditBones", 77, RowsTop - 210, 142, 40, "Edit its bones", 18, () => DevScene.Editor?.EnterSelected(), scale: 0.72f);
-        HelpLabel(t, "More", -PanelW / 2f + 4, RowsTop - 264, PanelW, 17, "More", Faint, height: 26);
-        deleteControl = Button(t, "Delete", 0, RowsTop - 302, PanelW - 20, 40, "Delete control", 18,
-            () => DevScene.Editor?.RemoveControl(), scale: 0.72f);
-        deleteControlText = deleteControl.GetComponentInChildren<UILabel>(true);
-        return g;
-    }
+    private static SoDMods.SodUi.Button WideButton(string text, Action onClick) => Ui.Button(text, onClick).Scale(ButtonScale);
 
-    private GameObject BuildPart(Transform parent)
+    private static SoDMods.SodUi.Button SmallButton(string text, Action onClick) => Ui.Button(text, onClick).Scale(ButtonScale);
+
+    private static SoDMods.SodUi.Toggle RowToggle(string text, Func<bool> get, Action<bool> set) => Ui.Toggle(text, get, set).Height(48).FontSize(22);
+
+    private static SoDMods.SodUi.Toggle MirrorToggle() =>
+        RowToggle("Mirror left / right", () => DevScene.Editor?.Mirror ?? true, SetEditorMirror);
+
+    /// <summary>A row: its name on the left, the slider, the value (×1.00) on the right.</summary>
+    private static Node FactorRow(string name, ValueRow row, Action<float> changed) =>
+        Ui.Row(Ui.Label(name, 19).Width(92), Ui.Slider(() => row.Place, v => changed(row.Factor(v))), Ui.Label(() => row.Text, 18, Faint).Width(60))
+          .Gap(4);
+
+    /// <summary>The name box's text once typing ends: the control's new name. Typing ends before the editor sees the
+    /// click that ended it (NGUI deselects in Update, SodUi takes it in its coroutine, the editor picks in LateUpdate),
+    /// so the selected control is still the one the name was typed for.</summary>
+    private static void RenameControl(string name)
     {
-        GameObject g = Child(parent, "Part");
-        Transform t = g.transform;
-        partSize = FactorRow(t, "Size", RowsTop, f => EditParts(p => p.SetSelectedSize(f)));
-        partLength = FactorRow(t, "Length", RowsTop - 50, f => EditParts(p => p.SetSelectedLength(f)));
-        // Mirrored: a twin on the other side, edited with it (M too).
-        partMirror = Toggle(t, "Mirror", 0, RowsTop - 106, PanelW, 48, "Mirror left / right", false, on => DevScene.Parts?.SetMirroring(on));
-        // Which way it points (one or the other, like two radio buttons): out of the skin, or at its own angle.
-        HelpLabel(t, "Points", -PanelW / 2f + 4, RowsTop - 150, PanelW, 17, "Points", Faint, height: 26);
-        alongSkin = Toggle(t, "AlongSkin", 0, RowsTop - 186, PanelW, 48, "Along the skin", false, _ => DevScene.Parts?.SetKeepsAngle(false));
-        keepsAngle = Toggle(t, "KeepsAngle", 0, RowsTop - 236, PanelW, 48, "Keeps its angle", false, _ => DevScene.Parts?.SetKeepsAngle(true));
-        otherSide = Toggle(t, "OtherSide", 0, RowsTop - 292, PanelW, 48, "Moves with the other side", false, on => DevScene.Parts?.SetOtherSide(on));
-        Button(t, "Remove", 0, RowsTop - 352, PanelW - 20, 40, "Remove part", 18, () => DevScene.Parts?.RemoveSelected(), scale: 0.72f);
-        return g;
+        if (DevScene.Editor is { SelectedIsControl: true } editor)
+            editor.RenameControl(name);
     }
 
     private static void SetEditorMirror(bool on)
@@ -648,49 +656,23 @@ internal sealed class StudioUi
         saveOnRelease = () => DevScene.Parts?.Commit();
     }
 
-    /// <summary>A row: its name on the left, the slider, the value (×1.00) on the right.</summary>
-    private ValueRow FactorRow(Transform parent, string name, float y, Action<float> changed)
-    {
-        ValueRow row = new() { Go = Child(parent, name) };
-        Transform t = row.Go.transform;
-        HelpLabel(t, "Label", -PanelW / 2f + 4, y, 92, 19, name, Color.white, height: 30);
-        row.Slider = Slider(t, "Slider", 12, y, 140, v => changed(Mathf.Exp(Mathf.Lerp(Mathf.Log(row.Min), Mathf.Log(row.Max), v))));
-        row.Value = Label(t, "Value", PanelW / 2f - 30, y, 60, 28, 18, "", Faint);
-        return row;
-    }
-
-    /// <summary>A row's slider and value from the selection (not while a slider is being dragged).</summary>
-    private void Sync(ValueRow row, float value, float min, float max)
+    /// <summary>A row's slider place and value from the selection (the slider itself leaves it alone while dragged).</summary>
+    private static void Sync(ValueRow row, float value, float min, float max)
     {
         row.Min = min;
         row.Max = max;
-        if (!sliding)
-        {
-            float v = Mathf.InverseLerp(Mathf.Log(min), Mathf.Log(max), Mathf.Log(Mathf.Max(value, 1e-4f)));
-            if (Mathf.Abs(row.Slider.value - v) > 0.002f)
-            {
-                syncingSliders = true;
-                row.Slider.value = v;
-                syncingSliders = false;
-            }
-        }
+        row.Place = Mathf.InverseLerp(Mathf.Log(min), Mathf.Log(max), Mathf.Log(Mathf.Max(value, 1e-4f)));
         int hundredths = Mathf.RoundToInt(value * 100);
         if (hundredths != row.ShownHundredths)
         {
             row.ShownHundredths = hundredths;
-            SetText(row.Value, "×" + F(value));
+            row.Text = "×" + F(value);
         }
     }
 
-    private static void Check(KAToggleButton toggle, bool on)
-    {
-        if (toggle.IsChecked() != on)
-            toggle.SetChecked(on);
-    }
-
-    /// <summary>The left panel for what's selected now: the selected part, else the bone editor's control or bone, else
-    /// nothing. Texts only when something they show changed (garbage every frame means more frequent collections, which
-    /// stall); sliders and ticks every frame (they follow the handles, the wheel and the keys).</summary>
+    /// <summary>What the left panel shows: the selected part, else the bone editor's control or bone, else nothing.
+    /// Texts only when something they show changed; values every frame (they follow the handles, the wheel and the
+    /// keys).</summary>
     private void RefreshSelection()
     {
         BoneEditor editor = DevScene.Editor;
@@ -702,68 +684,50 @@ internal sealed class StudioUi
         if (kind != shownKind)
         {
             shownKind = kind;
-            noneGroup.SetActive(kind == Selection.None);
-            boneGroup.SetActive(kind == Selection.Bone);
-            controlGroup.SetActive(kind == Selection.Control);
-            partGroup.SetActive(kind == Selection.Part);
-            controlName.gameObject.SetActive(kind == Selection.Control);
             headerShown = false;
         }
-        if (editor != null)
-            RefreshControlName(editor, kind == Selection.Control);
 
         switch (kind)
         {
             case Selection.Bone:
                 Sync(boneLength, editor.SelectedLength, BoneEditor.FactorMin, BoneEditor.FactorMax);
                 Sync(boneThickness, editor.SelectedRadius, BoneEditor.FactorMin, BoneEditor.FactorMax);
-                Check(boneMirror, editor.Mirror);
                 Header((kind, editor.SelectedLabel, editor.InsideName, 0, editor.Mirror && editor.SelectedHasTwin, editor.CanAddControl), () =>
                 {
-                    SetText(selTitle, editor.SelectedLabel);
-                    SetText(selSub, (editor.InsideName is { } inside ? "a bone of " + inside : "a bone in no control") +
-                                    (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : ""));
-                    makeControl.SetDisabled(!editor.CanAddControl);
+                    selTitle = editor.SelectedLabel;
+                    selSub = (editor.InsideName is { } inside ? "a bone of " + inside : "a bone in no control") +
+                             (editor.Mirror && editor.SelectedHasTwin ? "\nand the other side" : "");
                 });
                 break;
             case Selection.Control:
                 Sync(controlLength, editor.SelectedLength, BoneEditor.FactorMin, BoneEditor.FactorMax);
                 Sync(controlThickness, editor.SelectedRadius, BoneEditor.FactorMin, BoneEditor.FactorMax);
                 Sync(controlSize, editor.SelectedSize, editor.SelectedSizeMin, editor.SelectedSizeMax);
-                Check(controlMirror, editor.Mirror);
                 Header((kind, editor.SelectedControlKey, null, editor.SelectedControlBones, editor.Mirror && editor.SelectedControlHasTwin,
                         editor.SelectedControlIsDefault), () =>
                 {
-                    SetText(selTitle, "");
-                    SetText(selSub, $"a control of {editor.SelectedControlBones} bones" +
-                                    (editor.Mirror && editor.SelectedControlHasTwin ? "\nand the other side" : ""));
-                    SetText(deleteControlText, editor.SelectedControlIsDefault ? "Turn this control off" : "Delete control");
+                    selTitle = "";
+                    selSub = $"a control of {editor.SelectedControlBones} bones" +
+                             (editor.Mirror && editor.SelectedControlHasTwin ? "\nand the other side" : "");
+                    deleteText = editor.SelectedControlIsDefault ? "Turn this control off" : "Delete control";
                 });
                 break;
             case Selection.Part:
                 Sync(partSize, parts.SelectedSize, Parts.SizeSliderMin, Parts.SizeSliderMax);
                 if (parts.SelectedCanLengthen)
                     Sync(partLength, parts.SelectedLength, Parts.LengthMin, Parts.LengthMax);
-                // A click on a ticked one unticks it: the part's own setting decides, every frame.
-                bool keeps = parts.SelectedKeepsAngle;
-                Check(alongSkin, !keeps);
-                Check(keepsAngle, keeps);
-                Check(otherSide, parts.SelectedOtherSide);
-                Check(partMirror, parts.SelectedMirroring);
                 Header((kind, parts.SelectedKey, parts.SelectedBone, 0, parts.SelectedHasTwin, parts.SelectedHasSides), () =>
                 {
-                    SetText(selTitle, parts.SelectedName);
-                    SetText(selSub, "a part on " + parts.SelectedBone + (parts.SelectedHasTwin ? "\nand its twin" : ""));
-                    partLength.Go.SetActive(parts.SelectedCanLengthen);
-                    otherSide.SetDisabled(!parts.SelectedHasSides);
+                    selTitle = parts.SelectedName;
+                    selSub = "a part on " + parts.SelectedBone + (parts.SelectedHasTwin ? "\nand its twin" : "");
                 });
                 break;
             default:
                 Header((kind, null, editor?.InsideName, parts?.Count ?? 0, false, false), () =>
                 {
                     bool inside = editor?.InsideName != null;
-                    SetText(selTitle, inside ? "Inside: " + editor.InsideName : "Nothing selected");
-                    SetText(selSub, inside ? "its bones and controls\nEsc: back out" : "Click a control, a bone or a part\non the dragon");
+                    selTitle = inside ? "Inside: " + editor.InsideName : "Nothing selected";
+                    selSub = inside ? "its bones and controls\nEsc: back out" : "Click a control, a bone or a part\non the dragon";
                 });
                 break;
         }
@@ -777,26 +741,6 @@ internal sealed class StudioUi
         headerShown = true;
         shownHeader = now;
         show();
-    }
-
-    /// <summary>The control's name field: while it's typed into, it's left alone. Once it isn't (Enter, a click
-    /// elsewhere), what it holds names the control it was filled for: still the selected one, as the editor handles a
-    /// click on another control after this, in the same frame. Then it follows the selection.</summary>
-    private void RefreshControlName(BoneEditor editor, bool control)
-    {
-        if (controlName.isSelected)
-            return;
-        if (control && nameFor == editor.SelectedControlKey && controlName.value != editor.SelectedControlName)
-        {
-            editor.RenameControl(controlName.value);
-            controlName.value = editor.SelectedControlName; // an empty name isn't taken
-        }
-        if (nameFor != editor.SelectedControlKey)
-        {
-            nameFor = editor.SelectedControlKey;
-            if (control)
-                controlName.value = editor.SelectedControlName;
-        }
     }
 
     private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
@@ -1157,7 +1101,7 @@ internal sealed class StudioUi
         if (newPartPage.activeSelf != busy)
         {
             newPartPage.SetActive(busy);
-            selectionPage.SetActive(!busy);
+            makerBusy = busy;
             fitShownFor = null;
             pickShown = default;
         }

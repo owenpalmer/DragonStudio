@@ -61,8 +61,8 @@ internal static class DevScene
         Build();
     }
 
-    /// <summary>Opens the studio over the running game (<see cref="GameSession"/> has hidden the game): a second scene,
-    /// the game's level staying loaded underneath.</summary>
+    /// <summary>Opens the studio from the running game (<see cref="GameSession"/> unloads the level once this scene is
+    /// the active one).</summary>
     public static void OpenOverGame(RaisedPetData dragon)
     {
         Scene scene = SceneManager.GetSceneByName(SceneName);
@@ -71,14 +71,9 @@ internal static class DevScene
         Build();
     }
 
-    /// <summary>Back to the game: everything the studio made goes, and its scene.</summary>
-    public static void CloseOverGame()
-    {
-        Teardown();
-        Scene scene = SceneManager.GetSceneByName(SceneName);
-        if (scene.IsValid() && scene.isLoaded)
-            SceneManager.UnloadSceneAsync(scene);
-    }
+    /// <summary>Back to the game: everything the studio made goes. Its scene, the only one left, goes when the game
+    /// loads the level again (single mode; Unity won't unload the last scene itself).</summary>
+    public static void CloseOverGame() => Teardown();
 
     /// <summary>The parts again, from the files (a part was made or changed in Add new part).</summary>
     public static void ReloadParts()
@@ -146,7 +141,8 @@ internal static class DevScene
             return;
         foreach (GameObject go in scene.GetRootGameObjects())
             Object.Destroy(go);
-        SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // its root was in the scene too
+        SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // their roots were in the scene too
+        SoDMods.SodUi.Ui.Hide(StudioUi.LeftName);
         Pet = null;
         Editor?.Dispose();
         Editor = null;
