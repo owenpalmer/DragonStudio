@@ -31,11 +31,16 @@ internal sealed class Parts
     /// the size a new one gets (world), and the box it's picked by.</summary>
     private sealed class PartShape
     {
+        public string Title;
         public Mesh Mesh;
         public float BaseY, TopY, Sink, NewSize;
+        public float BaseRadius; // how far its base reaches out from its axis, of its size (0: from the mesh's bounds)
         public bool Ours; // built here (destroyed with the editor), not Unity's own
         public Vector3[] Vertices; // the mesh's, for picking (read once)
         public int[] Triangles;
+        public BoneShape Bone;   // cut from the dragon at a bone: skinned, and animated with the dragon
+        public PartShape Mirror; // the other side's cut (a left wing's right wing), if the bone has a twin
+        public bool User;        // made in the studio (Add new part), not one of the mod's own
         public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
     }
 
@@ -50,6 +55,10 @@ internal sealed class Parts
         public bool OnDragon;
         public Part Twin; // its mirror image on the other side (none on the centre line)
         public float Length = 1; // stretched along its axis (its local y) by this, on top of its size
+        public PartRig Rig;      // a bone part's skeleton
+        public Renderer Renderer;
+        public Material[] Plain, Glowing; // a bone part's materials: the dragon's, and with the glow on top
+        public bool GlowOn;
         public Transform T => Go.transform;
     }
 
@@ -71,6 +80,9 @@ internal sealed class Parts
     private readonly Mesh baked = new();
     private readonly List<Vector3> vertices = new(), normals = new();
     private readonly Dictionary<string, Transform> boneNamed = new();
+    private readonly Dictionary<string, Transform> named = new(); // every transform of the rig (not parts'), by name
+    private readonly Transform prefab;            // the rig at rest and the mesh as shipped: bone parts are cut from it
+    private readonly Material[] dragonMaterials;  // the skin's, per submesh (the dragon's own instances: painted with it)
     private readonly List<Part> parts = new();
     private readonly int layer;
     private readonly Shader shader;
@@ -127,20 +139,26 @@ internal sealed class Parts
 
     public bool HasShape(string shape) => shapes.ContainsKey(shape);
 
-    public Parts(SanctuaryPet pet, string species)
+    public Parts(SanctuaryPet pet, string species, Transform prefab)
     {
         this.species = species;
         this.pet = pet.transform;
-        skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null).ToArray();
+        this.prefab = prefab;
+        // Not parts' own skins (an earlier editor's, going at the end of this frame) or the bone picker's overlay.
+        skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null && !IsOurs(s.transform)).ToArray();
         triangles = skins.Select(s => s.sharedMesh.triangles).ToArray();
         weights = skins.Select(s => s.sharedMesh.boneWeights).ToArray();
         foreach (SkinnedMeshRenderer s in skins)
             foreach (Transform b in s.bones)
                 if (b != null && !boneNamed.ContainsKey(b.name))
                     boneNamed[b.name] = b;
+        Name(pet.transform);
         SkinnedMeshRenderer body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
+        dragonMaterials = body.sharedMaterials;
         if (SpikeFromSkin(body) is { } spike)
             shapes["spike"] = spike;
+        foreach (PartDefinition d in PartDefinitions.Load(species))
+            AddBoneShape(d);
         layer = body.gameObject.layer;
         shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         loose = new GameObject("Loose parts").transform;
@@ -163,9 +181,122 @@ internal sealed class Parts
             Object.Destroy(loose.gameObject);
         gizmo.Dispose();
         Object.Destroy(baked);
+        Object.Destroy(bakedPart);
         foreach (PartShape shape in shapes.Values)
+        {
             if (shape.Ours)
                 Object.Destroy(shape.Mesh);
+            if (shape.Mirror is { Ours: true } mirror)
+                Object.Destroy(mirror.Mesh);
+        }
+    }
+
+    /// <summary>Made by DragonStudio (a part, its skeleton, the bone picker's overlay): not the dragon's own.</summary>
+    internal static bool IsOurs(Transform t)
+    {
+        for (; t != null; t = t.parent)
+            if (t.name.StartsWith("Part "))
+                return true;
+        return false;
+    }
+
+    private void Name(Transform t)
+    {
+        if (IsOurs(t))
+            return;
+        if (!named.ContainsKey(t.name))
+            named[t.name] = t;
+        for (int i = 0; i < t.childCount; i++)
+            Name(t.GetChild(i));
+    }
+
+    /// <summary>The dragon's transform of this name (not a part's), or null.</summary>
+    internal Transform Named(string name) => name != null && named.TryGetValue(name, out Transform t) && t != null ? t : null;
+
+    internal Material[] DragonMaterials => dragonMaterials;
+    internal Transform Prefab => prefab;
+    internal Transform Pet => pet;
+
+    // ------------------------------------------------------------------ shapes cut at a bone (Add new part)
+
+    /// <summary>A shape the player made: cut from the prefab at its bone, and its twin bone's cut as its mirror.</summary>
+    private void AddBoneShape(PartDefinition d)
+    {
+        if (prefab == null || string.IsNullOrEmpty(d.Name) || shapes.ContainsKey(d.Name))
+            return;
+        PartShape kind = FromBone(d, d.Bone);
+        if (kind == null)
+        {
+            Plugin.Log.LogWarning($"parts: no part \"{d.Name}\" at {d.Bone} (no such bone, or no skin on it)");
+            return;
+        }
+        if (BoneShape.OtherSide(d.Bone) is { } other && FromBone(d, other) is { } mirror)
+        {
+            kind.Mirror = mirror;
+            mirror.Mirror = kind;
+        }
+        shapes[d.Name] = kind;
+        Plugin.Log.LogInfo($"parts: \"{d.Name}\" cut at {d.Bone} (cut {d.Cut:0.00}): {kind.Bone.VertexCount} vertices, {kind.Bone.Rig.Length} bones" +
+                           (kind.Mirror != null ? $", and its mirror at {kind.Mirror.Bone.Root}" : ""));
+    }
+
+    private PartShape FromBone(PartDefinition d, string bone)
+    {
+        if (BoneShape.CutFrom(prefab, bone, d.Cut) is not { } cut)
+            return null;
+        return new PartShape
+        {
+            Title = d.Name, Mesh = cut.Mesh, Bone = cut, BaseY = 0, TopY = cut.TopY, Sink = d.Sink * cut.RingRadius,
+            NewSize = pet.lossyScale.x, BaseRadius = cut.RingRadius, Ours = true, User = true,
+            Vertices = cut.Vertices, Triangles = cut.Triangles,
+        };
+    }
+
+    /// <summary>The shapes on offer, in the sidebar's order: the mod's own, then the player's.</summary>
+    internal IEnumerable<(string Key, string Title, bool User)> ShapeList =>
+        shapes.OrderBy(kv => kv.Value.User).Select(kv => (kv.Key, kv.Value.Title ?? Title(kv.Key), kv.Value.User));
+
+    /// <summary>A shape's mesh at rest and which way it's seen best (its own space), for its icon.</summary>
+    internal (Vector3[] Vertices, int[] Triangles) ShapeMesh(string key) =>
+        shapes.TryGetValue(key, out PartShape k) ? (k.Vertices ?? k.Mesh.vertices, k.Triangles ?? k.Mesh.triangles) : (null, null);
+
+    /// <summary>A part of this shape where its original is (a bone part over the bone it was cut from, on that bone's
+    /// parent), and its twin. For checking a cut against the original.</summary>
+    internal string AddAtOrigin(string shape)
+    {
+        if (!shapes.TryGetValue(shape, out PartShape kind) || kind.Bone == null || prefab == null)
+            return "no bone part " + shape;
+        string Place(PartShape k)
+        {
+            Transform original = BoneShape.Find(prefab, k.Bone.Root), parent = original?.parent;
+            Transform live = Named(parent?.name);
+            if (live == null)
+                return "no parent for " + k.Bone.Root;
+            Matrix4x4 rel = parent.worldToLocalMatrix * prefab.localToWorldMatrix * Matrix4x4.TRS(k.Bone.At, k.Bone.Frame, Vector3.one);
+            Part p = Make(shape, k);
+            p.T.SetParent(live, false);
+            p.T.localPosition = rel.GetColumn(3);
+            p.T.localRotation = rel.rotation;
+            SetWorldSize(p, k.NewSize);
+            parts.Add(p);
+            return p.Go.name + " on " + live.name;
+        }
+        string a = Place(kind), b = kind.Mirror != null ? Place(kind.Mirror) : "";
+        if (kind.Mirror != null && parts.Count >= 2)
+            (parts[parts.Count - 1].Twin, parts[parts.Count - 2].Twin) = (parts[parts.Count - 2], parts[parts.Count - 1]);
+        Save();
+        return a + "; " + b;
+    }
+
+    /// <summary>Every bone part's skeleton turned as its originals are this frame (after the design's pose).</summary>
+    public void Animate()
+    {
+        foreach (Part p in parts)
+            p.Rig?.Animate();
+        if (drag != null && dragIsNew)
+            drag.Rig?.Animate();
+        if (drag?.Twin != null && twinMade)
+            drag.Twin.Rig?.Animate();
     }
 
     // ------------------------------------------------------------------ per frame
@@ -175,6 +306,7 @@ internal sealed class Parts
     /// mouse, presses, dragging, the wheel, keys.</summary>
     public void Tick(Camera camera)
     {
+        Animate(); // bone parts take this frame's pose before anything is picked or placed on them
         if (!Active)
         {
             if (drag != null)
@@ -280,14 +412,14 @@ internal sealed class Parts
             return;
         }
         Transform t = p.T;
-        gizmo.Show(camera, BasePoint(p), t.up, t.right, t.forward, Reach(p), Tip(p));
+        gizmo.Show(camera, BasePoint(p), t.up, t.right, t.forward, Reach(p), Tip(p), withTip: p.Kind.Bone == null);
     }
 
     // ------------------------------------------------------------------ lengthening (the tip's arrow)
 
     private void BeginStretch(Ray ray)
     {
-        if (selected == null || AlongAxis(selected, ray) is not float at)
+        if (selected == null || selected.Kind.Bone != null || AlongAxis(selected, ray) is not float at)
             return;
         stretching = true;
         stretchFrom = at;
@@ -328,9 +460,9 @@ internal sealed class Parts
     /// stays; anywhere else it's gone.</summary>
     public void BeginNew(string shape)
     {
-        if (drag != null || !shapes.ContainsKey(shape))
+        if (drag != null || !shapes.TryGetValue(shape, out PartShape kind))
             return;
-        Part p = Make(shape);
+        Part p = Make(shape, kind);
         p.T.SetParent(loose, false);
         SetWorldSize(p, p.Kind.NewSize);
         p.Go.SetActive(false); // until it's somewhere under the mouse
@@ -388,6 +520,11 @@ internal sealed class Parts
         if (!OverUi && HitSkin(ray, out Vector3 point, out Vector3 normal, out Transform bone))
         {
             bool middle = Mirror && SnapToMiddle(camera, ref point, ref normal, ref bone);
+            if (SideFor(drag.Kind, point) is { } side && side != drag.Kind)
+            {
+                Rebuild(drag, side); // a left wing dragged to the right: the right one
+                t = drag.T;
+            }
             if (t.parent != bone)
                 t.SetParent(bone, true);
             Vector3 forward = Vector3.ProjectOnPlane(pet.forward, normal);
@@ -462,13 +599,16 @@ internal sealed class Parts
                 p.Twin.Go.SetActive(false);
             return;
         }
+        PartShape twinKind = p.Kind.Mirror ?? p.Kind;
         if (p.Twin == null)
         {
-            Part made = Make(p.Shape);
+            Part made = Make(p.Shape, twinKind);
             (p.Twin, made.Twin) = (made, p);
             twinMade = true;
         }
         Part twin = p.Twin;
+        if (twin.Kind != twinKind)
+            Rebuild(twin, twinKind);
         Transform other = TwinBone(bone);
         if (twin.T.parent != other)
             twin.T.SetParent(other, true);
@@ -487,7 +627,7 @@ internal sealed class Parts
     {
         string name = bone.name;
         string other = name.Contains("_L_") ? name.Replace("_L_", "_R_") : name.Contains("_R_") ? name.Replace("_R_", "_L_") : null;
-        return other != null && boneNamed.TryGetValue(other, out Transform t) ? t : bone;
+        return other != null && Named(other) is { } t ? t : bone;
     }
 
     private void Drop(bool off)
@@ -557,26 +697,104 @@ internal sealed class Parts
 
     private void Tint(Part p, Part lit, Part litTwin, Part selectedTwin)
     {
-        Color c = p == lit || p == litTwin ? Lit : p == selected || p == selectedTwin ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
+        bool isLit = p == lit || p == litTwin, isSelected = p == selected || p == selectedTwin;
+        if (p.Kind.Bone != null) // the dragon's own look, with a glow over it when lit or selected
+        {
+            Color glow = isLit ? GlowLit : GlowSelected;
+            if (p.GlowOn != (isLit || isSelected))
+            {
+                p.GlowOn = isLit || isSelected;
+                p.Renderer.sharedMaterials = p.GlowOn ? p.Glowing : p.Plain;
+            }
+            if ((isLit || isSelected) && p.Material.GetColor(TintColor) != glow)
+                p.Material.SetColor(TintColor, glow);
+            return;
+        }
+        Color c = isLit ? Lit : isSelected ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
         if (p.Material.color != c)
             p.Material.color = c;
     }
 
     // ------------------------------------------------------------------ parts
 
-    private Part Make(string shape)
+    private Part Make(string shape, PartShape kind)
     {
-        PartShape kind = shapes[shape];
-        GameObject go = new("Part " + shape); // no collider: picked by hand (physics is off in the dev scene)
+        Part p = new() { Shape = shape, OnDragon = true };
+        Fill(p, kind);
+        return p;
+    }
+
+    /// <summary>The part's object for this shape: a mesh in clay, or a bone part's skin (the dragon's materials) and
+    /// skeleton.</summary>
+    private void Fill(Part p, PartShape kind)
+    {
+        GameObject go = new("Part " + p.Shape) { layer = layer }; // no collider: picked by hand (physics is off in the dev scene)
+        p.Kind = kind;
+        p.Go = go;
+        if (kind.Bone != null)
+        {
+            p.Rig = PartRig.Build(go, kind.Bone, Named, dragonMaterials);
+            p.Renderer = go.GetComponent<SkinnedMeshRenderer>();
+            p.Material ??= GlowMaterial();
+            p.Plain = p.Renderer.sharedMaterials;
+            p.Glowing = p.Material != null ? p.Plain.Concat(new[] { p.Material }).ToArray() : p.Plain; // draws the last submesh again
+            return;
+        }
         go.AddComponent<MeshFilter>().sharedMesh = kind.Mesh;
-        go.layer = layer;
         MeshRenderer r = go.AddComponent<MeshRenderer>();
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.receiveShadows = false;
-        Material m = shader != null ? new Material(shader) : r.material;
+        Material m = p.Material ?? (shader != null ? new Material(shader) : r.material);
         m.color = Plain;
         r.sharedMaterial = m;
-        return new Part { Shape = shape, Kind = kind, Go = go, Material = m, OnDragon = true };
+        p.Material = m;
+        p.Renderer = r;
+    }
+
+    private static readonly Color GlowLit = new(0.55f, 0.32f, 0.05f, 0.5f), GlowSelected = new(0.3f, 0.18f, 0.03f, 0.5f);
+    private static readonly int TintColor = Shader.PropertyToID("_TintColor");
+
+    /// <summary>Additive, drawn over a bone part's skin when it's lit or selected.</summary>
+    private static Material GlowMaterial()
+    {
+        Shader s = DevScene.FindShader("Legacy Shaders/Particles/Additive", "Particles/Additive");
+        if (s == null)
+            return null;
+        Material m = new(s) { name = "Part glow" };
+        m.SetColor(TintColor, GlowLit);
+        return m;
+    }
+
+    /// <summary>The part as another shape (a bone part's other side), in the same place.</summary>
+    private void Rebuild(Part p, PartShape kind)
+    {
+        GameObject old = p.Go;
+        Transform was = old.transform;
+        bool shown = old.activeSelf;
+        Material keep = p.Material;
+        if (p.Kind.Bone == null || kind.Bone == null) // a clay part's material isn't a glow
+            p.Material = null;
+        p.Rig = null;
+        p.GlowOn = false;
+        Fill(p, kind);
+        p.T.SetParent(was.parent, false);
+        (p.T.localPosition, p.T.localRotation, p.T.localScale) = (was.localPosition, was.localRotation, was.localScale);
+        p.Go.SetActive(shown);
+        Object.Destroy(old);
+        if (p.Material != keep && keep != null)
+            Object.Destroy(keep);
+    }
+
+    /// <summary>A bone part's shape for this side of the dragon (its cut, or its mirror's): null if it has no sides or
+    /// the point is near the middle.</summary>
+    private PartShape SideFor(PartShape kind, Vector3 point)
+    {
+        if (kind.Bone == null || kind.Mirror == null)
+            return null;
+        float off = Vector3.Dot(point - pet.position, pet.right);
+        if (Mathf.Abs(off) < 1e-3f)
+            return null;
+        return Mathf.Sign(off) == kind.Bone.Side ? kind : kind.Mirror.Bone.Side == Mathf.Sign(off) ? kind.Mirror : null;
     }
 
     private static void Destroy(Part p)
@@ -601,6 +819,8 @@ internal sealed class Parts
     /// <summary>How far its base reaches out from its axis (world): a spike's base radius.</summary>
     private static float Reach(Part p)
     {
+        if (p.Kind.BaseRadius > 0)
+            return p.Kind.BaseRadius * WorldSize(p);
         Bounds b = p.Kind.Mesh.bounds;
         return Mathf.Max(b.extents.x, b.extents.z) * WorldSize(p);
     }
@@ -665,7 +885,7 @@ internal sealed class Parts
     }
 
     /// <summary>Where the ray first meets the part's own mesh (its triangles, in its space), as a distance.</summary>
-    private static bool HitsMesh(Part p, Ray ray, out float distance)
+    private bool HitsMesh(Part p, Ray ray, out float distance)
     {
         distance = float.MaxValue;
         PartShape kind = p.Kind;
@@ -677,6 +897,13 @@ internal sealed class Parts
         Transform t = p.T;
         Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformVector(ray.direction);
         Vector3[] v = kind.Vertices;
+        if (p.Renderer is SkinnedMeshRenderer skinned) // as posed now: baked in its own space (see HitSkin)
+        {
+            skinned.BakeMesh(bakedPart, true);
+            bakedPart.GetVertices(partVertices);
+            if (partVertices.Count == v.Length)
+                v = partVertices.ToArray();
+        }
         int[] tri = kind.Triangles;
         float nearest = float.MaxValue;
         for (int i = 0; i + 2 < tri.Length; i += 3)
@@ -703,6 +930,9 @@ internal sealed class Parts
         depth = Vector3.Dot(Vector3.Lerp(basePoint, tip, k) - ray.origin, ray.direction);
         return Mathf.Max(0, (mouse - ((Vector2)a + ab * k)).magnitude - radius);
     }
+
+    private readonly Mesh bakedPart = new();
+    private readonly List<Vector3> partVertices = new();
 
     // The skin's distance along this frame's ray (baked once a frame, and only when a part is near the mouse).
     private bool skinChecked, skinHit;
@@ -829,6 +1059,9 @@ internal sealed class Parts
 
     // ------------------------------------------------------------------ the skin under the mouse
 
+    /// <summary>The bone that moves the skin under the mouse most (as posed now), or null off the dragon.</summary>
+    internal Transform BoneUnder(Ray ray) => HitSkin(ray, out _, out _, out Transform bone) ? bone : null;
+
     /// <summary>The nearest point of the dragon's skin (as posed now) on the ray: where, its normal (towards the ray's
     /// start; smooth, from the vertices' normals), and the bone moving it most there. The skinned meshes are baked, a
     /// couple of milliseconds: only while a part is dragged.</summary>
@@ -943,6 +1176,8 @@ internal sealed class Parts
                   .Append(", \"size\": ").Append(N(t.localScale.x));
                 if (p.Length != 1)
                     sb.Append(", \"length\": ").Append(N(p.Length));
+                if (shapes.TryGetValue(p.Shape, out PartShape own) && p.Kind != own)
+                    sb.Append(", \"mirrored\": true"); // a bone part's other side
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -978,10 +1213,13 @@ internal sealed class Parts
                 Match twin = Regex.Match(o, "\"twin\"\\s*:\\s*([0-9]+)");
                 inFile.Add(null);
                 twins.Add(twin.Success ? int.Parse(twin.Groups[1].Value, CultureInfo.InvariantCulture) : -1);
-                if (shape == null || !shapes.ContainsKey(shape) || boneName == null || !boneNamed.TryGetValue(boneName, out Transform bone))
+                if (shape == null || !shapes.ContainsKey(shape) || boneName == null || Named(boneName) is not { } bone)
                     continue;
                 float[] pos = Floats(o, "position"), rot = Floats(o, "rotation");
-                Part p = Make(shape);
+                PartShape kind = shapes[shape];
+                if (Regex.IsMatch(o, "\"mirrored\"\\s*:\\s*true") && kind.Mirror != null)
+                    kind = kind.Mirror;
+                Part p = Make(shape, kind);
                 Transform t = p.T;
                 t.SetParent(bone, false);
                 if (pos.Length == 3)

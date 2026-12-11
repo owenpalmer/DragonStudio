@@ -35,6 +35,8 @@ internal static class DevScene
     public static StudioUi Ui { get; private set; }
     public static Painter Painter { get; private set; }
     internal static Parts Parts { get; private set; }
+    internal static PartMaker Maker { get; private set; }
+    private static Transform prefab; // the dragon's, at rest (bone parts are cut from it)
     private static Camera camera;
     private static Transform ground;
     private static bool closeRequested;
@@ -75,6 +77,15 @@ internal static class DevScene
         Scene scene = SceneManager.GetSceneByName(SceneName);
         if (scene.IsValid() && scene.isLoaded)
             SceneManager.UnloadSceneAsync(scene);
+    }
+
+    /// <summary>The parts again, from the files (a part was made or changed in Add new part).</summary>
+    public static void ReloadParts()
+    {
+        if (Pet == null)
+            return;
+        Parts?.Dispose();
+        Parts = new Parts(Pet, Species, prefab);
     }
 
     /// <summary>The Back to game button: closes at the start of the next frame (not inside the sidebar's own click).</summary>
@@ -139,6 +150,8 @@ internal static class DevScene
         Editor = null;
         Painter?.Dispose();
         Painter = null;
+        Maker?.Dispose();
+        Maker = null;
         Parts?.Dispose();
         Parts = null;
         Ui = null;
@@ -169,9 +182,17 @@ internal static class DevScene
             Ui?.Tick();
             bool uiHasMouse = Ui != null && Ui.HasMouse;
             bool partsTab = Ui != null && Ui.Mode == StudioMode.Shape && Ui.Tab == ShapeTab.Parts;
+            if (Maker != null)
+            {
+                if (Maker.Busy && !partsTab)
+                    Maker.End(); // another mode or tab: the new part is dropped
+                Maker.MouseBlocked = uiHasMouse;
+                Maker.KeysBlocked = UICamera.inputHasFocus || (Ui?.HelpOpen ?? false);
+            }
+            bool making = Maker?.Busy ?? false;
             if (Parts != null)
             {
-                Parts.Active = partsTab;
+                Parts.Active = partsTab && !making;
                 Parts.MouseBlocked = uiHasMouse;
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
                 Parts.KeysBlocked = UICamera.inputHasFocus || (Ui?.HelpOpen ?? false);
@@ -179,14 +200,15 @@ internal static class DevScene
             }
             if (Editor != null)
             {
-                Editor.Active = Ui == null || Ui.Mode == StudioMode.Shape;
+                Editor.Active = (Ui == null || Ui.Mode == StudioMode.Shape) && !(Maker?.Fitting ?? false);
                 Editor.ShowBones = (Ui == null || Ui.ShowBones) && !partsTab; // the Parts tab: no bones
-                Editor.MouseBlocked = uiHasMouse || (Parts?.HasMouse ?? false);
+                Editor.MouseBlocked = uiHasMouse || (Parts?.HasMouse ?? false) || making;
                 Editor.KeysBlocked = UICamera.inputHasFocus || partsTab || (Ui?.HelpOpen ?? false); // typing a control's name
-                Editor.HoldPose = Parts?.Dragging ?? false;
+                Editor.HoldPose = (Parts?.Dragging ?? false) || (Maker?.Picking ?? false); // picking: wings out
             }
             Editor?.Tick(camera);
             Parts?.Tick(camera); // on the dragon as the editor posed it
+            Maker?.Tick(camera, Parts);
             Painter?.Tick();
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
@@ -215,7 +237,10 @@ internal static class DevScene
         try
         {
             if (rendering == camera)
+            {
                 Editor?.Draw(camera);
+                Maker?.Draw(camera);
+            }
         }
         catch (Exception e)
         {
@@ -374,7 +399,9 @@ internal static class DevScene
         Pet = pet;
         Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
         Painter = new Painter(pet, Species);
-        Parts = new Parts(pet, Species);
+        DevScene.prefab = item.m3DData._Prefab;
+        Parts = new Parts(pet, Species, DevScene.prefab);
+        Maker = new PartMaker(pet, Species);
         Timeline.Mark("Nadder animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
                            $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());
@@ -457,6 +484,11 @@ internal static class DevScene
     /// bounds are fixed and sized for every animation, 14 m for the Nadder).</summary>
     private static void Frame()
     {
+        if (Maker?.FrameBounds is { } making)
+        {
+            FrameOn(making);
+            return;
+        }
         if (Pet == null || camera == null)
             return;
         Transform[] bones = Pet.GetComponentsInChildren<SkinnedMeshRenderer>()
@@ -470,6 +502,19 @@ internal static class DevScene
         pivot = b.center;
         float radius = Mathf.Max(b.extents.magnitude, 0.5f);
         distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.1f;
+    }
+
+    /// <summary>Aims the camera at these bounds; none: at the dragon.</summary>
+    public static void FrameOn(Bounds? bounds)
+    {
+        if (bounds is not { } b || camera == null)
+        {
+            Frame();
+            return;
+        }
+        pivot = b.center;
+        float radius = Mathf.Max(b.extents.magnitude, 0.5f);
+        distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.05f;
     }
 
     /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the

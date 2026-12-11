@@ -68,8 +68,10 @@ internal sealed class PartGizmo
 
     /// <summary>Around a part: its base on the skin (<paramref name="at"/>), its axes, how far its base reaches out from
     /// the axis (world), and its tip.</summary>
-    public void Show(Camera camera, Vector3 at, Vector3 up, Vector3 right, Vector3 forward, float reach, Vector3 tip)
+    public void Show(Camera camera, Vector3 at, Vector3 up, Vector3 right, Vector3 forward, float reach, Vector3 tip, bool withTip = true)
     {
+        if (handles[Tip].activeSelf != withTip) // parts with a skeleton of their own aren't lengthened
+            handles[Tip].SetActive(withTip);
         if (!root.activeSelf)
             root.SetActive(true);
         float px = Screen.height / 600f;
@@ -103,6 +105,8 @@ internal sealed class PartGizmo
         float nearest = PickPx * Screen.height / 600f;
         for (int i = 0; i < Count; i++)
         {
+            if (!handles[i].activeSelf)
+                continue;
             Vector3 a = camera.WorldToScreenPoint(from[i]), b = camera.WorldToScreenPoint(to[i]);
             if (a.z <= 0 || b.z <= 0)
                 continue;

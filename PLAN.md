@@ -178,8 +178,13 @@ One plugin, three layers.
    wings, spikes). First: a cube, dragged from the sidebar onto the dragon, sitting on the skin along its normal,
    attached to the bone under it; move, size, remove; saved per species. Mirrored twins, and a spike cut from the
    dragon's own mesh (its tail spikes are separate pieces in the skin), and handles on the selected part: four base
-   arrows to move it, a tip arrow for its length (same day). Next: rotating about the normal,
-   the dragon's material on parts, more shapes.
+   arrows to move it, a tip arrow for its length (same day). 2026-12-11: **parts cut at a bone** (`BonePart.cs`):
+   the skin a bone and its children move, with a copy of that skeleton playing the dragon's animations (first: a
+   Nadder wing, flapping in step with the real ones), in the dragon's own material, the left / right cut by side.
+   Made without code: Parts tab > **Add new part** (`PartMaker.cs`): point at the dragon (what the bone under the
+   mouse moves lights up), click, see it on a clay ball with its twin, animating; name, how much body comes with it,
+   how deep it sits; Save part makes a tile to drag on. Next: the user's ideas for a cleaner fit at the cut, deleting
+   a saved shape, rotating about the normal, other species.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.

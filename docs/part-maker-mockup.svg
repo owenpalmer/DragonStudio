@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="560" viewBox="0 0 1500 560" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3039"/><stop offset="1" stop-color="#3a414c"/></linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8e949c"/><stop offset="1" stop-color="#b2b6bc"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c3234"/><stop offset="1" stop-color="#1d2224"/></linearGradient>
+    <linearGradient id="hdr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f86a8"/><stop offset="1" stop-color="#22566e"/></linearGradient>
+    <radialGradient id="ball" cx="0.38" cy="0.35" r="0.7"><stop offset="0" stop-color="#e2ddd2"/><stop offset="1" stop-color="#8d887e"/></radialGradient>
+    <symbol id="dragon" viewBox="0 0 420 220">
+      <path d="M48,92 Q64,70 96,74 Q132,66 160,86 Q196,94 236,100 Q276,104 316,112 Q356,110 410,104 L410,112 Q356,122 316,130 Q290,144 276,148 L268,186 L274,214 L246,218 L232,216 L252,204 L248,186 L256,150 Q226,140 200,130 Q166,122 140,118 Q118,124 92,130 Q64,130 50,114 Z" fill="#3a2a2a"/>
+      <circle cx="78" cy="94" r="3" fill="#ffd34d"/>
+    </symbol>
+    <g id="wing">
+      <path d="M0,0 L60,-58 L128,-86 L186,-96 L246,-100 L190,-58 L150,-30 L92,0 Z"/>
+      <path d="M0,0 L60,-58 L128,-86 L186,-96 L246,-100" fill="none" stroke="#1d1414" stroke-width="5"/>
+    </g>
+  </defs>
+
+  <!-- ===== 1. Parts tab ===== -->
+  <g transform="translate(10,40)">
+    <text x="0" y="-16" font-size="20" fill="#222" font-weight="bold">1. Parts tab: Add new part</text>
+    <rect width="470" height="500" fill="url(#sky)"/>
+    <rect y="300" width="470" height="200" fill="url(#ground)"/>
+    <use href="#dragon" x="170" y="170" width="290" height="152"/>
+    <use href="#wing" transform="translate(300,232) scale(0.55)" fill="#4a3030"/>
+    <rect x="8" y="8" width="190" height="484" rx="10" fill="url(#metal)" stroke="#6d7a7c" stroke-width="2"/>
+    <rect x="16" y="16" width="84" height="28" rx="4" fill="#465659"/><text x="58" y="35" text-anchor="middle" font-size="13" fill="#e8e8e8">Bones</text>
+    <rect x="104" y="16" width="86" height="28" rx="4" fill="#5b5444" stroke="#c9b27a"/><text x="147" y="35" text-anchor="middle" font-size="13" fill="#fff">Parts</text>
+    <rect x="16" y="52" width="174" height="24" rx="4" fill="url(#hdr)"/><text x="28" y="69" font-size="13" fill="#fff">▾ Shapes</text>
+    <rect x="24" y="86" width="50" height="50" rx="6" fill="#3c4446" stroke="#99a"/><path d="M52,92 L40,130 L60,130 Z" fill="#d9d4c8"/>
+    <text x="49" y="150" text-anchor="middle" font-size="11" fill="#eee">Spike</text>
+    <rect x="84" y="86" width="50" height="50" rx="6" fill="#3c4446" stroke="#99a"/>
+    <use href="#wing" transform="translate(90,126) scale(0.17)" fill="#8a5a4a"/>
+    <text x="109" y="150" text-anchor="middle" font-size="11" fill="#eee">Wing</text>
+    <rect x="24" y="162" width="158" height="32" rx="6" fill="#6b4526" stroke="#e2bd5a" stroke-width="2"/>
+    <text x="103" y="183" text-anchor="middle" font-size="14" fill="#fff" font-weight="bold">+ Add new part</text>
+    <text x="103" y="212" text-anchor="middle" font-size="11" fill="#bbb">Drag a part onto the dragon</text>
+    <rect x="16" y="226" width="174" height="24" rx="4" fill="url(#hdr)"/><text x="28" y="243" font-size="13" fill="#fff">▾ Selected part</text>
+    <text x="103" y="276" text-anchor="middle" font-size="14" fill="#eee">Click a part</text>
+    <text x="230" y="470" font-size="12" fill="#eee">Your own parts show up as tiles</text>
+    <text x="230" y="486" font-size="12" fill="#eee">next to the Spike; drag them on.</text>
+  </g>
+
+  <!-- ===== 2. Pick the bone ===== -->
+  <g transform="translate(510,40)">
+    <text x="0" y="-16" font-size="20" fill="#222" font-weight="bold">2. Point at the dragon, pick where it starts</text>
+    <rect width="470" height="500" fill="url(#sky)"/>
+    <rect y="300" width="470" height="200" fill="url(#ground)"/>
+    <use href="#dragon" x="170" y="170" width="290" height="152"/>
+    <use href="#wing" transform="translate(300,232) scale(0.55)" fill="#e8a33a" stroke="#ffd36a" stroke-width="3"/>
+    <circle cx="300" cy="232" r="6" fill="#ffd34d" stroke="#222"/>
+    <path d="M390,190 l10,14 l4,-6 l7,3 z" fill="#fff" stroke="#000"/>
+    <rect x="8" y="8" width="190" height="484" rx="10" fill="url(#metal)" stroke="#6d7a7c" stroke-width="2"/>
+    <rect x="16" y="16" width="174" height="24" rx="4" fill="url(#hdr)"/><text x="28" y="33" font-size="13" fill="#fff">▾ New part</text>
+    <text x="103" y="68" text-anchor="middle" font-size="12" fill="#ddd">Point at the dragon: the</text>
+    <text x="103" y="84" text-anchor="middle" font-size="12" fill="#ddd">part that moves with it</text>
+    <text x="103" y="100" text-anchor="middle" font-size="12" fill="#ddd">lights up.</text>
+    <text x="103" y="116" text-anchor="middle" font-size="12" fill="#ddd">Click it.</text>
+    <rect x="24" y="132" width="158" height="74" rx="6" fill="#2a3134" stroke="#7d8a8c"/>
+    <text x="103" y="156" text-anchor="middle" font-size="15" fill="#fff" font-weight="bold">Arm_L_J</text>
+    <text x="103" y="176" text-anchor="middle" font-size="11" fill="#bbb">6 bones, 316 points</text>
+    <rect x="24" y="220" width="158" height="30" rx="6" fill="#465659" stroke="#99a"/><text x="103" y="240" text-anchor="middle" font-size="13" fill="#eee">Cancel</text>
+    <text x="230" y="470" font-size="12" fill="#eee">The dragon holds its default pose</text>
+    <text x="230" y="486" font-size="12" fill="#eee">(wings out) while picking.</text>
+  </g>
+
+  <!-- ===== 3. Fit it on a sphere ===== -->
+  <g transform="translate(1020,40)">
+    <text x="0" y="-16" font-size="20" fill="#222" font-weight="bold">3. See it on a ball, tweak, save</text>
+    <rect width="470" height="500" fill="url(#sky)"/>
+    <rect y="300" width="470" height="200" fill="url(#ground)"/>
+    <circle cx="320" cy="250" r="62" fill="url(#ball)"/>
+    <use href="#wing" transform="translate(352,206) scale(0.5)" fill="#4a3030"/>
+    <path d="M338,200 q14,-8 28,4" fill="none" stroke="#ffd34d" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="300" y="350" font-size="11" fill="#333">flaps with the dragon's wings</text>
+    <rect x="8" y="8" width="190" height="484" rx="10" fill="url(#metal)" stroke="#6d7a7c" stroke-width="2"/>
+    <rect x="16" y="16" width="174" height="24" rx="4" fill="url(#hdr)"/><text x="28" y="33" font-size="13" fill="#fff">▾ New part: Arm_L_J</text>
+    <text x="24" y="64" font-size="12" fill="#ddd">Name</text>
+    <rect x="24" y="70" width="158" height="28" rx="4" fill="#e9dfc4" stroke="#1b2224"/><text x="32" y="89" font-size="13" fill="#222">Wing</text>
+    <text x="24" y="122" font-size="12" fill="#ddd">Cut (how much body it takes)</text>
+    <rect x="24" y="132" width="158" height="6" rx="3" fill="#465659"/><circle cx="103" cy="135" r="9" fill="#e2bd5a" stroke="#222"/>
+    <text x="24" y="164" font-size="12" fill="#ddd">Into the body</text>
+    <rect x="24" y="174" width="158" height="6" rx="3" fill="#465659"/><circle cx="64" cy="177" r="9" fill="#e2bd5a" stroke="#222"/>
+    <text x="24" y="206" font-size="12" fill="#ddd">Animation</text>
+    <rect x="24" y="212" width="158" height="28" rx="4" fill="#465659" stroke="#99a"/><text x="103" y="231" text-anchor="middle" font-size="12" fill="#eee">FlyForward ▾</text>
+    <rect x="24" y="420" width="158" height="32" rx="6" fill="#6b4526" stroke="#e2bd5a" stroke-width="2"/><text x="103" y="441" text-anchor="middle" font-size="14" fill="#fff" font-weight="bold">Save part</text>
+    <rect x="24" y="458" width="158" height="26" rx="6" fill="#465659" stroke="#99a"/><text x="103" y="476" text-anchor="middle" font-size="12" fill="#eee">Cancel</text>
+  </g>
+</svg>

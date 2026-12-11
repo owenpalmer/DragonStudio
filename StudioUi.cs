@@ -174,7 +174,7 @@ internal sealed class StudioUi
     // The journal's help button (its atlas, through a sprite of the customization window's that uses it).
     private const string HelpSpritePath = "UiCategoryMenu/Anchor-Center/Panel (Non-Clipped)/HScrollBar/ArrowLeft/Background";
     private const string HelpUp = "BtnDWDragonsJournalHelpUp", HelpLit = "BtnDWDragonsJournalHelpHighlight", HelpDown = "BtnDWDragonsJournalHelpDown";
-    private const int HelpW = 1040, HelpH = 640, HelpRow = 22, HelpHeaderRow = 32;
+    private const int HelpW = 1040, HelpH = 700, HelpRow = 22, HelpHeaderRow = 32;
     private const float HelpKeyWidth = 220, HelpTextWidth = 250, HelpColumnGap = 40;
 
     private GameObject helpWindow;
@@ -225,6 +225,14 @@ internal sealed class StudioUi
             ("Wheel, selected part", "Its size"),
             ("Delete", "Remove the selected part"),
             ("M", "Mirror: a twin on the other side"),
+        }),
+        ("Shape: Parts > Add new part", new[]
+        {
+            ("Point at the dragon", "What a bone moves lights up"),
+            ("", "(its branch: upper arm = wing)"),
+            ("Click", "Take it: it stands on a ball"),
+            ("Save part", "A new shape to drag on"),
+            ("Esc", "Cancel"),
         }),
         ("Texture", new[]
         {
@@ -403,7 +411,8 @@ internal sealed class StudioUi
         }
         if (Mode == StudioMode.Shape && Tab == ShapeTab.Bones)
             RefreshShape();
-        if (Mode == StudioMode.Shape && Tab == ShapeTab.Parts)
+        RefreshMaker();
+        if (Mode == StudioMode.Shape && Tab == ShapeTab.Parts && !(DevScene.Maker?.Busy ?? false))
             RefreshParts();
         FileDialog.Tick();
         if (Mode == StudioMode.Paint)
@@ -433,7 +442,7 @@ internal sealed class StudioUi
     private void BuildShape(Transform page)
     {
         // Two tabs over the page: Bones and Parts.
-        Transform row = Child(page, "Tabs").transform;
+        Transform row = shapeTabsRow = Child(page, "Tabs").transform;
         ShapeTab[] tabs = { ShapeTab.Bones, ShapeTab.Parts };
         for (int i = 0; i < tabs.Length; i++)
         {
@@ -444,6 +453,7 @@ internal sealed class StudioUi
         }
         BuildBones(shapeTabPages[ShapeTab.Bones].transform);
         BuildParts(shapeTabPages[ShapeTab.Parts].transform);
+        BuildNewPart(page);
         SetShapeTab(Tab);
     }
 
@@ -750,15 +760,20 @@ internal sealed class StudioUi
     // ------------------------------------------------------------------ Shape > Parts
 
     private Panel partsPanel;
+    private Section shapesSection;
     private UILabel partTitle, partInfo;
     private KAButton removePart;
     private KAToggleButton partsMirror;
     private readonly List<Texture2D> icons = new();
+    private readonly Dictionary<string, Texture2D> iconOf = new(); // by shape key and mesh (made once per cut)
+    private readonly List<GameObject> shapeTiles = new();
+    private Parts tilesFor;
+    private string tilesShown;
 
     private void BuildParts(Transform page)
     {
         Panel panel = partsPanel = BuildPanel(page, ShapePanelTop);
-        AddSection(panel, "Shapes", 160, BuildShapes);
+        shapesSection = AddSection(panel, "Shapes", 160, _ => { }); // filled per Parts (RefreshShapeTiles)
         AddSection(panel, "Selected part", 150, BuildSelectedPart);
         AddSection(panel, "View", 58, section =>
             partsMirror = Toggle(section.Body, "Mirror", 0, -28, SectionWidth, 50, "Mirror left / right", true,
@@ -767,19 +782,62 @@ internal sealed class StudioUi
         panel.Scroll.ResetPosition();
     }
 
-    /// <summary>The shapes to add, as tiles (the customisation window's cells): press one and drag it onto the dragon.</summary>
-    private void BuildShapes(Section section)
+    private const int TileColumns = 3, TileStep = 88, TileRow = 108;
+
+    /// <summary>The shapes to add, as tiles (the customisation window's cells), three to a row: the mod's own (the
+    /// spike), then the player's (cut at a bone in Add new part). Press one and drag it onto the dragon. Then Add new
+    /// part. Made again when the parts are (a part was saved) or the shapes change.</summary>
+    private void RefreshShapeTiles(Parts parts)
     {
-        Transform body = section.Body;
-        ShapeTile(body, "spike", "Spike", -SectionWidth / 2f + 56, SpikeIcon(128));
-        Label(body, "ShapesHint", 0, -144, SectionWidth - 20, 26, 17, "Drag a shape onto the dragon", Faint);
+        var list = parts.ShapeList.ToList();
+        string shown = string.Join("|", list.Select(x => x.Key).ToArray());
+        if (tilesFor == parts && tilesShown == shown)
+            return;
+        tilesFor = parts;
+        tilesShown = shown;
+        foreach (GameObject old in shapeTiles)
+            Object.Destroy(old);
+        shapeTiles.Clear();
+        Transform body = shapesSection.Body;
+        for (int i = 0; i < list.Count; i++)
+        {
+            (string key, string title, bool user) = list[i];
+            float x = -SectionWidth / 2f + 46 + i % TileColumns * TileStep, y = -52 - i / TileColumns * TileRow;
+            ShapeTile(body, key, title, x, y, IconFor(parts, key, user));
+        }
+        int rows = (list.Count + TileColumns - 1) / TileColumns;
+        float below = -rows * TileRow - 18;
+        GameObject rest = Child(body, "AddNew");
+        shapeTiles.Add(rest);
+        Button(rest.transform, "AddNewPart", 0, below - 22, SectionWidth - 20, 40, "Add new part", 18, () => DevScene.Maker?.BeginPick(), scale: 0.72f);
+        Label(rest.transform, "ShapesHint", 0, below - 64, SectionWidth - 20, 26, 17, "Drag a shape onto the dragon", Faint);
+        shapesSection.BodyHeight = -below + 80;
+        LayoutSections(partsPanel);
+    }
+
+    private Texture2D IconFor(Parts parts, string key, bool user)
+    {
+        if (!user)
+            return iconOf.TryGetValue(key, out Texture2D spike) ? spike : iconOf[key] = Keep(SpikeIcon(128));
+        (Vector3[] v, int[] tri) = parts.ShapeMesh(key);
+        string id = key + "#" + (v?.Length ?? 0) + "#" + (tri?.Length ?? 0);
+        if (iconOf.TryGetValue(id, out Texture2D made))
+            return made;
+        return iconOf[id] = Keep(MeshIcon(128, key + " icon", v, tri));
+    }
+
+    private Texture2D Keep(Texture2D t)
+    {
+        icons.Add(t);
+        return t;
     }
 
     /// <summary>A shape's tile: press it and drag the shape onto the dragon.</summary>
-    private void ShapeTile(Transform body, string shape, string title, float x, Texture2D icon)
+    private void ShapeTile(Transform body, string shape, string title, float x, float y, Texture2D icon)
     {
-        icons.Add(icon);
-        UITexture tile = Thumb(body, title, x, -56);
+        GameObject holder = Child(body, "Tile " + shape);
+        shapeTiles.Add(holder);
+        UITexture tile = Thumb(holder.transform, "Icon", x, y);
         tile.mainTexture = icon;
         NGUITools.AddWidgetCollider(tile.gameObject);
         UIEventListener.Get(tile.gameObject).onPress += (_, down) =>
@@ -787,7 +845,7 @@ internal sealed class StudioUi
             if (down)
                 pending.Enqueue(() => DevScene.Parts?.BeginNew(shape));
         };
-        Label(body, title + "Name", x, -116, 90, 26, 18, title);
+        Label(holder.transform, "Name", x, y - 58, TileStep, 26, 18, title);
     }
 
     private void BuildSelectedPart(Section section)
@@ -808,6 +866,7 @@ internal sealed class StudioUi
         Parts parts = DevScene.Parts;
         if (parts == null || partTitle == null)
             return;
+        RefreshShapeTiles(parts);
         float wheel = Input.mouseScrollDelta.y;
         if (HasMouse && wheel != 0)
             partsPanel.Scroll.Scroll(wheel * 0.1f);
@@ -834,11 +893,245 @@ internal sealed class StudioUi
         removePart.SetDisabled(!parts.HasSelection);
     }
 
+    // ------------------------------------------------------------------ Shape > Parts > Add new part
+
+    private const string SliderPath = "Anchor-Center/TabPageAudioVisual/PfUiAudioSettings/MusicGroup/Slider";
+    private Transform shapeTabsRow;
+    private GameObject newPartPage, pickGroup, fitGroup;
+    private UILabel pickName, pickInfo, fitTitle, fitFrom, cutValue, sinkValue;
+    private UIInput partName;
+    private UISlider cutSlider, sinkSlider;
+    private object fitShownFor;
+    private (string, int, int) pickShown;
+    private bool syncingSliders;
+
+    /// <summary>In place of the Parts tab while a part is being made (<see cref="PartMaker"/>): the pick step's
+    /// instructions and the bone under the mouse, then the ball step's name, sliders, Save and Cancel.</summary>
+    private void BuildNewPart(Transform page)
+    {
+        newPartPage = Child(page, "NewPart");
+        const int w = SectionWidth;
+        pickGroup = Child(newPartPage.transform, "Pick");
+        Transform pick = pickGroup.transform;
+        Label(pick, "Title", ScrollX, InsetTop - 34, w, 40, 28, "New part");
+        Label(pick, "How", ScrollX, InsetTop - 120, w, 110, 18,
+            "Point at the dragon: the skin that moves with the bone under the mouse lights up, and everything under that bone.\nClick to take it.", Faint, lines: 6);
+        Box(pick, "BoneBox", ScrollX, InsetTop - 250, w, 104);
+        pickName = Label(pick, "Bone", ScrollX, InsetTop - 222, w - 20, 36, 24, "");
+        pickInfo = Label(pick, "Info", ScrollX, InsetTop - 270, w - 20, 50, 17, "", Faint, lines: 2);
+        Button(pick, "Cancel", ScrollX, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
+
+        fitGroup = Child(newPartPage.transform, "Fit");
+        Transform fit = fitGroup.transform;
+        fitTitle = Label(fit, "Title", ScrollX, InsetTop - 34, w, 40, 28, "New part");
+        fitFrom = Label(fit, "From", ScrollX, InsetTop - 70, w, 26, 17, "", Faint);
+        Label(fit, "NameLabel", ScrollX, InsetTop - 110, w, 26, 19, "Name");
+        partName = NameField(fit, "Name", ScrollX, InsetTop - 144, w - 12);
+        Label(fit, "CutLabel", ScrollX, InsetTop - 196, w, 26, 19, "How much body comes with it");
+        cutSlider = Slider(fit, "Cut", ScrollX - 24, InsetTop - 230, w - 70, v => DevScene.Maker?.SetCut(CutAt(v)));
+        cutValue = Label(fit, "CutValue", ScrollX + w / 2f - 26, InsetTop - 230, 50, 26, 18, "");
+        Label(fit, "SinkLabel", ScrollX, InsetTop - 276, w, 26, 19, "How deep it sits in the body");
+        sinkSlider = Slider(fit, "Sink", ScrollX - 24, InsetTop - 310, w - 70, v => DevScene.Maker?.SetSink(SinkAt(v)));
+        sinkValue = Label(fit, "SinkValue", ScrollX + w / 2f - 26, InsetTop - 310, 50, 26, 18, "");
+        Label(fit, "Play", ScrollX, InsetTop - 372, w, 54, 17,
+            "It plays the dragon's animations:\nSpace / Backspace for the next one.", Faint, lines: 2);
+        Button(fit, "Save", ScrollX, InsetBottom + 92, w - 20, 44, "Save part", 20, () =>
+        {
+            if (DevScene.Maker is not { } maker)
+                return;
+            maker.SetName(partName.value);
+            maker.Save();
+        }, scale: 0.76f);
+        Button(fit, "Cancel", ScrollX, InsetBottom + 40, w - 20, 40, "Cancel", 18, () => DevScene.Maker?.End(), scale: 0.72f);
+        newPartPage.SetActive(false);
+    }
+
+    // The sliders: right takes more of the body (a lower cut), and sinks it deeper.
+    private static float CutAt(float slider) => Mathf.Lerp(PartDefinitions.MaxCut, PartDefinitions.MinCut, slider);
+    private static float CutSlider(float cut) => Mathf.InverseLerp(PartDefinitions.MaxCut, PartDefinitions.MinCut, cut);
+    private static float SinkAt(float slider) => Mathf.Lerp(PartDefinitions.MinSink, PartDefinitions.MaxSink, slider);
+    private static float SinkSlider(float sink) => Mathf.InverseLerp(PartDefinitions.MinSink, PartDefinitions.MaxSink, sink);
+
+    /// <summary>The Audio settings' Music slider, <paramref name="width"/> wide, centred on x; continuous (0 to 1).</summary>
+    private UISlider Slider(Transform parent, string name, float x, float y, float width, Action<float> changed)
+    {
+        GameObject go = Copy(options, SliderPath, parent, name, x - width / 2f, y, g =>
+        {
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true; // widgets of a closed page come disabled
+        });
+        float scale = width / 400f; // the track: 400 wide, its pivot at its left end
+        go.transform.localScale = new Vector3(scale, scale, 1);
+        UISlider slider = go.GetComponent<UISlider>();
+        slider.numberOfSteps = 0;
+        // NGUI also calls onChange on the slider's first frame: only a value set by the mouse counts.
+        EventDelegate.Add(slider.onChange, () =>
+        {
+            if (!syncingSliders)
+                changed(slider.value);
+        });
+        return slider;
+    }
+
+    private void RefreshMaker()
+    {
+        PartMaker maker = DevScene.Maker;
+        bool busy = maker != null && maker.Busy && Mode == StudioMode.Shape && Tab == ShapeTab.Parts;
+        if (newPartPage == null)
+            return;
+        if (newPartPage.activeSelf != busy)
+        {
+            newPartPage.SetActive(busy);
+            shapeTabsRow.gameObject.SetActive(!busy);
+            if (shapeTabPages.TryGetValue(ShapeTab.Parts, out GameObject partsPage))
+                partsPage.SetActive(!busy && Tab == ShapeTab.Parts);
+            fitShownFor = null;
+            pickShown = default;
+        }
+        if (!busy)
+            return;
+        if (pickGroup.activeSelf != maker.Picking)
+            pickGroup.SetActive(maker.Picking);
+        if (fitGroup.activeSelf != maker.Fitting)
+            fitGroup.SetActive(maker.Fitting);
+        if (maker.Picking)
+        {
+            var now = (maker.CandidateName, maker.CandidateBones, maker.CandidateVertices);
+            if (pickShown.Equals(now) && pickName.text.Length > 0)
+                return;
+            pickShown = now;
+            if (maker.CandidateName == null)
+            {
+                SetText(pickName, "Point at the dragon");
+                SetText(pickInfo, "");
+                return;
+            }
+            SetText(pickName, maker.CandidateName);
+            SetText(pickInfo, $"{maker.CandidateBones} bones, {maker.CandidateVertices} points");
+            return;
+        }
+        PartDefinition d = maker.Definition;
+        if (d == null)
+            return;
+        if (fitShownFor != d) // a new part on the ball: the fields from its definition
+        {
+            fitShownFor = d;
+            partName.value = d.Name;
+            syncingSliders = true;
+            cutSlider.value = CutSlider(d.Cut);
+            sinkSlider.value = SinkSlider(d.Sink);
+            syncingSliders = false;
+            SetText(fitTitle, "New part");
+            SetText(fitFrom, "cut at " + d.Bone + (maker.HasMirror ? " and its twin" : ""));
+        }
+        Show(cutValue, Mathf.RoundToInt((1 - d.Cut) * 100) + "%");
+        Show(sinkValue, d.Sink.ToString("0.00", CultureInfo.InvariantCulture));
+    }
+
     /// <summary>A spike, a little tilted: its lit side and its shaded side.</summary>
     private static Texture2D SpikeIcon(int n)
     {
         Vector2 tip = new(n * 0.6f, n * 0.93f), left = new(n * 0.3f, n * 0.1f), mid = new(n * 0.5f, n * 0.05f), right = new(n * 0.72f, n * 0.12f);
         return Icon(n, "Spike icon", new[] { new[] { tip, left, mid }, new[] { tip, mid, right } }, new[] { 1f, 0.6f });
+    }
+
+    /// <summary>A part's mesh drawn like the spike's icon: seen along its thinnest direction (a wing's membrane face
+    /// on), its longest across (the vertices' principal axes), each triangle shaded by how squarely it faces the eye,
+    /// nearest in front, outlined.</summary>
+    private static Texture2D MeshIcon(int n, string name, Vector3[] v, int[] tri)
+    {
+        Texture2D t = new(n, n, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+        Color32[] pixels = new Color32[n * n];
+        if (v == null || tri == null || v.Length == 0)
+        {
+            t.SetPixels32(pixels);
+            t.Apply();
+            return t;
+        }
+        // The principal axes: across (most spread), up, and the eye's (least).
+        Vector3 mean = v.Aggregate(Vector3.zero, (sum, p) => sum + p) / v.Length;
+        Matrix4x4 cov = Matrix4x4.zero;
+        foreach (Vector3 p in v)
+        {
+            Vector3 d = p - mean;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    cov[i, j] += d[i] * d[j];
+        }
+        Vector3 Dominant(Matrix4x4 m, Vector3 start)
+        {
+            Vector3 x = start;
+            for (int i = 0; i < 64; i++)
+            {
+                Vector3 y = m.MultiplyVector(x);
+                if (y.sqrMagnitude < 1e-20f)
+                    break;
+                x = y.normalized;
+            }
+            return x;
+        }
+        Vector3 across = Dominant(cov, new Vector3(0.6f, 0.5f, 0.62f));
+        Matrix4x4 rest = cov;
+        float l1 = Vector3.Dot(across, cov.MultiplyVector(across));
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                rest[i, j] -= l1 * across[i] * across[j];
+        Vector3 up = Vector3.ProjectOnPlane(Dominant(rest, Vector3.ProjectOnPlane(new Vector3(0.3f, 0.9f, 0.2f), across)), across);
+        up = up.sqrMagnitude > 1e-10f ? up.normalized : Vector3.Cross(across, Vector3.right).normalized;
+        Vector3 eye = Vector3.Cross(across, up);
+        Vector3[] q = v.Select(p => new Vector3(Vector3.Dot(p - mean, across), Vector3.Dot(p - mean, up), Vector3.Dot(p - mean, eye))).ToArray();
+        Bounds b = new(q[0], Vector3.zero);
+        foreach (Vector3 p in q)
+            b.Encapsulate(p);
+        float span = Mathf.Max(b.size.x, b.size.y, 1e-5f), margin = n * 0.08f, k = (n - 2 * margin) / span;
+        Vector2 offset = new(margin + (n - 2 * margin - b.size.x * k) / 2, margin + (n - 2 * margin - b.size.y * k) / 2);
+        Vector3 P(int i) => new(offset.x + (q[i].x - b.min.x) * k, offset.y + (q[i].y - b.min.y) * k, q[i].z);
+        float[] depth = Enumerable.Repeat(float.MaxValue, n * n).ToArray();
+        float[] shade = new float[n * n];
+        bool[] filled = new bool[n * n];
+        for (int f = 0; f + 2 < tri.Length; f += 3)
+        {
+            Vector3 a = P(tri[f]), c = P(tri[f + 1]), d = P(tri[f + 2]);
+            Vector3 normal = Vector3.Cross(q[tri[f + 1]] - q[tri[f]], q[tri[f + 2]] - q[tri[f]]);
+            float facing = normal.sqrMagnitude < 1e-12f ? 0 : Mathf.Abs(normal.normalized.z);
+            float area = (c.x - a.x) * (d.y - a.y) - (d.x - a.x) * (c.y - a.y);
+            if (Mathf.Abs(area) < 1e-6f)
+                continue;
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, c.x, d.x))), x1 = Mathf.Min(n - 1, Mathf.CeilToInt(Mathf.Max(a.x, c.x, d.x)));
+            int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, c.y, d.y))), y1 = Mathf.Min(n - 1, Mathf.CeilToInt(Mathf.Max(a.y, c.y, d.y)));
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float px = x + 0.5f, py = y + 0.5f;
+                    float w1 = ((d.x - c.x) * (py - c.y) - (d.y - c.y) * (px - c.x)) / area;
+                    float w2 = ((a.x - d.x) * (py - d.y) - (a.y - d.y) * (px - d.x)) / area;
+                    float w3 = 1 - w1 - w2;
+                    if (w1 < 0 || w2 < 0 || w3 < 0)
+                        continue;
+                    float z = -(w1 * a.z + w2 * c.z + w3 * d.z); // the eye on the far side of the shortest axis
+                    int at = y * n + x;
+                    if (z >= depth[at])
+                        continue;
+                    depth[at] = z;
+                    shade[at] = 0.55f + 0.45f * facing;
+                    filled[at] = true;
+                }
+        }
+        Color face = new(0.85f, 0.83f, 0.78f), edge = new(0.22f, 0.2f, 0.18f);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int at = y * n + x;
+                if (!filled[at])
+                    continue;
+                bool rim = x == 0 || y == 0 || x == n - 1 || y == n - 1 || !filled[at - 1] || !filled[at + 1] || !filled[at - n] || !filled[at + n];
+                Color c = rim ? edge : face * shade[at];
+                c.a = 1;
+                pixels[at] = c;
+            }
+        t.SetPixels32(pixels);
+        t.Apply();
+        return t;
     }
 
     /// <summary>Flat faces (convex, front to back) in shades of the parts' colour, outlined, on a clear background.</summary>
