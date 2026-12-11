@@ -14,7 +14,8 @@ namespace SoDMods.DragonStudio;
 /// from its joint to each of its child joints (a short stub along its direction when it has none): in the rig a bone
 /// is a joint transform, and the stretch of body towards its children is what it moves. Hovering the dragon blends it
 /// into its default pose (the prefab's own transforms: the rig's bind pose) and a click on empty space blends it back
-/// to its animation. Grab a bone anywhere along it and drag up to make it bigger, down to make it smaller:
+/// to its animation. Grab a bone anywhere along it and drag up to make it bigger, down to make it smaller
+/// (both sides at once while mirroring: M toggles it):
 /// <list type="bullet">
 /// <item>plain drag: the bone and everything attached to it (<see cref="Bone.Scale"/>), like the game's own
 /// growth-stage bones (Head_Scale, Wing_Scale);</item>
@@ -39,6 +40,7 @@ internal sealed class BoneEditor
         public Bone JointParent; // nearest joint above
         public readonly List<Bone> JointChildren = new();
         public bool Joint;       // weighted in the mesh: drawn and editable
+        public Bone Mirror;      // the same bone on the other side (Arm_L_J ↔ Arm_R_J), if any
         public Vector3 RestPos, RestScale, BasePos, BaseScale, WrotePos, WroteScale;
         public Quaternion RestRot, BaseRot, WroteRot;
         public bool Wrote;
@@ -55,6 +57,7 @@ internal sealed class BoneEditor
     private readonly string species, designPath;
     private float pose, poseTarget; // 0: the animation, 1: the default pose
     private Bone hover, drag;
+    private bool mirror = true; // a change to one side goes to the other too
     private bool dragOwn, hoverDragon, pressed, pressOnNothing;
     private float dragStartFactor;
     private Vector2 dragStart, pressAt;
@@ -78,6 +81,10 @@ internal sealed class BoneEditor
         Collect(top, prefabTop, null, null, weighted);
         foreach (Bone b in joints)
             b.JointParent?.JointChildren.Add(b);
+        Dictionary<string, Bone> byName = joints.GroupBy(b => b.Name).ToDictionary(g => g.Key, g => g.First());
+        foreach (Bone b in joints)
+            if (OtherSide(b.Name) is { } other && byName.TryGetValue(other, out Bone m) && m != b)
+                b.Mirror = m;
         triangles = skins.Select(s => s.sharedMesh.isReadable ? s.sharedMesh.triangles : new int[0]).ToArray();
         designPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".json");
         Load();
@@ -121,6 +128,17 @@ internal sealed class BoneEditor
         }
         set.Remove(null);
         return set;
+    }
+
+    /// <summary>The name of the same bone on the other side: the rig marks sides with _L_ / _R_ (Eye_L_Scale,
+    /// Toe01_R_J).</summary>
+    private static string OtherSide(string name)
+    {
+        if (name.Contains("_L_"))
+            return name.Replace("_L_", "_R_");
+        if (name.Contains("_R_"))
+            return name.Replace("_R_", "_L_");
+        return null;
     }
 
     private static Transform Find(Transform root, string name)
@@ -228,10 +246,11 @@ internal sealed class BoneEditor
             // Up: bigger, down: smaller; a quarter of the screen height doubles (or halves) it.
             float f = dragStartFactor * Mathf.Pow(2, (mouse.y - dragStart.y) / (PixelsPerDoubling * Px));
             f = Mathf.Clamp(f, MinFactor, MaxFactor);
-            if (dragOwn)
-                drag.Own = f;
-            else
-                drag.Scale = f;
+            foreach (Bone b in Mirrored(drag))
+                if (dragOwn)
+                    b.Own = f;
+                else
+                    b.Scale = f;
         }
         if (Input.GetMouseButtonUp(0))
         {
@@ -253,12 +272,23 @@ internal sealed class BoneEditor
                     b.Scale = b.Own = 1;
                 Save();
             }
-            else if ((drag ?? hover) is { } b)
+            else if ((drag ?? hover) is { } lit)
             {
-                b.Scale = b.Own = 1;
+                foreach (Bone b in Mirrored(lit))
+                    b.Scale = b.Own = 1;
                 Save();
             }
         }
+        if (Input.GetKeyDown(KeyCode.M))
+            mirror = !mirror;
+    }
+
+    /// <summary>The bone, and its other side while mirroring.</summary>
+    private IEnumerable<Bone> Mirrored(Bone b)
+    {
+        yield return b;
+        if (mirror && b.Mirror != null)
+            yield return b.Mirror;
     }
 
     /// <summary>The bone whose line is under the mouse. Where lines meet at a joint, the bone starting there wins
@@ -357,22 +387,27 @@ internal sealed class BoneEditor
         }
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
-        Bone lit = drag ?? hover;
+        Bone lit = drag ?? hover, twin = lit != null && mirror ? lit.Mirror : null;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
         GL.Begin(GL.TRIANGLES);
         foreach (Bone b in joints)
-            if (b != lit)
+            if (b != lit && b != twin)
                 DrawBone(b, b.Edited ? Edited : Plain, alpha, px);
         foreach (Bone b in joints)
             if (b.Screen.z > 0)
                 Disc(b.Screen, 2.2f * px, Fade(Outline, 0.8f * alpha));
+        if (twin != null && twin.Screen.z > 0)
+        {
+            DrawBone(twin, Lit, 1, px);
+            SizeGizmo(twin, px, arrows: false);
+        }
         if (lit != null && lit.Screen.z > 0)
         {
             DrawBone(lit, Lit, 1, px);
-            SizeGizmo(lit, px);
+            SizeGizmo(lit, px, arrows: true);
         }
         GL.End();
         GL.PopMatrix();
@@ -406,7 +441,7 @@ internal sealed class BoneEditor
     }
 
     /// <summary>On the lit bone's joint: a ring as big as its scale (20 px at ×1) and the up / down arrows.</summary>
-    private void SizeGizmo(Bone b, float px)
+    private void SizeGizmo(Bone b, float px, bool arrows)
     {
         Vector2 c = b.Screen;
         float factor = drag != null ? (dragOwn ? b.Own : b.Scale) : b.Scale * b.Own;
@@ -417,7 +452,7 @@ internal sealed class BoneEditor
             float a0 = i * Mathf.PI * 2 / dashes, a1 = (i + 1) * Mathf.PI * 2 / dashes;
             Line(c + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, 1.8f * px, Lit);
         }
-        foreach (float up in new[] { 1f, -1f })
+        foreach (float up in arrows ? new[] { 1f, -1f } : new float[0])
         {
             Vector2 baseCenter = c + new Vector2(0, up * (r + 6 * px)), tip = baseCenter + new Vector2(0, up * 11 * px);
             Vector2 l = baseCenter + new Vector2(-7 * px, 0), rr = baseCenter + new Vector2(7 * px, 0);
@@ -472,7 +507,10 @@ internal sealed class BoneEditor
 
         if ((drag ?? hover) is { } b && b.Screen.z > 0)
         {
-            string text = $"<b>{b.Name}</b>  ×{b.Scale.ToString("0.00", CultureInfo.InvariantCulture)}";
+            string text = $"<b>{b.Name}</b>";
+            if (mirror && b.Mirror != null)
+                text += $" + {b.Mirror.Name}";
+            text += $"  ×{b.Scale.ToString("0.00", CultureInfo.InvariantCulture)}";
             if (b.Own != 1)
                 text += $"   own ×{b.Own.ToString("0.00", CultureInfo.InvariantCulture)}";
             if (drag != null)
@@ -483,7 +521,8 @@ internal sealed class BoneEditor
         }
 
         string help = "hover the dragon: default pose  ·  click empty space: idle  ·  drag a bone up / down: bigger / smaller" +
-                      "  ·  Shift: this bone only  ·  R: reset bone  ·  Ctrl+R: reset all  ·  right drag: orbit  ·  F: frame" +
+                      "  ·  Shift: this bone only  ·  R: reset bone  ·  Ctrl+R: reset all" +
+                      $"  ·  M: mirror left / right ({(mirror ? "<b>on</b>" : "off")})  ·  right drag: orbit  ·  F: frame" +
                       "  ·  Space: next animation";
         float h = helpStyle.CalcHeight(new GUIContent(help), Screen.width) + 6 * px;
         GUI.Box(new Rect(0, Screen.height - h, Screen.width, h), help, helpStyle);

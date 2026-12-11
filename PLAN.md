@@ -139,7 +139,8 @@ One plugin, three layers.
    playing; scenario `dragon-studio`; 15 s from process start to the animating Nadder.
 2. **Bone scaling** (first version 2026-12-10, `BoneEditor.cs`): all weighted bones drawn, default pose on hover,
    drag a joint to scale it (with its subtree, or Shift: its own skin only), reapplied after the animation every
-   frame, saved per species. Next: try it, then decide limits, mirroring left/right, and which bones a player sees.
+   frame, saved per species, left and right mirrored (M toggles). Next: decide limits and which bones a player
+   sees.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.

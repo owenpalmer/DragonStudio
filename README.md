@@ -27,6 +27,7 @@ cd /mnt/shared/SoDOff && ./play-dev.sh -dragonstudio      # the same boot by han
 | drag a bone | up: bigger, down: smaller (a quarter of the screen height doubles or halves it); the bone and everything attached |
 | Shift + drag a bone | only that bone's own skin: what's beyond keeps its size and place |
 | R / Ctrl+R | reset the bone under the mouse / every bone |
+| M | mirroring on / off (on at start): a drag or reset on one side does the same to the other |
 | right drag, or left drag off the bones | orbit |
 | middle drag / wheel / F | pan / zoom / frame the dragon |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
@@ -47,7 +48,9 @@ Every bone the mesh is weighted to (47 on the Nadder) is drawn over the dragon, 
 bone is a joint transform, and the stretch of body towards its child joints is what it moves, so each is drawn as a
 tapered kite from its joint to each child joint (Blender style), or as a short stub along the bone before it when it has
 none (toes, wing tips, eyes, the tail tip). The whole kite is the handle; where kites meet, the one starting at that
-joint wins. The lit bone shows a ring as big as its scale and up / down arrows. The design
+joint wins. The lit bone shows a ring as big as its scale and up / down arrows. Sides are paired by name (`_L_` /
+`_R_`: 17 pairs on the Nadder, from the eyelids to the toes); while mirroring, the twin lights up too and gets the
+same factor as the bone being dragged. The design
 is two factors per bone, `scale` (the bone and its subtree, like the game's growth-stage bones) and `own` (its children
 get the inverse, uniform scale and position, so only the bone's own skin changes), saved after every change to
 `BepInEx/config/DragonStudio/<Species>.json` and loaded on every build, so hot reloads and restarts keep it.
