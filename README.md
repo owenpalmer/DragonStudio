@@ -56,7 +56,10 @@ same factor as the bone being dragged.
 and finds the lowest point of the legs' skin both times (the vertices weighted mostly to a bone named `Leg...` or one
 below it: 520 on the Nadder, skinned by hand from the bone matrices and bind poses). The ground plane moves by the
 difference, so longer legs lower the ground instead of lifting the dragon, and the camera keeps its framing. The dragon
-itself stays where its animation puts it.
+itself stays where its animation puts it. The difference has two parts: the design's (the same measure in the default
+pose, redone whenever a factor changes, applied at once, so a drag moves the ground with it) and the animation's (what
+each frame adds to that). The animation's part bobs with every step (6 cm on Walk, 20 cm on Run with long legs), so it
+goes through two exponential stages of 0.35 s: 4 and 6 mm are left.
 
 The design
 is two factors per bone, `scale` (the bone and its subtree, like the game's growth-stage bones) and `own` (its children

@@ -30,6 +30,7 @@ namespace SoDMods.DragonStudio;
 internal sealed class BoneEditor
 {
     private const float BlendSeconds = 0.3f, MinFactor = 0.25f, MaxFactor = 4f;
+    private const float BobSeconds = 0.35f; // each of the two smoothing stages for the animation's part of GroundShift
     private const float PixelsPerDoubling = 150; // vertical drag, at the 600 px render height
 
     private sealed class Bone
@@ -69,6 +70,11 @@ internal sealed class BoneEditor
     /// <summary>How far the ground has to move (negative: down) so the feet stand on it as they would unscaled:
     /// longer legs lower the ground instead of lifting the dragon, so the camera keeps its framing.</summary>
     public float GroundShift { get; private set; }
+
+    // GroundShift = the design's part (the default pose's shift: no animation, changes only with the scales, applied at
+    // once) + the animation's part (what each frame adds to it: it bobs with every step, so it's smoothed twice).
+    private float restShift, bob1, bob2;
+    private float[] restShiftFor; // the factors restShift was measured with
     private readonly int[][] triangles;
     private readonly Mesh baked = new();
     private readonly string species, designPath;
@@ -273,16 +279,47 @@ internal sealed class BoneEditor
             edited |= b.Edited;
         if (edited && feet.Length > 0)
         {
+            if (!DesignUnchanged())
+            {
+                Write(1, scaled: false);
+                float restNatural = LowestFoot();
+                Write(1, scaled: true);
+                restShift = LowestFoot() - restNatural;
+            }
             Write(k, scaled: false);
             float natural = LowestFoot();
             Write(k, scaled: true);
-            GroundShift = LowestFoot() - natural;
+            SmoothBob(LowestFoot() - natural - restShift);
         }
         else
         {
             Write(k, scaled: true);
-            GroundShift = 0;
+            restShift = 0;
+            SmoothBob(0);
         }
+        GroundShift = restShift + bob2;
+    }
+
+    /// <summary>Are the factors the ones <see cref="restShift"/> was measured with? (If not, they are noted now.)</summary>
+    private bool DesignUnchanged()
+    {
+        bool same = restShiftFor != null;
+        restShiftFor ??= new float[joints.Count * 2];
+        for (int i = 0; i < joints.Count; i++)
+        {
+            same &= restShiftFor[2 * i] == joints[i].Scale && restShiftFor[2 * i + 1] == joints[i].Own;
+            restShiftFor[2 * i] = joints[i].Scale;
+            restShiftFor[2 * i + 1] = joints[i].Own;
+        }
+        return same;
+    }
+
+    /// <summary>Two exponential stages: a step's bob (1.4 Hz and up) comes through at a tenth or less.</summary>
+    private void SmoothBob(float target)
+    {
+        float a = 1 - Mathf.Exp(-Time.unscaledDeltaTime / BobSeconds);
+        bob1 += (target - bob1) * a;
+        bob2 += (bob1 - bob2) * a;
     }
 
     private void Write(float k, bool scaled)
