@@ -266,14 +266,49 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
   the parts themselves by a ray against each one's unit box in its own space (no colliders: physics is off).
 - **The parts file**: `BepInEx/config/DragonStudio/<Species>.parts.json`: `{ "shape", "bone", "position",
-  "rotation", "size", "length", "mirrored", "keepsAngle", "otherSide", "twin" }` per part, relative to the bone
-  (`length` only when it isn't 1, `mirrored`, `keepsAngle` and `otherSide` only when true: a file from before there was a choice loads its parts
+  "rotation", "size", "length", "mirrored", "keepsAngle", "otherSide", "inPlace", "twin" }` per part, relative to
+  the bone (`length` only when it isn't 1, `mirrored`, `keepsAngle`, `otherSide` and `inPlace` only when true: a file from before there was a choice loads its parts
   pointing along the skin, as they were placed); `twin` is the other's index in the list (written after every
   change).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
   so it tested a dragon a fifth the size inside the real one; both use the full matrix now.
+
+## The dragon's own spikes as parts (`SkinParts.cs`)
+
+The tail's spikes are taken out of the skin and put back as parts, so they're moved, sized, lengthened and removed
+like added ones (and saved with them).
+
+- **Found** (`Island.Find`) in the **prefab's** skin (the mesh as shipped): pieces of the mesh (vertices joined by a
+  triangle or at the same place), not the body (the biggest), moved most by a bone `Parts.TakenFrom` accepts
+  (`Tail*`): 53 on the Nadder. Each one's tip is the corner the most triangles share, its base the middle of the
+  others. Its space: base at the origin, tip at y = 1, forward as near the dragon's forward as that allows (so a
+  left spike's space is the mirror image of its right twin's). Its mesh is turned into that space, with normals,
+  tangents and both UV sets (it's drawn with the dragon's own material for its submesh, painted with it, and the
+  additive glow added when lit, as bone parts are).
+- **Taken out** (`Parts.TakeIslands`) of the drawn skin: the bone editor's copy of the mesh (never the game's own,
+  which every dragon of the species shares; none is taken if there's no copy). Their triangles go, their vertices
+  stay. Before the parts read the skin's triangles, so the mouse doesn't find them in the skin either.
+- **Where the skin had them**: a spike is on the bone that moves it most, but 51 of the 53 sit across a joint, about
+  half on each bone; on one bone, they slid over the skin as the tail bent (0.046 off on average during the
+  animation, 0.18 at worst). So a spike still in place (`Part.InPlace`) follows the blend of its bones
+  (`Island.Blend`: each bone's share of its vertices' weights, and where the spike is in that bone's space at rest,
+  through the bind pose; `FollowBlend` averages the places and the turns every frame): 0.006 off on average, 0.032
+  at worst (the skin also bends a spike a little; a part stays rigid). The design's stretch of a bone
+  (`BoneEditor.Shaped`) is included. Moved (dragged, its angle switched), it's on the bone it's dropped on like
+  any part; sized or lengthened, it stays in place.
+- **Twins**: a spike's side is where its middle is (the bases are all near the tail's middle line: a tail is thin,
+  the spikes fan out round it); a left and a right one whose bases and tips are each other's mirror images (each
+  other's nearest, within half a spike) are twins and each other's `Mirror` shape. The Nadder's tail has 5 pairs;
+  the rest aren't symmetric.
+- **Keeps its angle** by default (moved, a spike keeps its rake along the tail, as on the dragon).
+- **Saved** in the parts file: `"skin": [ids]` (the spikes taken out: their lowest vertex index in the mesh), and a
+  part per spike still there (`"shape": "skin <id>"`, `"inPlace": true` while it's where the skin had it: placed
+  from the skin again when loaded). A spike in the list with no part was removed and stays removed; a spike not in
+  the list (no file yet, or a file from before) is added where the skin had it. Nothing is written until something
+  changes. A spike saved before the flag existed but unmoved (on its bone, where the skin had it) is in place too.
+- Not offered as tiles: the library's Spike is still the biggest tail spike, stood up (cut from the prefab's mesh).
 
 ## Parts cut at a bone (`BonePart.cs`, `PartMaker.cs`)
 

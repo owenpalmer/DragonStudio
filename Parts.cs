@@ -41,7 +41,12 @@ internal sealed class Parts
         public BoneShape Bone;   // cut from the dragon at a bone: skinned, and animated with the dragon
         public PartShape Mirror; // the other side's cut (a left wing's right wing), if the bone has a twin
         public bool User;        // made in the studio (Add new part), not one of the mod's own
+        public Island Island;    // one of the dragon's own spikes, taken out of its skin (not offered as a tile)
+        public int Submesh = -1; // drawn with the dragon's own material for this submesh (-1: clay)
+        public Quaternion RestFrame = Quaternion.identity; // its angle on the dragon at rest (root space): Keeps its angle
+        public float Side;       // + on the dragon's right, - on its left, 0: either (Mirror: the other side's)
         public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
+        public bool OwnLook => Bone != null || Submesh >= 0; // the dragon's materials, a glow over them when lit
     }
 
     private readonly Dictionary<string, PartShape> shapes = new();
@@ -64,6 +69,10 @@ internal sealed class Parts
         public bool KeepsAngle;
         /// <summary>A part cut at a side's bone moves as the other side does, mirrored (legs added in front: a trot).</summary>
         public bool OtherSide;
+        /// <summary>One of the dragon's own spikes, still where the skin had it: it follows the blend of the bones that
+        /// moved it there (<see cref="Blend"/>), not only the bone it's on. Moved, it's on its bone like any part.</summary>
+        public bool InPlace;
+        public (Transform Bone, float Weight, Vector3 Pos, Quaternion Rot)[] Blend;
         public Transform T => Go.transform;
     }
 
@@ -74,7 +83,7 @@ internal sealed class Parts
         public Vector3 Pos, Scale;
         public Quaternion Rot;
         public float Length;
-        public bool Shown;
+        public bool Shown, InPlace;
     }
 
     private readonly string species, path;
@@ -134,7 +143,7 @@ internal sealed class Parts
 
     public bool HasSelection => selected != null;
     public object SelectedKey => selected;
-    public string SelectedName => selected == null ? "" : Title(selected.Shape);
+    public string SelectedName => selected == null ? "" : selected.Kind.Title ?? Title(selected.Shape);
     public string SelectedBone => selected?.T.parent?.name ?? "";
     public bool SelectedHasTwin => Mirror && selected?.Twin != null;
     /// <summary>The selected part's size as seen, against a new one's (×1).</summary>
@@ -181,13 +190,15 @@ internal sealed class Parts
 
     public bool HasShape(string shape) => shapes.ContainsKey(shape);
 
-    public Parts(SanctuaryPet pet, string species, Transform prefab)
+    public Parts(SanctuaryPet pet, string species, Transform prefab, BoneEditor shaper = null)
     {
         this.species = species;
         this.pet = pet.transform;
         this.prefab = prefab;
+        this.shaper = shaper;
         // Not parts' own skins (an earlier editor's, going at the end of this frame) or the bone picker's overlay.
         skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null && !IsOurs(s.transform)).ToArray();
+        TakeIslands(skins.OrderByDescending(s => s.sharedMesh.vertexCount).First());
         triangles = skins.Select(s => s.sharedMesh.triangles).ToArray();
         weights = skins.Select(s => s.sharedMesh.boneWeights).ToArray();
         foreach (SkinnedMeshRenderer s in skins)
@@ -197,8 +208,10 @@ internal sealed class Parts
         Name(pet.transform);
         SkinnedMeshRenderer body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
         dragonMaterials = body.sharedMaterials;
-        if (SpikeFromSkin(body) is { } spike)
+        // From the mesh as shipped (the design's copy has the tail spikes taken out), at the dragon's size.
+        if (SpikeFromSkin(BoneShape.SkinOf(prefab) ?? body, body.transform.lossyScale.x) is { } spike)
             shapes["spike"] = spike;
+        AddIslandShapes();
         foreach (PartDefinition d in PartDefinitions.Load(species))
             AddBoneShape(d);
         layer = body.gameObject.layer;
@@ -228,7 +241,7 @@ internal sealed class Parts
         {
             if (shape.Ours)
                 Object.Destroy(shape.Mesh);
-            if (shape.Mirror is { Ours: true } mirror)
+            if (shape.Mirror is { Ours: true } mirror && !shapes.ContainsValue(mirror)) // an island's twin is a shape of its own
                 Object.Destroy(mirror.Mesh);
         }
     }
@@ -290,13 +303,13 @@ internal sealed class Parts
         {
             Title = d.Name, Mesh = cut.Mesh, Bone = cut, BaseY = 0, TopY = cut.TopY, Sink = d.Sink * cut.RingRadius,
             NewSize = pet.lossyScale.x, BaseRadius = cut.RingRadius, Ours = true, User = true,
-            Vertices = cut.Vertices, Triangles = cut.Triangles,
+            Vertices = cut.Vertices, Triangles = cut.Triangles, RestFrame = cut.Frame, Side = cut.Side,
         };
     }
 
     /// <summary>The shapes on offer, in the sidebar's order: the mod's own, then the player's.</summary>
     internal IEnumerable<(string Key, string Title, bool User)> ShapeList =>
-        shapes.OrderBy(kv => kv.Value.User).Select(kv => (kv.Key, kv.Value.Title ?? Title(kv.Key), kv.Value.User));
+        shapes.Where(kv => kv.Value.Island == null).OrderBy(kv => kv.Value.User).Select(kv => (kv.Key, kv.Value.Title ?? Title(kv.Key), kv.Value.User));
 
     /// <summary>A shape's mesh at rest and which way it's seen best (its own space), for its icon.</summary>
     internal (Vector3[] Vertices, int[] Triangles) ShapeMesh(string key) =>
@@ -334,7 +347,11 @@ internal sealed class Parts
     public void Animate()
     {
         foreach (Part p in parts)
+        {
             p.Rig?.Animate();
+            if (p.InPlace && p != drag)
+                FollowBlend(p);
+        }
         if (drag != null && dragIsNew)
             drag.Rig?.Animate();
         if (drag?.Twin != null && twinMade)
@@ -412,6 +429,7 @@ internal sealed class Parts
                 grabbed = null;
                 dragIsNew = twinMade = false;
                 was = Snapshot(drag);
+                drag.InPlace = false; // moved: on the bone it's dropped on, like any part
                 if (drag.Twin != null)
                     twinWas = Snapshot(drag.Twin);
             }
@@ -551,6 +569,7 @@ internal sealed class Parts
     private void Turn(Part p, bool keep)
     {
         p.KeepsAngle = keep;
+        p.InPlace = false;
         Transform bone = p.T.parent;
         if (bone == null || bone == loose)
             return;
@@ -574,7 +593,7 @@ internal sealed class Parts
 
     /// <summary>A part's kept angle on this bone: its shape's own (a bone part: as it was on the dragon at rest;
     /// any other: upright, facing the dragon's forward), carried by the bone as the bone is carried now.</summary>
-    private Quaternion KeptAngle(Part p, Transform bone) => Carried(bone) * (p.Kind.Bone?.Frame ?? Quaternion.identity);
+    private Quaternion KeptAngle(Part p, Transform bone) => Carried(bone) * p.Kind.RestFrame;
 
     /// <summary>Up out of the skin, forward along the dragon's forward (as the bone carries it) flattened onto it.</summary>
     private Quaternion AlongSkin(Transform bone, Vector3 normal)
@@ -709,6 +728,7 @@ internal sealed class Parts
             twin.T.SetParent(other, true);
         twin.T.SetPositionAndRotation(Reflect(p.T.position), Quaternion.LookRotation(ReflectDirection(p.T.forward), ReflectDirection(p.T.up)));
         twin.Length = p.Length;
+        twin.InPlace = false;
         twin.KeepsAngle = p.KeepsAngle;
         SetOtherSide(twin, p.OtherSide);
         SetWorldSize(twin, WorldSize(p));
@@ -769,7 +789,7 @@ internal sealed class Parts
     private static Placed Snapshot(Part p) => new()
     {
         Parent = p.T.parent, Pos = p.T.localPosition, Rot = p.T.localRotation, Scale = p.T.localScale, Length = p.Length,
-        Shown = p.Go.activeSelf,
+        Shown = p.Go.activeSelf, InPlace = p.InPlace,
     };
 
     private static void Restore(Part p, Placed was)
@@ -777,6 +797,7 @@ internal sealed class Parts
         Transform t = p.T;
         t.SetParent(was.Parent, false);
         (t.localPosition, t.localRotation, t.localScale, p.Length) = (was.Pos, was.Rot, was.Scale, was.Length);
+        p.InPlace = was.InPlace && p.Blend != null;
         p.Go.SetActive(was.Shown);
         p.OnDragon = true;
     }
@@ -795,7 +816,7 @@ internal sealed class Parts
     private void Tint(Part p, Part lit, Part litTwin, Part selectedTwin)
     {
         bool isLit = p == lit || p == litTwin, isSelected = p == selected || p == selectedTwin;
-        if (p.Kind.Bone != null) // the dragon's own look, with a glow over it when lit or selected
+        if (p.Kind.OwnLook) // the dragon's own look, with a glow over it when lit or selected
         {
             Color glow = isLit ? GlowLit : GlowSelected;
             if (p.GlowOn != (isLit || isSelected))
@@ -816,7 +837,8 @@ internal sealed class Parts
 
     private Part Make(string shape, PartShape kind)
     {
-        Part p = new() { Shape = shape, OnDragon = true, KeepsAngle = kind.Bone != null }; // a leg hangs down anywhere
+        // Parts from the dragon keep their angle: a leg hangs down anywhere, a tail spike keeps its rake.
+        Part p = new() { Shape = shape, OnDragon = true, KeepsAngle = kind.Bone != null || kind.Island != null };
         Fill(p, kind);
         return p;
     }
@@ -842,6 +864,16 @@ internal sealed class Parts
         MeshRenderer r = go.AddComponent<MeshRenderer>();
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.receiveShadows = false;
+        if (kind.Submesh >= 0 && dragonMaterials.Length > 0) // the dragon's own spike: its own material (painted with it)
+        {
+            Material own = dragonMaterials[Mathf.Min(kind.Submesh, dragonMaterials.Length - 1)];
+            p.Material ??= GlowMaterial();
+            p.Plain = new[] { own };
+            p.Glowing = p.Material != null ? new[] { own, p.Material } : p.Plain;
+            r.sharedMaterials = p.Plain;
+            p.Renderer = r;
+            return;
+        }
         Material m = p.Material ?? (shader != null ? new Material(shader) : r.material);
         m.color = Plain;
         r.sharedMaterial = m;
@@ -870,7 +902,7 @@ internal sealed class Parts
         Transform was = old.transform;
         bool shown = old.activeSelf;
         Material keep = p.Material;
-        if (p.Kind.Bone == null || kind.Bone == null) // a clay part's material isn't a glow
+        if (!p.Kind.OwnLook || !kind.OwnLook) // a clay part's material isn't a glow
             p.Material = null;
         p.Rig = null;
         p.GlowOn = false;
@@ -887,12 +919,12 @@ internal sealed class Parts
     /// the point is near the middle.</summary>
     private PartShape SideFor(PartShape kind, Vector3 point)
     {
-        if (kind.Bone == null || kind.Mirror == null)
+        if (kind.Mirror == null)
             return null;
         float off = Vector3.Dot(point - pet.position, pet.right);
         if (Mathf.Abs(off) < 1e-3f)
             return null;
-        return Mathf.Sign(off) == kind.Bone.Side ? kind : kind.Mirror.Bone.Side == Mathf.Sign(off) ? kind.Mirror : null;
+        return Mathf.Sign(off) == kind.Side ? kind : kind.Mirror.Side == Mathf.Sign(off) ? kind.Mirror : null;
     }
 
     private static void Destroy(Part p)
@@ -1048,13 +1080,139 @@ internal sealed class Parts
         return skinHit && skinDistance < distance - 0.005f;
     }
 
+    // ------------------------------------------------------------------ the dragon's own spikes, as parts
+
+    private readonly BoneEditor shaper; // the design's bone shaping (the skin stretched along bones), if any
+    private List<Island> islands = new();
+
+    /// <summary>The bones whose loose pieces of skin become parts: the tail's spikes.</summary>
+    private static bool TakenFrom(string bone) => bone.StartsWith("Tail");
+
+    /// <summary>The tail's spikes, found in the prefab's skin and taken out of the drawn one (the design's copy: never
+    /// the game's own mesh, which every dragon of the species shares). Again when the parts are made again: the
+    /// triangles are already gone then.</summary>
+    private void TakeIslands(SkinnedMeshRenderer body)
+    {
+        SkinnedMeshRenderer shipped = prefab != null ? BoneShape.SkinOf(prefab) : null;
+        Mesh mesh = body.sharedMesh;
+        if (shipped == null || mesh == shipped.sharedMesh || !mesh.isReadable || mesh.vertexCount != shipped.sharedMesh.vertexCount)
+            return; // no copy of the skin to take them out of (the bone editor couldn't make one)
+        islands = Island.Find(prefab, TakenFrom);
+        HashSet<int> gone = new(islands.SelectMany(i => i.Skin));
+        for (int s = 0; s < mesh.subMeshCount; s++)
+        {
+            int[] tri = mesh.GetTriangles(s);
+            List<int> kept = new(tri.Length);
+            for (int i = 0; i + 2 < tri.Length; i += 3)
+                if (!(gone.Contains(tri[i]) && gone.Contains(tri[i + 1]) && gone.Contains(tri[i + 2])))
+                    kept.AddRange(new[] { tri[i], tri[i + 1], tri[i + 2] });
+            if (kept.Count != tri.Length)
+                mesh.SetTriangles(kept, s);
+        }
+        Plugin.Log.LogInfo($"parts: {islands.Count} spikes taken out of the skin ({islands.Count(i => i.Twin != null)} in pairs)");
+    }
+
+    private void AddIslandShapes()
+    {
+        foreach (Island i in islands)
+            shapes[i.Key] = new PartShape
+            {
+                Title = "Tail spike", Mesh = i.Mesh, BaseY = 0, TopY = i.Mesh.bounds.max.y, Sink = 0.08f,
+                NewSize = i.Height * pet.lossyScale.x, Ours = true, Vertices = i.Vertices, Triangles = i.Triangles,
+                Island = i, Submesh = i.Submesh, RestFrame = i.Frame, Side = i.Side,
+            };
+        foreach (Island i in islands)
+            if (i.Twin != null)
+                shapes[i.Key].Mirror = shapes[i.Twin.Key];
+    }
+
+    /// <summary>Each spike the parts file doesn't know yet (none, before the first save) where it was in the skin: on
+    /// the bone that moves it, as the skin put it there, the design's stretch of that bone included; twins paired.</summary>
+    private void AddIslandParts(HashSet<int> taken)
+    {
+        Dictionary<Island, Part> made = new();
+        foreach (Island i in islands)
+        {
+            if (taken.Contains(i.Id) || Named(i.Bone) is not { } bone)
+                continue;
+            Part p = Make(i.Key, shapes[i.Key]);
+            p.T.SetParent(bone, false);
+            SetLocalSize(p, i.OnBone.lossyScale.x);
+            PutInPlace(p, i);
+            parts.Add(p);
+            made[i] = p;
+        }
+        foreach (var kv in made)
+            if (kv.Key.Twin != null && made.TryGetValue(kv.Key.Twin, out Part twin))
+                kv.Value.Twin = twin;
+    }
+
+    /// <summary>On the bone the skin had it on, where it had it (the file's numbers are rounded to 5 places).</summary>
+    private bool Unmoved(Part p, Island i)
+    {
+        if (Named(i.Bone) is not { } bone || p.T.parent != bone)
+            return false;
+        Vector3 at = i.OnBone.GetColumn(3);
+        if (shaper != null)
+            at = shaper.Shaped(bone, at);
+        return (p.T.localPosition - at).magnitude < 1e-3f * Mathf.Max(1, at.magnitude) && Quaternion.Angle(p.T.localRotation, i.OnBone.rotation) < 0.05f;
+    }
+
+    /// <summary>A spike where the skin had it: on the bone that moves it most, following the blend of all the bones
+    /// that move it (each one's hold on it at rest, with the design's stretch of that bone).</summary>
+    private void PutInPlace(Part p, Island i)
+    {
+        if (Named(i.Bone) is { } main && p.T.parent != main)
+            p.T.SetParent(main, true);
+        var blend = new List<(Transform, float, Vector3, Quaternion)>();
+        foreach ((string name, float weight, Matrix4x4 onBone) in i.Blend)
+            if (Named(name) is { } bone)
+            {
+                Vector3 at = onBone.GetColumn(3);
+                blend.Add((bone, weight, shaper != null ? shaper.Shaped(bone, at) : at, onBone.rotation));
+            }
+        float total = blend.Sum(b => b.Item2);
+        if (total <= 0)
+            return;
+        p.Blend = blend.Select(b => (b.Item1, b.Item2 / total, b.Item3, b.Item4)).ToArray();
+        p.InPlace = true;
+        FollowBlend(p);
+    }
+
+    /// <summary>Where its bones' blend has it now: their places for it averaged by weight, their turns too (rigid: the
+    /// skin's blend would bend it a little).</summary>
+    private static void FollowBlend(Part p)
+    {
+        Vector3 at = Vector3.zero;
+        Vector4 turn = Vector4.zero;
+        Quaternion first = default;
+        bool any = false;
+        foreach ((Transform bone, float weight, Vector3 pos, Quaternion rot) in p.Blend)
+        {
+            if (bone == null)
+                continue;
+            Quaternion q = bone.rotation * rot;
+            if (!any)
+                first = q;
+            else if (Quaternion.Dot(first, q) < 0)
+                q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+            at += weight * bone.TransformPoint(pos);
+            turn += weight * new Vector4(q.x, q.y, q.z, q.w);
+            any = true;
+        }
+        if (!any || turn.sqrMagnitude < 1e-12f)
+            return;
+        turn.Normalize();
+        p.T.SetPositionAndRotation(at, new Quaternion(turn.x, turn.y, turn.z, turn.w));
+    }
+
     // ------------------------------------------------------------------ the spike, from the dragon's own mesh
 
     /// <summary>The biggest tail spike, cut out of the skin's mesh: the skin's spikes are pieces of their own in it (the
     /// Nadder's tail has 54), three triangles round a tip with no base (it sits in the skin), weighted mostly to a tail
     /// joint. Stood up in its own space: base centre at the origin, tip straight up at y = 1 (the original's lean along
     /// the tail is left out), so its size is its height; a new one is as tall as the original. Null if there's none.</summary>
-    private static PartShape SpikeFromSkin(SkinnedMeshRenderer skin)
+    private static PartShape SpikeFromSkin(SkinnedMeshRenderer skin, float scale)
     {
         Mesh mesh = skin.sharedMesh;
         Vector3[] v = mesh.vertices, n = mesh.normals;
@@ -1150,7 +1308,6 @@ internal sealed class Parts
         made.SetUVs(0, uvs);
         made.SetTriangles(own.Select(i => index[i]).ToList(), 0);
         made.RecalculateBounds();
-        float scale = skin.transform.lossyScale.x;
         Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
         return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Ours = true };
     }
@@ -1262,7 +1419,10 @@ internal sealed class Parts
         try
         {
             StringBuilder sb = new();
-            sb.Append("{\n  \"species\": \"").Append(species).Append("\",\n  \"parts\": [");
+            sb.Append("{\n  \"species\": \"").Append(species).Append("\",\n");
+            if (islands.Count > 0) // the dragon's own spikes made parts: the ones not listed below were removed
+                sb.Append("  \"skin\": ").Append("[" + string.Join(", ", islands.Select(i => i.Id.ToString(CultureInfo.InvariantCulture)).ToArray()) + "]").Append(",\n");
+            sb.Append("  \"parts\": [");
             bool first = true;
             List<Part> saved = parts.Where(p => p.T.parent != null && p.T.parent != loose).ToList();
             foreach (Part p in saved)
@@ -1280,6 +1440,8 @@ internal sealed class Parts
                     sb.Append(", \"keepsAngle\": true");
                 if (p.OtherSide)
                     sb.Append(", \"otherSide\": true");
+                if (p.InPlace)
+                    sb.Append(", \"inPlace\": true"); // where the skin had it: placed from the skin again when loaded
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -1301,11 +1463,23 @@ internal sealed class Parts
 
     private void Load()
     {
+        HashSet<int> taken = new();
+        LoadFile(taken);
+        AddIslandParts(taken);
+    }
+
+    private void LoadFile(HashSet<int> taken)
+    {
         if (!File.Exists(path))
             return;
         try
         {
             string json = File.ReadAllText(path);
+            Match skin = Regex.Match(json, "\"skin\"\\s*:\\s*\\[([^\\]]*)\\]");
+            if (skin.Success)
+                foreach (string id in skin.Groups[1].Value.Split(','))
+                    if (int.TryParse(id.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int i))
+                        taken.Add(i);
             List<Part> inFile = new(); // by their index in the file (null: not loaded)
             List<int> twins = new();
             foreach (Match m in Regex.Matches(json, "\\{[^{}]*\\}"))
@@ -1335,6 +1509,9 @@ internal sealed class Parts
                 Match length = Regex.Match(o, "\"length\"\\s*:\\s*([-0-9.eE]+)");
                 p.Length = length.Success ? Mathf.Clamp(Parse(length.Groups[1].Value), MinLength, MaxLength) : 1;
                 SetLocalSize(p, size.Success ? Mathf.Clamp(Parse(size.Groups[1].Value), MinSize, MaxSize) : p.Kind.NewSize);
+                // Still where the skin had it (saved so, or saved before there was a flag, unmoved): it follows its bones again.
+                if (p.Kind.Island is { } island && (Regex.IsMatch(o, "\"inPlace\"\\s*:\\s*true") || Unmoved(p, island)))
+                    PutInPlace(p, island);
                 parts.Add(p);
                 inFile[inFile.Count - 1] = p;
             }

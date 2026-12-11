@@ -207,7 +207,7 @@ internal sealed class GameLook : IDisposable
             prefab = go.transform;
         shape = new BoneEditor(pet, prefab, DevScene.Species) { Active = false, ShowBones = false };
         Paint = new Painter(pet, DevScene.Species);
-        parts = new Parts(pet, DevScene.Species, prefab);
+        parts = new Parts(pet, DevScene.Species, prefab, shape);
         root = pet.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Main_Root");
         Plugin.Log.LogInfo($"game look: on {pet.pData.Name} ({pet.name}, pet {pet.pData.RaisedPetID})");
     }
