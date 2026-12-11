@@ -203,8 +203,8 @@ the "ready" line. A busy machine doubles all of it (a runaway VS Code search at 
 
 ## Parts (`Parts.cs`)
 
-Things added onto the dragon (later: tails, legs, wings). Shapes so far (the first, a test cube, is gone; a saved
-part of a shape that no longer exists is skipped):
+Things added onto the dragon. Shapes so far (the first, a test cube, is gone; a saved part of a shape that no longer
+exists is skipped): the spike, and the player's own, cut at a bone (next section):
 
 - **Spike**: cut out of the dragon's own mesh when the scene loads (`SpikeFromSkin`). The skin is one mesh, but its
   spikes are pieces of their own in it, not joined to the body (welding vertices at the same place, the Nadder's mesh
@@ -266,6 +266,65 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
   so it tested a dragon a fifth the size inside the real one; both use the full matrix now.
+
+## Parts cut at a bone (`BonePart.cs`, `PartMaker.cs`)
+
+Parts the player makes: a bone's branch of the dragon's own skin, with a skeleton of its own that plays the dragon's
+animations (the first: a Nadder wing, `Arm_L_J`). Made in the studio, no code needed (Parts tab > **Add new part**).
+
+- **Cutting** (`BoneShape.CutFrom`): from the **prefab** (`m3DData._Prefab` in the studio, the pet's `Geometry`
+  bundle asset in the game): its transforms are the rig at rest (within 0.006 of the mesh's bind poses) and its mesh
+  is the one shipped, so the player's shaping of the dragon (the bone editor's copy of the mesh, shaped bind poses)
+  never gets into a part. A vertex belongs to the part when at least **cut** (0.05 to 0.95, 0.5 by default) of its
+  weight is on the bone or the bones under it; a triangle when all three corners do. The wing: 278 vertices fully on
+  the arm, about 40 shared with the shoulder; at 0.5, 292 vertices and 6 bones.
+- **The part's space**: origin at the middle of the cut (the edge where kept triangles meet dropped ones, vertices
+  welded by position so texture seams don't count and the skin's own open edges, like a membrane's rim, aren't the
+  cut; midpoints weighted by length), y out of the body (the cut loop's area vector, Newell's way, turned towards the
+  part's centre), z the dragon's forward flattened onto that. Units are the prefab root's: size ×1 is the original's
+  size. A piece with no cut (nothing joins it to the body) uses its bone's joint and the line from its parent.
+- **Skeleton**: the cut bone and everything under it, copied (`"<name> (part)"`, so nothing finds them by the
+  originals' names). The cut bone sits where it is at rest in the part's space; the others keep their rest local
+  transforms. Bind poses come from those copies; the part itself is bone 0 (bind pose identity) and gets the weight
+  that was on bones outside the branch (the shoulder's share), so it holds still against the bone it's stuck on.
+- **Animation** (`PartRig.Animate`, every frame after the bone editor's pose, before parts are picked; in the game
+  from `GameLook.Apply`): bones under the cut one copy their original's whole local pose. Rotation alone isn't enough:
+  the clips move and stretch bones too (flying, `WingFinger_L_J` is 0.296 from its parent against 0.233 at rest).
+  The cut bone gets its original's turn relative to its rest (`rest in the part × inverse(original's rest) ×
+  original now`) and its move under its parent (in the part's space), not its scale (the part has a size of its
+  own, so a Wings control at ×0.5 leaves an added wing alone). Measured during FlyForward with wings placed over the
+  originals: the copied bones point the same way to 0.00°.
+- **Look**: the dragon's own materials (its instances, per submesh, so the paint applies); lit or selected, an
+  additive glow material is added after them (a renderer with more materials than submeshes draws the last submesh
+  again with the extra one). `updateWhenOffscreen`: bounds follow the animation.
+- **Sides**: a bone with a twin (`_L_` / `_R_`, or a trailing `_L` / `_R`) is cut twice: the right wing is the left
+  one's mirror (`PartShape.Mirror`), not the left one reflected. A part takes the cut for the side it's on (dragged
+  across the middle, its object is rebuilt: `Rebuild`); its twin takes the other. Saved as `"mirrored": true` when
+  it's the second cut.
+- No length arrow on these (a non-uniform scale over a turning skeleton would shear it); size and moving work.
+- **Picking** a placed one: its skin is baked (as posed) and ray-tested like the spike's mesh.
+- **Add new part** (`PartMaker`): two steps, in place of the Parts tab.
+  - **Pick**: the dragon holds its default pose and the parts already on it are hidden. The bone under the mouse
+    (`Parts.BoneUnder`: the heaviest bone of the skin hit) is lit: an overlay skinned mesh on the dragon's own bones
+    (a copy of the drawn mesh, vertices pushed 0.004 out along their normals, the additive glow, only the triangles
+    with half their weight on the branch), and the branch's joints drawn over it in GL. It follows the mouse (the
+    upper arm's skin lights the whole wing). Off the dragon for 0.15 s, nothing's lit (shorter misses, like a gap in
+    a membrane, don't count). A click (under 5 px of movement) takes it; the wheel zooms. (The first version kept
+    whatever was lit while the mouse stayed inside it, so touching the body, whose bone holds everything, lit the
+    whole dragon for good; and the wheel took more or less of the branch, which the user dropped: 2026-12-11.)
+  - **Fit**: the dragon's renderers are switched off (its animation set to `AlwaysAnimate`, or hidden it would stop),
+    and the part and its mirror stand on a clay ball (Unity's sphere) as big as the body where it was cut (the cut to
+    the bone it hung from), at the angle the cut faced on the dragon, playing the dragon's animation. The sidebar:
+    name, "how much body comes with it" (the cut, re-cut live), "how deep it sits in the body" (sink, of the cut's
+    radius, 0 to 1.5), Save part / Cancel (Esc). Leaving the Parts tab drops it.
+  - **Saved** to `BepInEx/config/DragonStudio/<Species>.part-shapes.json` (`name`, `bone`, `cut`, `sink`; the same
+    name replaces), cut again whenever the parts are made (scene load, after a save: `DevScene.ReloadParts`). The
+    sidebar lists them as tiles after the spike, each icon drawn from its mesh (a small rasterizer: seen along the
+    vertices' least-spread axis, shaded by facing, outlined).
+- `StudioDev` (Plugin.cs): helpers for `sod eval`: `AddAtOrigin(shape)` puts a part exactly over the bone it was
+  cut from (to compare with the original), `Point(x, y)` / `Picked()` / `Take()` / `Unpoint()` drive
+  the pick step without the mouse. After a hot reload, call them by reflection on the newest assembly (the REPL binds
+  `SoDMods.DragonStudio.*` to the first one loaded).
 
 ## Controls (`BoneEditor.cs`, `controls/`)
 

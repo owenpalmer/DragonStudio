@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -138,4 +139,40 @@ public static class Patches
 public static class HotReload
 {
     public static string Run() => Patches.Install();
+}
+
+/// <summary>For `sod eval` while developing: the studio's internals, from outside the assembly.</summary>
+public static class StudioDev
+{
+    public static string ReloadParts()
+    {
+        DevScene.ReloadParts();
+        return DevScene.Parts == null ? "no dragon" : string.Join(", ", DevScene.Parts.ShapeList.Select(s => s.Key).ToArray());
+    }
+
+    public static string AddAtOrigin(string shape) => DevScene.Parts?.AddAtOrigin(shape) ?? "no parts";
+
+    /// <summary>Add new part without the mouse: point at a screen position (Unpoint: the real mouse again), take.</summary>
+    public static string Point(float x, float y)
+    {
+        PartMaker.TestMouse = new Vector2(x, y);
+        return "pointing";
+    }
+
+    public static string Unpoint()
+    {
+        PartMaker.TestMouse = null;
+        return "mouse";
+    }
+
+    public static string Picked() => DevScene.Maker is { } m ? $"{m.Now} {m.CandidateName} bones {m.CandidateBones} points {m.CandidateVertices} fit {m.FitBone} {m.FitVertices}" : "no maker";
+
+    public static string Take() => DevScene.Maker?.TakeCandidate() == true ? "taken" : "nothing lit";
+
+    public static string ScreenOf(string bone)
+    {
+        Transform t = DevScene.Parts?.Named(bone);
+        Camera cam = Camera.main ?? Camera.allCameras.FirstOrDefault();
+        return t == null || cam == null ? "none" : cam.WorldToScreenPoint(t.position).ToString("F0");
+    }
 }

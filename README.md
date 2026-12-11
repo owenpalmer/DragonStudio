@@ -19,6 +19,10 @@ your dragon as it always was, and nothing is sent to the server.
 - **Shape: Parts**: drag spikes onto the dragon (cut from the Nadder's own mesh, so they look like its own). Move them
   over the skin, make them longer or shorter with the arrow at the tip, scroll the selected one bigger or smaller,
   delete them. Mirror gives each a twin on the other side. Parts follow the animation.
+- **Make your own parts**: **Add new part** on the Parts tab, point at the dragon (what the bone under the mouse moves
+  lights up: the upper arm lights the whole wing), click, and the part stands on a ball, playing the dragon's
+  animations. Name it, choose how much body comes with it and how deep it sits, **Save part**. It's a new shape
+  to drag on: a second pair of wings flaps with the first.
 
 ![Shape, Parts tab: a selected spike and its twin, with its arrows](docs/shape-parts.webp)
 
@@ -78,7 +82,7 @@ The camera: right drag orbits, middle drag pans, the wheel zooms, F frames the d
 Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
 
 - `DeadlyNadder.json` (shape), `DeadlyNadder.parts.json` (parts), `DeadlyNadder.paint.json` (colours and images),
-  `controls/DeadlyNadder.json` (your own controls).
+  `DeadlyNadder.part-shapes.json` (the parts you made), `controls/DeadlyNadder.json` (your own controls).
 - `Textures/`: your images, and copies of the dragon's original Detail, Mask and Normal maps to paint over.
 
 Copy the folder to keep a backup or to move your design to another computer. Delete the files to start over.
@@ -89,7 +93,8 @@ Copy the folder to keep a backup or to move your design to another computer. Del
   or the server. That's on purpose for now: it can't make dragons look different (or bigger) to anyone else.
 - Only the Broad Wing (adult) Deadly Nadder; other species and stages are left alone. More species are planned.
 - One design per species: all your Broad Wing Nadders wear the same one.
-- Spikes are the only part shape so far.
+- A part you made can't be deleted from the studio yet: save another with the same name to replace it, or remove it
+  from `DeadlyNadder.part-shapes.json`.
 - PC only (BepInEx doesn't run on the Android client).
 
 ## Building from source
