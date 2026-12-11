@@ -70,21 +70,46 @@ One plugin, three layers.
 ## What the game already has (client-src/Assembly-CSharp)
 
 - **Unity 2021.3.16f1**, Mono, 32-bit; mods target net472 (`Directory.Build.props`); BepInEx 5.4.23.6.
-- **Startup** (from SodDev's request log, `client-dev/School of Dragons/BepInEx/soddev-requests.log`, seconds
-  after launch): 0–7 s Wine, Unity and BepInEx; 7–13 s `ProductStartup` loads the config
-  (`DWADragonsMain.xml`) and main bundle (`dwadragonsmain`), then waits on LocaleData, fonts, ServerDown,
-  MonetizationData and GameDataConfig (`ProductStartup.pIsReady`); 14–24 s login (`LoginDM`, via
-  `GameUtilities.LoadLoginLevel`); 24–41 s profile screen and the player's data (pets, inventory, missions);
-  42–~50 s the hub (`HubSchoolDO`). The client has only two built-in scenes; everything else comes from bundles
-  served by the local asset server (:5001, from `server/api/assets/DWADragonsUnity/WIN/3.31.0/Mid/`).
-  The dev boot should take over where login would start: about 15 s instead of 50.
+- **Startup** (measured 2026-12-10 on a quiet machine; SodDev's request log `soddev-requests.log` and the dev
+  boot's milestones, seconds after the game process starts): 0–4 s Wine and Unity before Unity's clock starts;
+  plugins at 8 s; `ProductStartup` loads the config (`DWADragonsMain.xml`) and main bundle (`dwadragonsmain`), then
+  waits on LocaleData, fonts, ServerDown, asset versions, the preload bundles (icons, sounds, particles),
+  MonetizationData and GameDataConfig; ready (`ProductStartup.pIsReady`) at 13.7 s, when `UiStartup.Update` calls
+  `UiStartup.LoadFirstScene` → `RsResourceManager.LoadLevel(LoginDM)` (`GameUtilities.LoadLoginLevel` is only the
+  logout path). Then login, the profile screen and the player's data, the hub (`HubSchoolDO`): about 37 s from the
+  launch command to the settled hub with a remembered login (the "50 s" noted earlier was a slower day). The client
+  has only two built-in scenes (startup and `Transition`); everything else comes from bundles served by the local
+  asset server (:5001, from `server/api/assets/DWADragonsUnity/WIN/3.31.0/Mid/`). A busy machine doubles all of
+  it.
+- **Dev boot** (step 1, done): takes over at `LoadFirstScene`; the Nadder animates 15 s after the process starts
+  (17 s after `play-dev.sh`), 1.3 s of it the dev scene's own loading. Details in README.md.
+- **Making a dragon outside the game levels** (how the dev scene does it): the store's 3D preview recipe
+  (`KAUIStoreChoose3D.CreatePet` / `SetPet`): `RaisedPetData.CreateCustomizedPetData(type, stage, the stage's
+  `_PetResList[0]._Prefab`, …)` plus `SanctuaryManager.CreatePet(data, pos, rot, msgObj, animSet)`, which uses
+  `SanctuaryPetItemData` (prefab bundle + `RS_SHARED/DW<Species>Anim<Set>`), then `SanctuaryPet.Init`. Pet types
+  (`SanctuaryData`) come from `RS_DATA/PfSanctuaryDataDO.unity3d`, asset `PfSanctuaryDataDO` (the code default
+  `PfSanctuaryData` isn't on the server; scenes set the DO one). `SanctuaryPetItemData.OnAllDownloaded` needs
+  `SanctuaryManager.pInstance` (hub levels only), hence `StudioPetItemData`. The adult Nadder is
+  `RS_SHARED/DWDeadlyNadderDO.unity3d/PfDWDeadlyNadder`: `DeadlyNadderMesh` plus a default `Saddle` renderer.
+  Its skinned mesh's bounds are fixed at about 14 m (sized for every animation); frame on the bones instead.
+- **Animations**: the legacy `Animation` component. Sets Basic (store), Player (your pet in most levels), Full
+  (41 clips: idles `IdleStand` 14.6 s, `IdleSit` (the species' `_AnimNameIdle`), `IdleHappy`, `IdleSad`,
+  `IdleSleep`; Walk, Run, Swim, the flight set, Attack, Bite, Celebrate, Hatch, Lab* and more).
+  `SanctuaryPet.ApplyAnimation` puts the flight clips on layer 1, so switching clips needs `PlayMode.StopAll`.
 - **Species**: `SanctuaryPetTypeInfo` (type id, growth states, `_AgeData`, `_CustomSkinData`, accessories,
   `_PetTextureRes`, egg asset).
 - **Growth stages use bone scales, not separate models**: `PetAgeData._BoneInfo` is a list of
-  `PetAgeBoneData {_BoneName, _Scale}`, applied by `SanctuaryPet` (`SetBoneScale0`, around line 1215) when the age
-  is set. The Nadder has one model bundle (`dwdeadlynadderdo`), plus animation bundles (`…animbasic`, `…animfull`,
-  `…animplayer`), a saddle and skins (`dwdragonsskinsdeadlynadderdo`). Bone-based part scaling has to combine with
-  these age scales, not overwrite them.
+  `PetAgeBoneData {_BoneName, _Scale}`, applied by `SanctuaryPet.SetAge` (`ChCharacter.SetBoneScale0`: sets
+  `localScale` once) when the age is set. The Nadder has one model bundle (`dwdeadlynadderdo`), plus animation
+  bundles (`…animbasic`, `…animfull`, `…animplayer`), a saddle and skins (`dwdragonsskinsdeadlynadderdo`).
+  The skeleton has **dedicated scale bones that the animations don't key**, and those are what the stages scale:
+  `Main_Root` (whole dragon: baby 1.4, child 1.6, teen and adult 4.68, titan 5.15), `…/Neck_J/Head_Scale` (parent
+  of `Head_J`: the head with eyes, horns and crest; baby 1.3), `Head_J/Eye_L_Scale`, `Eye_R_Scale` (baby 1.7),
+  `Shoulders_J/Wing_Scale` (both wings together; baby 0.45). The ordinary joints *are* keyed for scale: a scale set
+  on `Head_J`, `Neck_J`, `Tail02_J` or `Hips_J` is back to 1 within a frame (IdleStand, FlyForward), while
+  `Head_Scale` keeps it. So part scaling can use the scale bones directly where they exist (combining with the
+  age's value), and anything else (neck, tail, legs, one wing) needs reapplying after the animation every frame
+  (LateUpdate) or the mesh route.
 - **Colours**: `RaisedPetData.Colors` (three: primary, secondary, tertiary). `SanctuaryPet._ColorMasks` are the
   masks; the game composes the dragon's texture on the CPU (`GrBitmap`, around line 1258) and sets it on the
   material's `_Skin` (or main texture). `UiDragonCustomization` is the game's own colour/skin screen.
@@ -104,8 +129,8 @@ One plugin, three layers.
 
 ## Build order
 
-1. **Dev boot**: the launch option and the one-dragon scene (Nadder), orbit camera, animations playing; a
-   scenario for it; measure the time to the scene.
+1. **Dev boot** (done 2026-12-10): `-dragonstudio`, the one-dragon scene (Nadder), orbit camera, animations
+   playing; scenario `dragon-studio`; 15 s from process start to the animating Nadder.
 2. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting.
 3. **Part scaling**: sliders per part, bones or mesh as above, animations still playing.
@@ -116,7 +141,9 @@ One plugin, three layers.
 ## Open questions
 
 - Editor UI: the game's own widgets (KAUI/NGUI copies, as the Mods tab does) vs Unity UI built in code.
-- Do animations key bone scale? If they do, bone scaling has to be reapplied after the animator (LateUpdate).
 - Size limit of a pet attribute value, and whether other players' pets arrive with attributes.
-- How the dev scene gets a dragon without a logged-in player: instantiate the bundle's prefab and drive its
-  animator directly, or build a stand-in `RaisedPetData`.
+- Answered: animations key the ordinary joints' scale but not the `*_Scale` bones (see "Growth stages"). The dev
+  scene gets its dragon from a stand-in `RaisedPetData` and the game's own pet code (see "Making a dragon").
+- The dev boot could get to the scene faster by starting the dragon's bundles while `ProductStartup` still waits
+  (saves about 1 s) or by not waiting for what the scene doesn't use (preloads, MonetizationData, GameDataConfig:
+  1–2 s). Not worth it yet.

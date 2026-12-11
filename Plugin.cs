@@ -6,18 +6,23 @@ namespace SoDMods.DragonStudio;
 
 /// <summary>
 /// DragonStudio: a dragon designer inside School of Dragons (paint colours, resize parts, per species).
-/// Skeleton only so far; see PLAN.md for the architecture and the milestones.
+/// So far: the development boot (<see cref="DevBoot"/>, <see cref="DevScene"/>). See PLAN.md for the milestones.
 /// </summary>
 [BepInPlugin(Guid, Name, Version)]
 public class Plugin : BaseUnityPlugin
 {
     public const string Guid = "sodmods.dragonstudio", Name = "Dragon Studio", Version = "0.1.0";
     internal static readonly Harmony Harmony = new(Guid);
-    internal static ManualLogSource Log;
+    private static ManualLogSource log;
+
+    /// <summary>The plugin's log; a hot-reloaded build (whose statics start empty) gets its own source.</summary>
+    internal static ManualLogSource Log => log ??= BepInEx.Logging.Logger.CreateLogSource(Name);
 
     private void Awake()
     {
-        Log = Logger;
+        log = Logger;
+        if (DevBoot.Requested)
+            DevScene.Timeline.Mark("plugin loaded");
         Patches.Install();
     }
 
@@ -42,8 +47,12 @@ public static class Patches
     {
         Uninstall();
         Plugin.Harmony.PatchAll(typeof(Patches).Assembly);
-        Plugin.Log?.LogInfo($"{Plugin.Name} {Plugin.Version} installed");
-        return "installed";
+        DevBoot.Install(Plugin.Harmony);
+        string result = "installed";
+        if (DevScene.IsOpen)
+            result += "; " + DevScene.Build(); // a hot reload in the dev scene rebuilds it with the new code
+        Plugin.Log.LogInfo($"{Plugin.Name} {Plugin.Version} {result}{(DevBoot.Requested ? " (dev boot)" : "")}");
+        return result;
     }
 
     public static void Uninstall() => Plugin.Harmony.UnpatchSelf();

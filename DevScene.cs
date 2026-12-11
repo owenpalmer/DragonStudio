@@ -1,0 +1,377 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using BepInEx.Bootstrap;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace SoDMods.DragonStudio;
+
+/// <summary>
+/// The development scene: an empty Unity scene ("DragonStudio") with lights, a ground plane, an orbiting camera and
+/// one dragon, the adult Deadly Nadder, built the way the store's 3D preview builds one (KAUIStoreChoose3D.CreatePet:
+/// a stand-in RaisedPetData, the species' adult prefab and an animation set from the asset server, SanctuaryPet.Init).
+/// Everything lives under the root object "DragonStudio"; the dragon is "DragonStudio/Dragon" once it animates.
+/// Per-frame work runs as coroutines on the plugin's own component (hot-reloaded builds can't add MonoBehaviours).
+/// </summary>
+internal static class DevScene
+{
+    public const string SceneName = "DragonStudio", RootName = "DragonStudio";
+    private const string Species = "DeadlyNadder";
+    private const RaisedPetStage Stage = RaisedPetStage.ADULT;
+    private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
+
+    /// <summary>The plugin instance BepInEx loaded (the first build), which runs our coroutines.</summary>
+    private static MonoBehaviour Host => Chainloader.PluginInfos[Plugin.Guid].Instance;
+
+    public static bool IsOpen => SceneManager.GetSceneByName(SceneName).IsValid();
+
+    public static SanctuaryPet Pet { get; private set; }
+
+    /// <summary>Replaces the startup scene with the dev scene. Called once, by the dev boot.</summary>
+    public static void Open()
+    {
+        Scene startup = SceneManager.GetActiveScene();
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        if (!scene.IsValid())
+            scene = SceneManager.CreateScene(SceneName);
+        SceneManager.SetActiveScene(scene);
+        // The game would replace the startup scene the same way (LoadLevel -> LoadScene("Transition"), single mode);
+        // its managers are DontDestroyOnLoad and stay.
+        if (startup != scene && startup.isLoaded)
+            SceneManager.UnloadSceneAsync(startup);
+        AvAvatar.SetActive(inActive: false);
+        UICursorManager.pVisibility = true;
+        KAUICursorManager.SetDefaultCursor("Arrow");
+        Build();
+    }
+
+    /// <summary>(Re)builds the scene's contents: the boot, and every hot reload.</summary>
+    public static string Build()
+    {
+        Teardown();
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        SceneManager.SetActiveScene(scene);
+        GameObject root = new(RootName);
+        Camera camera = BuildStage(root.transform);
+        Host.StartCoroutine(LoadDragon(root.transform, camera));
+        return "dev scene built";
+    }
+
+    /// <summary>Stops our coroutines and destroys what the previous build made.</summary>
+    public static void Teardown()
+    {
+        Host.StopAllCoroutines();
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        if (!scene.IsValid())
+            return;
+        foreach (GameObject go in scene.GetRootGameObjects())
+            Object.Destroy(go);
+        Pet = null;
+    }
+
+    // ------------------------------------------------------------------ stage
+
+    private static Camera BuildStage(Transform root)
+    {
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(0.55f, 0.6f, 0.7f);
+        RenderSettings.ambientEquatorColor = new Color(0.45f, 0.45f, 0.45f);
+        RenderSettings.ambientGroundColor = new Color(0.25f, 0.23f, 0.2f);
+        RenderSettings.fog = false;
+
+        Light key = AddLight(root, "Key light", new Vector3(50, -35, 0), new Color(1f, 0.95f, 0.88f), 1.1f);
+        key.shadows = LightShadows.Soft;
+        AddLight(root, "Fill light", new Vector3(25, 150, 0), new Color(0.7f, 0.78f, 1f), 0.45f);
+        AddLight(root, "Rim light", new Vector3(15, 80, 0), Color.white, 0.3f);
+
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane); // 10 x 10 m
+        ground.name = "Ground";
+        ground.transform.SetParent(root, false);
+        ground.transform.localScale = new Vector3(6, 1, 6);
+        Renderer groundRenderer = ground.GetComponent<Renderer>();
+        Shader shader = FindShader("Standard", "Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Unlit/Texture");
+        if (shader != null)
+            groundRenderer.material = new Material(shader);
+        Material material = groundRenderer.material;
+        material.color = Color.white;
+        material.mainTexture = Checker();
+        material.mainTextureScale = new Vector2(30, 30); // 1 m squares on the 60 m plane
+        if (material.HasProperty("_Glossiness"))
+            material.SetFloat("_Glossiness", 0.1f);
+
+        GameObject cameraObject = new("Camera") { tag = "MainCamera" };
+        cameraObject.transform.SetParent(root, false);
+        Camera camera = cameraObject.AddComponent<Camera>();
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color(0.19f, 0.21f, 0.25f);
+        camera.fieldOfView = 35;
+        camera.nearClipPlane = 0.05f;
+        camera.farClipPlane = 500;
+        cameraObject.AddComponent<AudioListener>();
+        Host.StartCoroutine(Orbit(camera));
+        return camera;
+    }
+
+    private static Light AddLight(Transform root, string name, Vector3 euler, Color color, float intensity)
+    {
+        GameObject go = new(name);
+        go.transform.SetParent(root, false);
+        go.transform.rotation = Quaternion.Euler(euler);
+        Light light = go.AddComponent<Light>();
+        light.type = LightType.Directional;
+        light.color = color;
+        light.intensity = intensity;
+        return light;
+    }
+
+    private static Shader FindShader(params string[] names) =>
+        names.Select(Shader.Find).FirstOrDefault(s => s != null && s.isSupported);
+
+    private static Texture2D Checker()
+    {
+        Texture2D tex = new(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat };
+        Color a = new(0.42f, 0.44f, 0.46f), b = new(0.36f, 0.38f, 0.40f);
+        tex.SetPixels(new[] { a, b, b, a });
+        tex.Apply();
+        return tex;
+    }
+
+    // ------------------------------------------------------------------ dragon
+
+    private static IEnumerator LoadDragon(Transform root, Camera camera)
+    {
+        // Pet types (SanctuaryData) come from a data bundle that the hub's SanctuaryManager or the profile screen
+        // would load; load it the same way when it isn't there yet. (Their code default, PfSanctuaryData, isn't on
+        // the server: the scenes set the DO one.)
+        if (SanctuaryData.pInstance == null)
+        {
+            const string bundle = "RS_DATA/PfSanctuaryDataDO.unity3d", asset = "PfSanctuaryDataDO";
+            bool done = false;
+            RsResourceManager.LoadAssetFromBundle(bundle, asset, (url, ev, progress, obj, data) =>
+            {
+                if (ev == RsResourceLoadEvent.COMPLETE)
+                {
+                    RsResourceManager.SetDontDestroy(bundle, inDontDestroy: true);
+                    Object.Instantiate((GameObject)obj); // SanctuaryData.Awake: pInstance, DontDestroyOnLoad
+                    done = true;
+                }
+                else if (ev == RsResourceLoadEvent.ERROR)
+                {
+                    Plugin.Log.LogError("dev scene: couldn't load " + bundle);
+                    done = true;
+                }
+            }, typeof(GameObject));
+            while (!done)
+                yield return null;
+            Timeline.Mark("pet types loaded");
+        }
+
+        SanctuaryPetTypeInfo type = SanctuaryData.FindSanctuaryPetTypeInfo(Species);
+        if (type == null)
+        {
+            Plugin.Log.LogError($"dev scene: no pet type {Species}");
+            yield break;
+        }
+        int age = RaisedPetData.GetAgeIndex(Stage);
+        string prefab = type._AgeData[age]._PetResList.Length > 0 ? type._AgeData[age]._PetResList[0]._Prefab : "";
+        RaisedPetData data = RaisedPetData.CreateCustomizedPetData(type._TypeID, Stage, prefab, Gender.Male, null, noColorMap: true);
+        data.pNoSave = true;
+        data.Name = type._Name;
+
+        StudioPetItemData item = new(data, AnimSet);
+        item.LoadResource();
+        while (item.Pet == null && !item.Failed)
+            yield return null;
+        if (item.Failed)
+            yield break;
+        SanctuaryPet pet = item.Pet;
+        // SanctuaryPet.Update applies the animation clips once their bundle assets are in, then plays the idle.
+        while (pet != null && pet.animation.GetClipCount() == 0)
+            yield return null;
+        if (pet == null)
+            yield break;
+        yield return null;
+
+        Present(pet, root);
+        Pet = pet;
+        Timeline.Mark("Nadder animating");
+        Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips) ready; " + Timeline.Summary());
+        Frame(camera);
+    }
+
+    /// <summary>What the store's preview does with a fresh pet (KAUIStoreChoose3D.SetPet), then the pet's own game
+    /// logic (AI, following the avatar, meters) is switched off: the dev scene only wants the model and its animation.</summary>
+    private static void Present(SanctuaryPet pet, Transform root)
+    {
+        pet.name = "Dragon";
+        pet.transform.SetParent(root, true);
+        pet.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        pet._IdleAnimName = pet._AnimNameIdle;
+        foreach (AIBehavior_PrefabRef ai in pet.GetComponentsInChildren<AIBehavior_PrefabRef>())
+            ai.gameObject.SetActive(false);
+        if (pet.GetComponent<UnityEngine.AI.NavMeshAgent>() is { } agent)
+            agent.enabled = false;
+        foreach (MonoBehaviour behaviour in pet.GetComponents<MonoBehaviour>())
+            behaviour.enabled = false;
+        Clips = pet.animation.Cast<AnimationState>().Select(s => s.name).OrderBy(n => n).ToList();
+        // The species' idle (_AnimNameIdle) is a sit for the Nadder; a designer wants to see it standing.
+        int idle = Clips.IndexOf(StandingIdle);
+        if (idle < 0)
+            idle = Math.Max(0, Clips.IndexOf(pet._AnimNameIdle));
+        Play(pet, idle);
+    }
+
+    // ------------------------------------------------------------------ animation
+
+    private const string StandingIdle = "IdleStand";
+    public static List<string> Clips { get; private set; } = new();
+    public static int ClipIndex { get; private set; }
+    public static string Clip => ClipIndex < Clips.Count ? Clips[ClipIndex] : "";
+
+    public static void Play(SanctuaryPet pet, int index)
+    {
+        if (pet == null || Clips.Count == 0)
+            return;
+        ClipIndex = (index % Clips.Count + Clips.Count) % Clips.Count;
+        AnimationState state = pet.animation[Clip];
+        state.wrapMode = WrapMode.Loop;
+        // StopAll: SanctuaryPet.ApplyAnimation puts the flight clips on layer 1, which a plain cross-fade leaves playing.
+        pet.animation.CrossFade(Clip, 0.2f, PlayMode.StopAll);
+        Plugin.Log.LogInfo($"dev scene: playing {Clip} ({ClipIndex + 1}/{Clips.Count})");
+    }
+
+    // ------------------------------------------------------------------ camera
+
+    private static Vector3 pivot = new(0, 1.5f, 0);
+    private static float yaw = 215, pitch = 12, distance = 14;
+
+    /// <summary>Aims the camera at the dragon: the bounds of its skeleton in the current pose (a skinned mesh's own
+    /// bounds are fixed and sized for every animation, 14 m for the Nadder).</summary>
+    private static void Frame(Camera camera)
+    {
+        if (Pet == null || camera == null)
+            return;
+        Transform[] bones = Pet.GetComponentsInChildren<SkinnedMeshRenderer>()
+            .Where(r => r.enabled && r.gameObject.activeInHierarchy)
+            .SelectMany(r => r.bones).Where(b => b != null).ToArray();
+        if (bones.Length == 0)
+            return;
+        Bounds b = new(bones[0].position, Vector3.zero);
+        foreach (Transform bone in bones)
+            b.Encapsulate(bone.position);
+        pivot = b.center;
+        float radius = Mathf.Max(b.extents.magnitude, 0.5f);
+        distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.1f;
+    }
+
+    /// <summary>Mouse orbit: drag (left or right button) turns, middle-drag pans, the wheel zooms, F frames the
+    /// dragon. Space / Backspace: next / previous animation.</summary>
+    private static IEnumerator Orbit(Camera camera)
+    {
+        Vector3 lastMouse = Input.mousePosition;
+        while (camera != null)
+        {
+            Vector3 mouse = Input.mousePosition, delta = mouse - lastMouse;
+            lastMouse = mouse;
+            if (Input.GetMouseButton(0) || Input.GetMouseButton(1))
+            {
+                yaw += delta.x * 0.3f;
+                pitch = Mathf.Clamp(pitch - delta.y * 0.3f, -15, 85);
+            }
+            if (Input.GetMouseButton(2))
+            {
+                float speed = distance * 0.0016f;
+                pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
+            }
+            float wheel = Input.mouseScrollDelta.y;
+            if (wheel != 0)
+                distance = Mathf.Clamp(distance * Mathf.Pow(0.88f, wheel), 1, 80);
+            if (Input.GetKeyDown(KeyCode.F))
+                Frame(camera);
+            if (Input.GetKeyDown(KeyCode.Space))
+                Play(Pet, ClipIndex + 1);
+            if (Input.GetKeyDown(KeyCode.Backspace))
+                Play(Pet, ClipIndex - 1);
+
+            Quaternion rotation = Quaternion.Euler(pitch, yaw, 0);
+            camera.transform.SetPositionAndRotation(pivot - rotation * Vector3.forward * distance, rotation);
+            yield return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ timing
+
+    /// <summary>Boot milestones, in seconds since Unity started and since the process started.</summary>
+    internal static class Timeline
+    {
+        private static readonly List<string> marks = new();
+
+        public static void Mark(string what)
+        {
+            string sinceProcess = "";
+            try
+            {
+                sinceProcess = $", {(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds:0.0}s since the process started";
+            }
+            catch
+            {
+                // not every runtime reports the start time
+            }
+            marks.Add($"{what} at {Time.realtimeSinceStartup:0.0}s{sinceProcess}");
+        }
+
+        public static string Summary() => string.Join("; ", marks.ToArray());
+    }
+}
+
+/// <summary>
+/// SanctuaryPetItemData (what SanctuaryManager.CreatePet uses) without SanctuaryManager: its OnAllDownloaded needs
+/// SanctuaryManager.pInstance, which only exists in game levels. Same steps otherwise: instantiate the prefab, hand
+/// it the animation bundles, SanctuaryPet.Init.
+/// </summary>
+internal sealed class StudioPetItemData : SanctuaryPetItemData
+{
+    public SanctuaryPet Pet;
+    public bool Failed;
+
+    public StudioPetItemData(RaisedPetData data, string animSet)
+        : base(UserInfo.pInstance?.UserID ?? "", data, Vector3.zero, Quaternion.identity, null, animSet, applyCustomSkin: false)
+    {
+    }
+
+    public override void OnAllDownloaded()
+    {
+        try
+        {
+            if (m3DData?._Prefab == null)
+            {
+                Plugin.Log.LogError($"dev scene: no prefab in {m3DData?._ResBundleName}");
+                Failed = true;
+                return;
+            }
+            GameObject go = Object.Instantiate(m3DData._Prefab.gameObject, mPos, mRot);
+            SanctuaryPet pet = go.GetComponent<SanctuaryPet>();
+            if (pet == null)
+            {
+                Plugin.Log.LogError($"dev scene: {go.name} has no SanctuaryPet");
+                Failed = true;
+                return;
+            }
+            pet._MessageObject = null;
+            pet._AnimBundles = mAnimBundles;
+            mPetData.pTexture = mTexture as Texture2D;
+            mPetData.pTextureBMP = null;
+            pet.Init(mPetData, noHat: true);
+            Pet = pet;
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError("dev scene: creating the dragon failed: " + e);
+            Failed = true;
+        }
+    }
+}

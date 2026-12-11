@@ -5,4 +5,13 @@
     <Version>0.1.0</Version>
     <Description>Design your dragon: paint its colours and resize its parts</Description>
   </PropertyGroup>
+
+  <!-- Unity modules beyond the shared set in Directory.Build.props (dragons: animation, bundles, rendering) -->
+  <ItemGroup>
+    <Reference Include="UnityEngine.AnimationModule" HintPath="$(GameManaged)/UnityEngine.AnimationModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AssetBundleModule" HintPath="$(GameManaged)/UnityEngine.AssetBundleModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AudioModule" HintPath="$(GameManaged)/UnityEngine.AudioModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AIModule" HintPath="$(GameManaged)/UnityEngine.AIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.PhysicsModule" HintPath="$(GameManaged)/UnityEngine.PhysicsModule.dll" Private="false" />
+  </ItemGroup>
 </Project>
