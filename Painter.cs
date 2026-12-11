@@ -70,6 +70,7 @@ internal sealed class Painter
             originals[(int)Map.Normal] = body.HasProperty("_BumpMap") ? body.GetTexture("_BumpMap") : null;
         }
         paintPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".paint.json");
+        WriteOriginalCopies();
         Load();
         ApplyColors();
         ApplyMaps();
@@ -195,6 +196,41 @@ internal sealed class Painter
         replacedFile[i] = null;
         ApplyMaps();
         Save();
+    }
+
+    /// <summary>The name of the copy of a map's original in <see cref="TexturesDir"/>: what it is, and that the dragon
+    /// doesn't use it unless it's chosen (Use default uses the game's own, not this file).</summary>
+    public string OriginalCopyName(Map map) => $"{species} {map} - copy of the original (not used by default).png";
+
+    /// <summary>Copies of the maps' originals in <see cref="TexturesDir"/>, to look at or paint over; each written once
+    /// (when missing), never over the player's edits. The normal map as plain RGB (the game's is DXT5nm).</summary>
+    private void WriteOriginalCopies()
+    {
+        for (int i = 0; i < Maps; i++)
+        {
+            Texture src = originals[i];
+            string path = Path.Combine(TexturesDir, OriginalCopyName((Map)i));
+            if (src == null || File.Exists(path))
+                continue;
+            Texture2D tex = null;
+            try
+            {
+                int size = Mathf.Max(src.width, src.height);
+                tex = (Map)i == Map.Normal ? Decode(src, size) : Copy(src, size);
+                Directory.CreateDirectory(TexturesDir);
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+                Plugin.Log.LogInfo($"paint: wrote {path}");
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogError($"paint: couldn't write {path}: {e.Message}");
+            }
+            finally
+            {
+                if (tex != null)
+                    Object.Destroy(tex);
+            }
+        }
     }
 
     /// <summary>A texture's pixels at size × size, through the GPU (game textures aren't readable; compressed ones

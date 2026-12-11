@@ -326,7 +326,7 @@ internal sealed class StudioUi
         public bool Open = true;
         public Transform Arrow;
         public UILabel Summary;
-        // A map's section: its thumbnail, file path and Use original; Note: what's going on (in the header's summary).
+        // A map's section: its thumbnail, file path and Use default; Note: what's going on (in the header's summary).
         public Map? Map;
         public UITexture Thumb;
         public UILabel Path;
@@ -502,8 +502,8 @@ internal sealed class StudioUi
 
     // ------------------------------------------------------------------ Paint: Detail, Mask, Normal
 
-    /// <summary>The map's image beside Change and Use original (one above the other), and under them where the image
-    /// comes from. Use original is greyed out while the map is the game's own: going back to it isn't the same as
+    /// <summary>The map's image beside Change and Use default (one above the other), and under them where the image
+    /// comes from. Use default is greyed out while the map is the game's own: going back to it isn't the same as
     /// changing to an exported copy of it.</summary>
     private void BuildMap(Section s, Map m)
     {
@@ -511,7 +511,7 @@ internal sealed class StudioUi
         s.Map = m;
         s.Thumb = Thumb(body, "Thumb", -98, -46);
         Button(body, "Change", 40, -25, 170, 38, "Change…", 19, () => Change(s, m));
-        s.Original = Button(body, "Original", 40, -67, 170, 38, "Use original", 19, () =>
+        s.Original = Button(body, "Original", 40, -67, 170, 38, "Use default", 19, () =>
         {
             DevScene.Painter?.Restore(m);
             s.Note = null;

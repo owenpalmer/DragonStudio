@@ -144,7 +144,7 @@ One plugin, three layers.
 2b. **Editor UI** (2026-12-10, `StudioUi.cs`, `Painter.cs`): a sidebar of the game's own widgets with Shape / Paint /
    Play modes: the selected bone; Paint as a scrolling panel of collapsible sections (the game's colour picker for the
    three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
-   the file changes, or back to the original); the clips by category with loop or play once.
+   the file changes, or back to the default; copies of the defaults written to the Textures folder); the clips by category with loop or play once.
    Bone length / radius sliders: not yet (dragging and scrolling do it).
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),

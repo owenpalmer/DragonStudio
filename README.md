@@ -58,9 +58,8 @@ settled their own state. The bone label and the help line along the bottom are t
   - **Colours**: the customisation window's picker (pick Skin, Pattern or Details, drag on the palette), without its
     Reset button, so the three slots fit in its frame.
   - **Detail**, **Mask**, **Normal**: the image beside **Change…** (the system's file chooser, starting in the
-    Textures folder) and **Use original** (greyed out while it's the original: going back to the game's own map isn't
-    the same as changing to an exported copy of it), and under them its path, or "Default, in the dragon's bundle:
-    <texture>".
+    Textures folder) and **Use default** (greyed out while it's the default: going back to the game's own map isn't
+    the same as changing to a copy of it), and under them its path, or "Default, in the dragon's bundle: <texture>".
 - **Play**: bones hidden. The clips by category (Idle, Ground, Flight, Actions, Moods: by name, so any species sorts),
   the playing one in gold; **Loop** off plays a clip once and goes back to the idle.
 
@@ -83,6 +82,9 @@ Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json`: the col
   history, `Painter.Compose`.)
 - **Normal**: the game's is DXT5nm (X in alpha); the thumbnail decodes it; a replacement can be plain RGB, which the
   shader's UnpackNormal also reads.
+- **Copies of the defaults**: on load, each map's default is written to the Textures folder as
+  `<Species> <Map> - copy of the original (not used by default).png` (the normal map as plain RGB), to look at or
+  paint over and then choose with Change. Written only when missing, so edits to them stay.
 - **Watching**: a replaced map is read again within a second of its file changing: save it in an image editor and the
   dragon updates.
 - **File chooser** (`FileDialog.cs`): GNOME's, through zenity. Wine starts a Linux program given by a Unix path but
