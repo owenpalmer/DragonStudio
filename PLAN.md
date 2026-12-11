@@ -16,6 +16,18 @@ order. Keep it current as things get decided or found.
 - **Bones before vertices** (2026-12-10): start with scaling bones, Spore / Tiny Glade style: every bone shown, drag a
   joint's arrows to scale it, the dragon in its default pose while the mouse is on it and back to its idle after a
   click on empty space. Hand-picked vertex parts come after.
+- **Controls, not raw bones** (2026-12-10): many bones exist only for the animations (the Nadder's head has 18:
+  jaw, tongue, cheeks, nostrils, eyelids, spikes), and scaling them one by one isn't useful. What a player wants is
+  "make the head bigger". So the Shape panel can **add a control**: pick a bone (e.g. `Head_Scale`), and it stands
+  for everything under it. The bones under it are hidden from the player, and changing the control scales the
+  whole branch together (as the first, joint-scale version did). Controls nest and compose: a Head control can hold
+  Eye controls (`Eye_L_Scale` / `Eye_R_Scale` are inside `Head_Scale`), and only the bones under no deeper
+  control are folded into it. Beyond that, each species gets **region controls** that its bones don't give:
+  spine length, eye position, horn length, teeth length / width, nostril size… made from added bones or shape
+  keys over chosen vertices.
+- **Controls are data, shipped with the mod**, not edits to the model: a per-species file of what to do to which
+  bones (by name), so anyone can contribute controls that make a species easier to design, and designs refer to
+  controls by name.
 - Gameplay idea for later: an **expansion pack** where the player finds a **new species as an egg** and, at
   hatching, customizes what that species looks like.
 - Why not Spore as the interface: every feature needed reverse engineering a 2008 binary, and its output (a
@@ -34,6 +46,10 @@ One plugin, three layers.
   - **parts**: name, the vertex numbers the user selected, a pivot, and the bone the pivot follows;
   - **colour regions**: which vertices / texture areas take which colour slot;
   - limits for each slider (how far a part may scale).
+- **Controls** (one file per species, in the mod's repo so they can be contributed): for each control its name,
+  the bone it acts on (the bones under it, down to the next control, are folded in and hidden), what it changes
+  (size of the whole branch, length, radius, or a region's added bone or shape key), its limits, and its mirror
+  twin. The bones a species shows are its controls plus any bone no control covers.
 - **Design** (one per dragon, the player's choices): scale per part, colour per region. Small enough to store on
   the pet itself (see "Saving designs").
 - A **new species** (expansion pack, later) is a species map on an existing dragon's skeleton (so its animations
@@ -146,6 +162,13 @@ One plugin, three layers.
    three tints; Detail, Mask and Normal each replaced by an image file picked in the system's chooser, reloaded when
    the file changes, or back to the default; copies of the defaults written to the Textures folder); the clips by category with loop or play once.
    Bone length / radius sliders: not yet (dragging and scrolling do it).
+2c. **Controls** (next): in Shape, "Add control" on the selected bone. The branch under it hides, and the control
+   scales it together, applied on top of the animation every frame (the `*_Scale` bones aren't keyed, so they make
+   natural ones: `Head_Scale`, `Eye_L_Scale`, `Eye_R_Scale`, `Wing_Scale`). Remove / rename a control, mirror pairs,
+   saved to the species' controls file, with the design file keeping values per control. The Nadder's first set:
+   head, eyes, wings, then whatever else the user picks.
+2d. **Region controls**: spine length, eye position, horn length, teeth, nostrils, as added bones (weights over
+   vertices the user selects, see 3) or shape keys. Species by species.
 3. **Authoring mode**: show the mesh, select vertices (brush, grow, island, by bone), name parts, set pivots; save
    the Nadder's species map. The user does the selecting. Then part scaling by those parts (sliders or handles),
    bones or mesh as above, animations still playing.
