@@ -84,8 +84,8 @@ are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR
 physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
 raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
 dropped every core to 200 MHz for seconds at a time, about every 12 s). The UI makes its strings only when they
-change, and the hover test bakes the skin only near the bones, and only again when the pose or the design has changed
-(Shape holds still, so pointing about costs only the ray tests). Without the flag the plugin patches nothing for it and the game starts normally.
+change, and the hover test bakes the skin only near the bones, and only again when its bones have moved or the design
+has changed (Shape holds still, so pointing about costs only the ray tests: 0.4 ms). Without the flag the plugin patches nothing for it and the game starts normally.
 
 ```bash
 . /mnt/shared/SoDOff/env.sh
@@ -547,9 +547,11 @@ The animations key every joint's scale, so the pose is rebuilt every frame in th
 legacy animation, before skinning): a transform value that differs from what we wrote last frame is what the
 animation wrote this frame (the base); one that doesn't is an unanimated transform, whose base stays. The base is
 blended towards the default pose (the prefab's own transforms), then the lengths go on top. Picking is by the skin: a
-ray test against the skinned meshes baked in their current pose (again only when the pose or design changed), the hit
-triangle's corner nearest the hit, and the bone moving that vertex most (after the skin split, every vertex's heaviest
-entry is one bone's); then what holds that bone at this level (`Pickable`): the control directly at this level that
+ray test against the skinned meshes baked in their current pose (again when the skin's bones have moved in its space
+since, or the design changed: keyed on the design alone, a bake taken in the animation's pose stayed, and hover tested
+the wings folded: Tail 01 lit the wings, the tail tip nothing), the bone two of the hit triangle's corners share (as
+the highlight lights a triangle: by two corners), else the corner nearest the hit's, each the bone moving that vertex
+most (after the skin split, every vertex's heaviest entry is one bone's); then what holds that bone at this level (`Pickable`): the control directly at this level that
 holds it; inside a control, its own bones themselves; else nothing (at the top, the bones no control holds are picked
 only where drawn). Bones light their skin only inside a control. With Show bones, a bone drawn under the mouse (within 7 px
 of its axis) comes first. The lit skin is a second skinned copy of the body on the same bones, a little out along its

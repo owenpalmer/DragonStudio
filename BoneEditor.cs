@@ -176,6 +176,8 @@ internal sealed class BoneEditor : IDisposable
     private int[] vertexSegment = new int[0];        // the body's vertex -> index of the bone moving it most (-1: none)
     private BoneWeight[][] skinWeights;              // the other skins' (not the body's)
     private Vector3[][] bakedSkins;                  // each skin as posed, while the pose and design hold still
+    private Transform[][] bakedBones;                // each skin's bones (the getter copies)
+    private Matrix4x4[][] bakedPose;                 // and where they were (in the skin's space) when it was baked
     private int shapeStamp, bakedStamp = -1;         // bumped when the posed skin may have changed
     private int[][] liveTriangles;                   // each skin's triangles as drawn now (parts take the tail's spikes out)
     private int[] liveIndexCount;
@@ -468,6 +470,8 @@ internal sealed class BoneEditor : IDisposable
         liveTriangles = triangles.ToArray();
         liveIndexCount = triangles.Select(t => t.Length).ToArray();
         bakedSkins = new Vector3[skins.Length][];
+        bakedBones = skins.Select(s => s.bones).ToArray();
+        bakedPose = new Matrix4x4[skins.Length][];
         skinWeights = skins.Select(s => s != body && s.sharedMesh.isReadable ? s.sharedMesh.boneWeights : new BoneWeight[0]).ToArray();
         if (skinMesh != null) // after the split: each vertex's heaviest entry is one bone's
         {
@@ -1533,9 +1537,11 @@ internal sealed class BoneEditor : IDisposable
         return mouse.x >= x0 - margin && mouse.x <= x1 + margin && mouse.y >= y0 - margin && mouse.y <= y1 + margin;
     }
 
-    /// <summary>The nearest skin on the ray (as posed now, as drawn now), and the bone moving it most there (the
-    /// corner of the hit triangle nearest the hit: its heaviest bone). The skins are baked again only when the pose or
-    /// the design may have changed: Shape holds still, so pointing about costs only the ray tests.</summary>
+    /// <summary>The nearest skin on the ray (as posed now, as drawn now), and the bone moving it most there: the bone
+    /// two corners of the hit triangle share (as the highlight lights a triangle: by two of its corners), else the
+    /// nearest corner's (each corner's heaviest bone). A skin is baked again when its bones have moved since (in its
+    /// space) or the design changed: Shape holds still, so pointing about costs only the ray tests. (Keyed on the design
+    /// alone, a bake taken in another pose stayed: hover tested the wings folded, the tail elsewhere.)</summary>
     private bool SkinUnder(Ray ray, out Segment bone)
     {
         bone = null;
@@ -1546,7 +1552,7 @@ internal sealed class BoneEditor : IDisposable
                 bakedSkins[s] = null;
         }
         float best = float.MaxValue;
-        int bestSkin = -1, bestCorner = -1;
+        int bestSkin = -1, bestCorner = -1, otherA = -1, otherB = -1;
         for (int s = 0; s < skins.Length; s++)
         {
             SkinnedMeshRenderer skin = skins[s];
@@ -1555,13 +1561,14 @@ internal sealed class BoneEditor : IDisposable
             int[] tri = LiveTriangles(s);
             if (tri.Length == 0)
                 continue;
-            if (bakedSkins[s] == null)
+            if (bakedSkins[s] == null || !PoseHeld(s))
             {
                 // BakeMesh(useScale: true) gives the renderer's own space, unscaled: its whole matrix (with the 4.65 scale
                 // the Nadder's skin has) takes that to the world. (Leaving the scale out tested a dragon a fifth the size.)
                 skin.BakeMesh(baked, true);
                 baked.GetVertices(bakedVertices);
                 bakedSkins[s] = bakedVertices.ToArray();
+                bakedPose[s] = PoseOf(s, bakedPose[s]);
             }
             Vector3[] v = bakedSkins[s];
             Matrix4x4 toLocal = skin.transform.worldToLocalMatrix, toWorld = skin.transform.localToWorldMatrix;
@@ -1575,15 +1582,21 @@ internal sealed class BoneEditor : IDisposable
                     continue;
                 best = d;
                 bestSkin = s;
-                bestCorner = 1 - u - w >= u && 1 - u - w >= w ? tri[i] : u >= w ? tri[i + 1] : tri[i + 2];
+                int nearest = 1 - u - w >= u && 1 - u - w >= w ? 0 : u >= w ? 1 : 2;
+                bestCorner = tri[i + nearest];
+                otherA = tri[i + (nearest + 1) % 3];
+                otherB = tri[i + (nearest + 2) % 3];
             }
         }
         if (bestSkin < 0)
             return false;
         if (skins[bestSkin] == body)
         {
-            if (bestCorner < vertexSegment.Length && vertexSegment[bestCorner] >= 0)
-                bone = segments[vertexSegment[bestCorner]];
+            int Of(int vertex) => vertex < vertexSegment.Length ? vertexSegment[vertex] : -1;
+            int near = Of(bestCorner), a = Of(otherA), b = Of(otherB);
+            int seg = a >= 0 && a == b ? a : near;
+            if (seg >= 0)
+                bone = segments[seg];
         }
         else if (bestCorner < skinWeights[bestSkin].Length) // another skin: the first bone of the joint moving it most
         {
@@ -1594,6 +1607,38 @@ internal sealed class BoneEditor : IDisposable
                     bone = joint.Segments[0];
         }
         return true;
+    }
+
+    /// <summary>Have the skin's bones held still (in its space) since it was baked?</summary>
+    private bool PoseHeld(int s)
+    {
+        Transform[] bs = bakedBones[s];
+        Matrix4x4[] was = bakedPose[s];
+        if (was == null || was.Length != bs.Length)
+            return false;
+        Matrix4x4 toSkin = skins[s].transform.worldToLocalMatrix;
+        for (int i = 0; i < bs.Length; i++)
+        {
+            if (bs[i] == null)
+                continue;
+            Matrix4x4 m = toSkin * bs[i].localToWorldMatrix, w = was[i];
+            for (int k = 0; k < 15; k++) // column-major: every column's top three (turn and size, then position)
+                if (k % 4 != 3 && Mathf.Abs(m[k] - w[k]) > 1e-4f)
+                    return false;
+        }
+        return true;
+    }
+
+    /// <summary>The skin's bones, in its space, now (into the given array when it fits).</summary>
+    private Matrix4x4[] PoseOf(int s, Matrix4x4[] into)
+    {
+        Transform[] bs = bakedBones[s];
+        if (into == null || into.Length != bs.Length)
+            into = new Matrix4x4[bs.Length];
+        Matrix4x4 toSkin = skins[s].transform.worldToLocalMatrix;
+        for (int i = 0; i < bs.Length; i++)
+            into[i] = bs[i] != null ? toSkin * bs[i].localToWorldMatrix : Matrix4x4.identity;
+        return into;
     }
 
     /// <summary>A skin's triangles as drawn now: read again when their count changes (parts take the tail's spikes out
