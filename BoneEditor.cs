@@ -1417,8 +1417,10 @@ internal sealed class BoneEditor : IDisposable
         return liveTriangles[s];
     }
 
-    /// <summary>What a bone (from the skin under the mouse) picks at this level: itself, if it's shown here; else the
-    /// control it's folded into that's directly at this level; else nothing (inside a control: the skin outside it).</summary>
+    /// <summary>What a bone (from the skin under the mouse) picks at this level: the control it's folded into that's
+    /// directly at this level; inside a control, one of its own bones itself; else nothing (at the top, a bone no
+    /// control holds: those are picked only where they're drawn, with Show bones; inside a control, the skin outside
+    /// it). Only controls light the skin at the top (the user, 2026-12-11).</summary>
     private void Pickable(Segment s, out Segment bone, out Control control)
     {
         bone = null;
@@ -1427,7 +1429,8 @@ internal sealed class BoneEditor : IDisposable
             return;
         if (s.Owner == inside)
         {
-            bone = s;
+            if (inside != null)
+                bone = s;
             return;
         }
         for (Control c = s.Owner; c != null; c = c.Parent)
@@ -1520,9 +1523,11 @@ internal sealed class BoneEditor : IDisposable
     /// moving two or more of its corners most.</summary>
     private void UpdateHighlight()
     {
-        Segment hb = hover != selected && !(mirror && hover != null && hover == selected?.Mirror) ? hover : null;
+        // Bones light their skin only inside a control (at the top they're drawn instead, with Show bones).
+        Segment sb = inside != null ? selected : null;
+        Segment hb = inside != null && hover != selected && !(mirror && hover != null && hover == selected?.Mirror) ? hover : null;
         Control hc = hoverC != selectedC && !(mirror && hoverC != null && hoverC == selectedC?.Mirror) ? hoverC : null;
-        bool shown = active && !Quiet && (hb != null || hc != null || selected != null || selectedC != null || inside != null);
+        bool shown = active && !Quiet && (hb != null || hc != null || sb != null || selectedC != null || inside != null);
         if (!shown)
         {
             if (highlight != null && highlight.activeSelf)
@@ -1533,7 +1538,7 @@ internal sealed class BoneEditor : IDisposable
             return;
         int bodyIndex = Array.IndexOf(skins, body);
         int[] tri = bodyIndex >= 0 ? LiveTriangles(bodyIndex) : new int[0];
-        var now = (hb, hc, selected, selectedC, inside, mirror, ControlsVersion, tri.Length);
+        var now = (hb, hc, sb, selectedC, inside, mirror, ControlsVersion, tri.Length);
         if (!now.Equals(highlightShown))
         {
             highlightShown = now;
@@ -1546,7 +1551,7 @@ internal sealed class BoneEditor : IDisposable
                     flag[i] |= 1;
                 if (hb != null && (s == hb || mirror && s == hb.Mirror) || hc != null && (Holds(hc, s) || mirror && Holds(hc.Mirror, s)))
                     flag[i] |= 2;
-                if (selected != null && (s == selected || mirror && s == selected.Mirror) ||
+                if (sb != null && (s == sb || mirror && s == sb.Mirror) ||
                     selectedC != null && (Holds(selectedC, s) || mirror && Holds(selectedC.Mirror, s)))
                     flag[i] |= 4;
             }

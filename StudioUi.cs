@@ -199,14 +199,14 @@ internal sealed class StudioUi
         }),
         ("Shape: selecting", new[]
         {
-            ("Point at the dragon", "What's under the mouse lights up"),
+            ("Point at the dragon", "Its controls (and parts) light up"),
             ("Click", "Select it: its handles appear"),
             ("Click empty space", "Nothing selected"),
             ("Double-click a control", "Edit its bones (the rest greys out)"),
             ("Esc", "Up a level, or nothing selected"),
             ("M", "Mirror left / right on or off"),
             ("R / Ctrl+R", "Reset the selection / everything"),
-            ("Show bones (Advanced)", "Draw the bones that aren't controls"),
+            ("Show bones (Advanced)", "Draw the other bones, to pick them"),
         }),
         ("Shape: the handles", new[]
         {
