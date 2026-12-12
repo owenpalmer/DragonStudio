@@ -72,7 +72,7 @@ internal sealed class StudioUi
     private bool pressStartedHere;
 
     public StudioMode Mode { get; private set; } = StudioMode.Shape;
-    public bool ShowBones { get; private set; } = true;
+    public bool ShowBones { get; private set; }
     private bool sliding; // a slider (or anything on the UI) is being dragged: the sliders aren't set from the selection
 
     /// <summary>The mouse is on the sidebar, or a press that started there is still held: the editor and the camera
@@ -191,21 +191,22 @@ internal sealed class StudioUi
     {
         ("Camera", new[]
         {
-            ("Right drag (or left)", "Orbit"),
-            ("Middle drag", "Pan"),
+            ("Right drag", "Orbit"),
+            ("Shift+right or middle drag", "Pan"),
+            ("W A S D", "Pan"),
             ("Wheel", "Zoom"),
             ("F", "Focus on the selection"),
         }),
         ("Shape: selecting", new[]
         {
-            ("Click a control, bone, part", "Select it: its handles appear"),
-            ("Hover the dragon", "It holds its default pose"),
-            ("Click empty space", "Nothing selected, it animates"),
-            ("Double-click a control", "Edit its bones"),
+            ("Point at the dragon", "What's under the mouse lights up"),
+            ("Click", "Select it: its handles appear"),
+            ("Click empty space", "Nothing selected"),
+            ("Double-click a control", "Edit its bones (the rest greys out)"),
             ("Esc", "Up a level, or nothing selected"),
             ("M", "Mirror left / right on or off"),
             ("R / Ctrl+R", "Reset the selection / everything"),
-            ("Show bones", "Bones and controls on or off"),
+            ("Show bones (Advanced)", "Draw the bones that aren't controls"),
         }),
         ("Shape: the handles", new[]
         {
@@ -343,7 +344,6 @@ internal sealed class StudioUi
                 center: Ui.Row(modes.Select(m => (Node)Ui.Button(Title(m), () => SetMode(m)).Lit(() => Mode == m)).ToArray())
                           .SameWidth().Gap(9),
                 right: Ui.Row(
-                    Ui.Toggle("Show bones", () => ShowBones, on => ShowBones = on),
                     Ui.HelpButton(() => SetHelp(!HelpOpen)),
                     GameSession.Active ? Ui.Button("Back to game", DevScene.RequestClose) : null).Gap(21))
             .Margin(9).Gap(80), Edge.Top, depth: 30, layer: layer);
@@ -364,7 +364,11 @@ internal sealed class StudioUi
                 Ui.Each(() => DevScene.Parts, ShapeTiles).Columns(3, 12).Gap(10),
                 Ui.Label("Drag a shape onto the dragon", 16, Faint))
             .Centered().Gap(10));
-        Node controls = Ui.Section("Controls", Ui.Each(() => DevScene.Editor is { } e ? (e, e.ControlsVersion) : null, ControlRows).Gap(4))
+        // Advanced (folded): Show bones and the controls list, out of the way of everyday editing (the user, 2026-12-11).
+        Node controls = Ui.Section("Advanced", Ui.Stack(
+                Ui.Toggle("Show bones", () => ShowBones, on => ShowBones = on),
+                Ui.Label("Controls", 17, Faint),
+                Ui.Each(() => DevScene.Editor is { } e ? (e, e.ControlsVersion) : null, ControlRows).Gap(4)).Gap(8))
             .Closed().Summary(() => controlsSummary);
         Ui.Show(RightName, Ui.Panel(Ui.Scroll(Ui.Stack(shapes, controls).Gap(12)), RightWidth, Height).If(() => Mode == StudioMode.Shape),
             Edge.Right, depth: 10, layer: layer);
@@ -379,7 +383,11 @@ internal sealed class StudioUi
         foreach ((string key, string title, bool user) in parts.ShapeList.ToList())
         {
             string shape = key;
-            yield return Ui.Tile(IconFor(parts, key, user), title).OnPress(() => DevScene.Parts?.BeginNew(shape));
+            yield return Ui.Tile(IconFor(parts, key, user), title).OnPress(() =>
+            {
+                if (DevScene.Editor is not { IsInside: true }) // inside a control: only its bones
+                    DevScene.Parts?.BeginNew(shape);
+            });
         }
         yield return Ui.Tile(null, "New part").Symbol("+", Gold).OnClick(() => DevScene.Maker?.BeginPick());
     }
@@ -466,8 +474,8 @@ internal sealed class StudioUi
                 Selection.Bone => "End arrow: length" + gap + "Ring or wheel: thickness\nR: reset" + gap + "M: mirror" + gap + "F: focus" + gap + "Esc: back",
                 Selection.Control => "End arrow: length" + gap + "Ring: thickness" + gap + "Ball or wheel: size\nDouble-click: its bones" + gap + "R: reset" + gap + "M: mirror" + gap + "Esc: back",
                 Selection.Part => "Arrows: move" + gap + "Tip arrow: length\nBall or wheel: size" + gap + "Delete: remove" + gap + "M: mirror",
-                _ when now.Item4 => "Inside a control: click one of its bones\nEsc, or double-click empty space: back out",
-                _ => "Click a control, a bone or a part to edit it\nDouble-click a control: its bones" + gap + "Drag shapes in",
+                _ when now.Item4 => "Inside a control: point at one of its bones and click\nEsc, or double-click outside it: back out",
+                _ => "Point at the dragon and click what lights up\nDouble-click: a control's bones" + gap + "Drag shapes in",
             },
         });
     }
@@ -762,7 +770,7 @@ internal sealed class StudioUi
                 {
                     bool inside = editor?.InsideName != null;
                     selTitle = inside ? "Inside: " + editor.InsideName : "Nothing selected";
-                    selSub = inside ? "its bones and controls\nEsc: back out" : "Click a control, a bone or a part\non the dragon";
+                    selSub = inside ? "its bones and controls\nEsc: back out" : "Point at the dragon and click\nwhat lights up";
                 });
                 break;
         }

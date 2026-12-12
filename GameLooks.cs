@@ -205,7 +205,7 @@ internal sealed class GameLook : IDisposable
         if (!string.IsNullOrEmpty(pet.pData.Geometry) && pet.pData.Geometry.Split('/').Length == 3 &&
             RsResourceManager.LoadAssetFromBundle(pet.pData.Geometry, typeof(GameObject)) is GameObject go)
             prefab = go.transform;
-        shape = new BoneEditor(pet, prefab, DevScene.Species) { Active = false, ShowBones = false };
+        shape = new BoneEditor(pet, prefab, DevScene.Species) { Active = false };
         Paint = new Painter(pet, DevScene.Species);
         parts = new Parts(pet, DevScene.Species, prefab, shape);
         root = pet.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Main_Root");

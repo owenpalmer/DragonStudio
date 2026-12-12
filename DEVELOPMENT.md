@@ -84,7 +84,8 @@ are per vertex) and a plain diffuse ground (the key light's soft shadows and HDR
 physics steps (each cost 3 to 8 ms under Wine, and long frames ran more of them to catch up: 50 to 70 ms frames; NGUI's
 raycasts still work, transforms are synced before each query); 30 frames a second (at 60 the laptop's firmware
 dropped every core to 200 MHz for seconds at a time, about every 12 s). The UI makes its strings only when they
-change, and the hover test bakes the skin only near the bones, at most every 0.1 s while the mouse is still. Without the flag the plugin patches nothing for it and the game starts normally.
+change, and the hover test bakes the skin only near the bones, and only again when the pose or the design has changed
+(Shape holds still, so pointing about costs only the ray tests). Without the flag the plugin patches nothing for it and the game starts normally.
 
 ```bash
 . /mnt/shared/SoDOff/env.sh
@@ -105,16 +106,16 @@ a part, a bone or control (`DevScene`: the editor runs first and sees last frame
 
 | Input (Shape mode) | |
 |---|---|
-| hover the dragon | it blends into its default pose (the rig's bind pose: wings spread, jaw open) |
-| hover a bone, control or part | it lights up (pale yellow; the selection is gold) |
-| click one | select it: the left panel shows it, its handles appear (a press that turns into a drag orbits instead) |
-| click empty space (not the skin) | back to the animation, nothing selected |
+| (always) | the dragon holds its default pose (the rig's bind pose: wings spread, jaw open); no animation in Shape |
+| point at the dragon | the skin of the control holding the bone under the mouse lights up (its own skin, if no control at this level holds it), a part under the mouse too (pale; the selection's skin is gold) |
+| click | select it: the left panel shows it, its handles appear (a drag does nothing) |
+| click empty space (not the skin) | nothing selected |
 | the selected bone's end arrow | its length: the tip follows the mouse along the bone; what hangs off it keeps its size |
 | the selected bone's ring (or inside it) | its thickness: away from the bone on the side it was pressed is thicker |
 | the selected control: on each of its kites, end arrow / ring / ball | its length / thickness (each of its bones', on top of their own) / its size (out along the kite: bigger, ×2 per 120 px; the whole branch scales about its pivot) |
 | the selected part: arrows / tip arrow / ball | move / length / size (out along its axis: bigger) |
 | wheel on the selection | a bone's thickness, a control's or part's size (6% a notch); elsewhere it zooms |
-| double-click a control | inside it: its own bones (and the controls inside it) are editable, the rest dimmed |
+| double-click a control | inside it: only its own bones (and the controls inside it) can be picked, parts neither picked nor dragged in, and the rest of the skin and the parts it doesn't carry greyed out |
 | Esc | up a level: a part let go; inside a control, back out with it selected; at the top, nothing selected |
 | double-click off the bones | back out one level (the control you were in stays selected) |
 | R / Ctrl+R | reset the selected bone or control / everything |
@@ -123,8 +124,9 @@ a part, a bone or control (`DevScene`: the editor runs first and sees last frame
 
 | Input (every mode) | |
 |---|---|
-| right drag, or left drag off a handle | orbit |
-| middle drag / wheel off the selection / F | pan / zoom / focus on the selection (none: the dragon) |
+| right drag | orbit (the left button is only for selecting and handles) |
+| Shift + right drag, middle drag, W A S D | pan |
+| wheel off the selection / F | zoom / focus on the selection (none: the dragon) |
 | Space / Backspace | next / previous animation (the clip name goes to the BepInEx log) |
 
 The mouse over the UI never reaches the dragon or the camera (nor does a press that started there).
@@ -133,7 +135,7 @@ The mouse over the UI never reaches the dragon or the camera (nor does a press t
 
 Laid out from `docs/mockups/studio-layout.html` (the wireframe the user picked, 2026-12-11). A **top bar** the width of
 the screen: the title and species on the left; the modes (**Shape**, **Texture**, **Animations**; `StudioMode.Shape`,
-`Paint`, `Play` in the code) in the middle, as in Spore's editors, the current one gold; **Show bones**, the **?** and,
+`Paint`, `Play` in the code) in the middle, as in Spore's editors, the current one gold; the **?** and,
 over the game, **Back to game** on the right. SodUi (`client-mods/SodUi`, a plugin of its own and a dependency) lays
 it out from one description (`BuildTopBar`): the Settings window's base and frame across the screen, each group
 fitted inside the frame by what its widgets visibly draw, nothing placed by hand. Its root is its own
@@ -145,7 +147,8 @@ user's call), and so is Shape mode's selection (the name box, the factor rows, t
 control or a part, bound to the values `RefreshSelection` keeps: texts only when they change, so no garbage every
 frame). On the right, in Shape mode only, SodUi again (`BuildRight`: `Ui.Panel` at `Edge.Right` around a `Ui.Scroll`):
 the shape library (a `Ui.Section` of `Ui.Tile`s in an `Ui.Each` of three columns, made again when `DevScene.Parts` is
-another object, i.e. a part was saved) and the controls list (a closed section; a row per control, made again when
+another object, i.e. a part was saved) and **Advanced** (a closed section: the Show bones toggle and the controls
+list, a row per control, made again when
 `ControlsVersion` changes: `Ui.Tick`, `Ui.ListRow` lit while selected, `Ui.CloseButton` for the player's own; each row
 acts only on the controls it was made for). The Texture and Animations pages and the part maker are still placed by
 hand, in the old root (panel depth 20, drawn over SodUi's panel at depth 10), in the same place; along the bottom of the view, a line of hints for what's selected (the inset sprite, no collider: the
@@ -183,7 +186,7 @@ Texture, Animations, Saving), the action in white, what it does in the panels' f
 - **Shape**, the right panel (a scrolling panel of sections, like Paint's, its own `Panel.X` / `W`): **Shapes**, tiles
   to press and drag onto the dragon (the customisation window's cells at 0.6, three to a row; their icons drawn
   flat-shaded: `SpikeIcon`, `MeshIcon`), then **New part** (the part maker); dropped back on a panel, a new part is
-  gone. **Controls** (folded at first): a row per control, nested ones indented under the control they're in: a tick
+  gone (not while inside a control). **Advanced** (folded at first): **Show bones**, then the controls, a row per control, nested ones indented under the control they're in: a tick
   box (on / off), its name (click: selects it, going inside the control above it if it's nested; light while
   selected), and for the player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own
   control only, mirroring or not. The header says how many are on / off.
@@ -272,9 +275,8 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   turning it about its base where it is. Elsewhere it hangs under the mouse, upright. Dropped on the dragon it stays, attached to the bone that moves that spot most (the hit
   triangle's bone weights, by barycentric weight), so it follows the animation and a control above it scales it;
   dropped anywhere else (on a panel or the top bar) it's gone. The dragon holds its default pose while a part is carried.
-- **Editing**: a click on a part selects it (a press that turns into a drag orbits the camera instead: handles come
-  only with a click; a drag from the selected part itself orbits too: parts move only by their arrows, the user's
-  call, 2026-12-11); its ball or the wheel on it: its size (the ball: ×2 per 120 px out along its axis; the wheel: 6%
+- **Editing**: a click on a part selects it (a drag from a part does nothing: handles come only with a click, and
+  parts move only by their arrows, the user's call, 2026-12-11); its ball or the wheel on it: its size (the ball: ×2 per 120 px out along its axis; the wheel: 6%
   a notch, about its base; on any other part the wheel zooms); Delete or **Remove part**: removes it; a click on
   empty space or Esc lets it go (a click on the skin doesn't). The camera's left drag is left alone while a handle
   has it. Parts are picked after the bone editor has
@@ -496,8 +498,15 @@ distance from the joint) so the shapes meet without a seam, four weights at most
 The animations key every joint's scale, so the pose is rebuilt every frame in the plugin's LateUpdate (after the
 legacy animation, before skinning): a transform value that differs from what we wrote last frame is what the
 animation wrote this frame (the base); one that doesn't is an unanimated transform, whose base stays. The base is
-blended towards the default pose (the prefab's own transforms), then the lengths go on top. Hovering is a ray test
-against the skinned meshes baked in their current pose; bones are picked on screen (within 7 px of a kite's axis).
+blended towards the default pose (the prefab's own transforms), then the lengths go on top. Picking is by the skin: a
+ray test against the skinned meshes baked in their current pose (again only when the pose or design changed), the hit
+triangle's corner nearest the hit, and the bone moving that vertex most (after the skin split, every vertex's heaviest
+entry is one bone's); then what holds that bone at this level (`Pickable`): the bone if it's shown here, else the
+control directly at this level that holds it, else nothing. With Show bones, a bone drawn under the mouse (within 7 px
+of its axis) comes first. The lit skin is a second skinned copy of the body on the same bones, a little out along its
+normals, with three submeshes set when what's lit changes (a triangle goes with the bone moving two of its corners
+most): greyed (inside a control: what it doesn't hold, an alpha wash), under the mouse and selected (added light).
+Controls aren't drawn, only the selected one's bone(s), faint, under its handles.
 Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); no label
 by the mouse (the left panel shows the selection). The selection's handles are drawn there too, white with a dark
 outline, gold while under the mouse or held: the bone's arrow past its end (picked within 11 px of its shaft) and its

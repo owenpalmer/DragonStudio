@@ -124,6 +124,17 @@ internal sealed class BoneEditor : IDisposable
     private Vector2 lastHitMouse = new(-1, -1);
     private float lastHitTime;
     private bool lastHit;
+    private Segment lastHitSegment;                  // the bone moving the skin under the mouse most
+    private int[] vertexSegment = new int[0];        // the body's vertex -> index of the bone moving it most (-1: none)
+    private BoneWeight[][] skinWeights;              // the other skins' (not the body's)
+    private Vector3[][] bakedSkins;                  // each skin as posed, while the pose and design hold still
+    private int shapeStamp, bakedStamp = -1;         // bumped when the posed skin may have changed
+    private int[][] liveTriangles;                   // each skin's triangles as drawn now (parts take the tail's spikes out)
+    private int[] liveIndexCount;
+    private GameObject highlight;                    // the body again over itself: the lit skin, the greyed skin
+    private Mesh highlightMesh;
+    private Material[] highlightMaterials;
+    private object highlightShown;
     private Mesh skinMesh;                           // our copy of the body mesh
     private Mesh originalMesh;                       // the body's own, and its bones (given back on Dispose)
     private Transform[] originalBones;
@@ -219,14 +230,23 @@ internal sealed class BoneEditor : IDisposable
         }
     }
 
-    /// <summary>Bones and controls drawn and pickable ("Show bones"); hidden, the default pose still follows the mouse.</summary>
-    public bool ShowBones { get; set; } = true;
+    /// <summary>The bones that aren't controls drawn ("Show bones", under Advanced): pointing at one picks it too.
+    /// Off, bones and controls are picked by the skin under the mouse (which lights up) all the same.</summary>
+    public bool ShowBones { get; set; }
+
+    /// <summary>Nothing drawn, lit or picked (a new part is being made).</summary>
+    public bool Quiet { get; set; }
+
+    /// <summary>Inside a control, editing its bones: nothing else can be picked (parts included), and what the control
+    /// doesn't move is greyed out.</summary>
+    public bool IsInside => inside != null;
+
+    /// <summary>Inside a control, something hung on this transform (a part) is outside it (and its other side's, when
+    /// mirroring): greyed out like the skin there.</summary>
+    public bool Greyed(Transform t) => inside != null && !IsUnder(t, inside.B.T) && !(mirror && inside.Mirror != null && IsUnder(t, inside.Mirror.B.T));
 
     /// <summary>The mouse is on the UI (or a part is being dragged): it neither picks bones nor poses the dragon.</summary>
     public bool MouseBlocked { get; set; }
-
-    /// <summary>The dragon keeps its default pose (a part is being dragged onto it).</summary>
-    public bool HoldPose { get; set; }
 
     /// <summary>A change to one side goes to the other too (M, or the panel's Mirror left / right).</summary>
     public bool Mirror
@@ -393,6 +413,18 @@ internal sealed class BoneEditor : IDisposable
         else
             Plugin.Log.LogWarning($"bone editor: {body.sharedMesh.name} isn't readable, so there's nothing to shape");
         triangles = skins.Select(s => s.sharedMesh.isReadable ? s.sharedMesh.triangles : new int[0]).ToArray();
+        liveTriangles = triangles.ToArray();
+        liveIndexCount = triangles.Select(t => t.Length).ToArray();
+        bakedSkins = new Vector3[skins.Length][];
+        skinWeights = skins.Select(s => s != body && s.sharedMesh.isReadable ? s.sharedMesh.boneWeights : new BoneWeight[0]).ToArray();
+        if (skinMesh != null) // after the split: each vertex's heaviest entry is one bone's
+        {
+            int[] segmentOfSkin = Enumerable.Repeat(-1, skinBones.Length).ToArray();
+            for (int i = 0; i < segments.Count; i++)
+                if (segments[i].SkinIndex >= 0 && segments[i].SkinIndex < segmentOfSkin.Length)
+                    segmentOfSkin[segments[i].SkinIndex] = i;
+            vertexSegment = skinMesh.boneWeights.Select(w => w.boneIndex0 < segmentOfSkin.Length ? segmentOfSkin[w.boneIndex0] : -1).ToArray();
+        }
         string config = Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio");
         designPath = Path.Combine(config, species + ".json");
         controlsPath = Path.Combine(Path.Combine(config, "controls"), species + ".json");
@@ -425,6 +457,12 @@ internal sealed class BoneEditor : IDisposable
             Object.Destroy(skinMesh);
         if (lineMaterial != null)
             Object.Destroy(lineMaterial);
+        if (highlight != null)
+            Object.Destroy(highlight);
+        if (highlightMesh != null)
+            Object.Destroy(highlightMesh);
+        foreach (Material m in highlightMaterials ?? new Material[0])
+            Object.Destroy(m);
         Object.Destroy(baked);
     }
 
@@ -631,6 +669,8 @@ internal sealed class BoneEditor : IDisposable
                 shapedBind[s.SkinIndex] = Stretch(s.Axis, LengthOf(s), RadiusOf(s)) * restBind[s.SkinIndex];
         if (skinMesh != null)
             skinMesh.bindposes = shapedBind;
+        if (highlightMesh != null)
+            highlightMesh.bindposes = shapedBind;
     }
 
     /// <summary>Where the design's shaping (a bone's length and thickness) puts a point of the skin given in the bone's
@@ -751,13 +791,14 @@ internal sealed class BoneEditor : IDisposable
 
     public void Tick(Camera camera)
     {
-        if (HoldPose && active)
+        if (active) // Shape mode holds the default pose: editing a moving dragon was too hard (the user, 2026-12-11)
             poseTarget = 1;
         pose = Mathf.MoveTowards(pose, poseTarget, Time.unscaledDeltaTime / BlendSeconds);
         ApplyPose();
         Project(camera);
-        if (active)
+        if (active && !Quiet)
             HandleMouse(camera);
+        UpdateHighlight();
     }
 
     /// <summary>The design on the dragon's current pose, nothing else (a dragon in the game: no default pose, no
@@ -789,6 +830,8 @@ internal sealed class BoneEditor : IDisposable
                 b.BaseScale = s;
         }
         bool changed = !DesignUnchanged(), edited = false;
+        if (changed || k < 1)
+            shapeStamp++; // the skin under the mouse is baked again
         if (changed)
             UpdateBindposes();
         foreach (Segment s in segments)
@@ -963,21 +1006,24 @@ internal sealed class BoneEditor : IDisposable
     private void HandleMouse(Camera camera)
     {
         Vector2 mouse = Input.mousePosition;
-        bool anyButton = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
+        bool turning = Input.GetMouseButton(1) || Input.GetMouseButton(2); // the camera moving: nothing lights up
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
-        // What's under the mouse: the selection's handles first, then a bone or control (none while a part is).
+        // What's under the mouse: the selection's handles first, then (none while a part is) a bone drawn there (Show
+        // bones), then the skin: the control or bone moving it, as shown at this level.
         if (handleDrag == Handle.None)
         {
             hover = null;
             hoverC = null;
             groupHover = 0;
-            handleHover = MouseBlocked || !ShowBones ? Handle.None : PickHandle(mouse, out groupHover);
-            if (!MouseBlocked && !ObjectsBlocked && ShowBones && handleHover == Handle.None)
-                Pick(mouse, out hover, out hoverC);
-            bool onSomething = handleHover != Handle.None || hover != null || hoverC != null || ObjectsBlocked;
-            if (!anyButton && !MouseBlocked && (onSomething || HitDragon(camera, mouse)))
-                poseTarget = 1; // hovering the dragon: its default pose
+            handleHover = MouseBlocked ? Handle.None : PickHandle(mouse, out groupHover);
+            if (!MouseBlocked && !ObjectsBlocked && !turning && handleHover == Handle.None)
+            {
+                if (ShowBones)
+                    hover = Pick(mouse);
+                if (hover == null && HitDragon(camera, mouse))
+                    Pickable(lastHitSegment, out hover, out hoverC);
+            }
         }
 
         if (Input.GetMouseButtonDown(0) && !MouseBlocked)
@@ -1004,8 +1050,8 @@ internal sealed class BoneEditor : IDisposable
                 BeginHandle(mouse);
             else
             {
-                // A click (no drag) selects what it was on; a drag turns the camera. The skin does nothing: only
-                // empty space selects nothing.
+                // A click (no drag) selects what it was on; a drag does nothing (the camera is the right button's).
+                // Only a click on empty space selects nothing.
                 pressed = true;
                 pressAt = mouse;
                 pressS = hover;
@@ -1033,7 +1079,6 @@ internal sealed class BoneEditor : IDisposable
                     Select(null, pressC);
                 else if (pressOnNothing)
                 {
-                    poseTarget = 0; // a click on empty space: back to the animation, nothing selected
                     Deselect();
                     EmptyClicked?.Invoke();
                 }
@@ -1227,13 +1272,13 @@ internal sealed class BoneEditor : IDisposable
             yield return c.Mirror;
     }
 
-    /// <summary>The bone or control under the mouse, among those shown at this level. Where bones meet at a joint, the
-    /// one starting there wins over the one ending there; overlapping ones: the nearer one.</summary>
-    private void Pick(Vector2 mouse, out Segment bone, out Control control)
+    /// <summary>The bone drawn under the mouse (Show bones), among those shown at this level. Where bones meet at a
+    /// joint, the one starting there wins over the one ending there; overlapping ones: the nearer one. (Controls
+    /// aren't drawn: they're picked by their skin.)</summary>
+    private Segment Pick(Vector2 mouse)
     {
         float reach = 7 * Px, best = float.MaxValue;
-        bone = null;
-        control = null;
+        Segment bone = null;
         foreach (Segment s in segments)
         {
             if (!s.Bright || !Visible(s))
@@ -1246,24 +1291,7 @@ internal sealed class BoneEditor : IDisposable
                 bone = s;
             }
         }
-        foreach (Control c in controls)
-        {
-            if (!c.Bright || c.Pivot.z <= 0)
-                continue;
-            foreach (Vector3 end in c.Ends)
-            {
-                if (end.z <= 0)
-                    continue;
-                float d = DistanceToSegment(mouse, c.Pivot, end, out float t);
-                float score = d + t * 3 * Px + c.Pivot.z * 0.001f;
-                if (d <= reach + 3 * Px && score < best)
-                {
-                    best = score;
-                    bone = null;
-                    control = c;
-                }
-            }
-        }
+        return bone;
     }
 
     private static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b, out float t)
@@ -1285,7 +1313,7 @@ internal sealed class BoneEditor : IDisposable
             return lastHit;
         lastHitMouse = mouse;
         lastHitTime = Time.unscaledTime;
-        return lastHit = RayHitsSkin(camera.ScreenPointToRay(mouse));
+        return lastHit = SkinUnder(camera.ScreenPointToRay(mouse), out lastHitSegment);
     }
 
     /// <summary>Within the bones' box on screen, grown by a fifth of its size (the skin, spikes and wing membranes
@@ -1308,44 +1336,262 @@ internal sealed class BoneEditor : IDisposable
         return mouse.x >= x0 - margin && mouse.x <= x1 + margin && mouse.y >= y0 - margin && mouse.y <= y1 + margin;
     }
 
-    private bool RayHitsSkin(Ray ray)
+    /// <summary>The nearest skin on the ray (as posed now, as drawn now), and the bone moving it most there (the
+    /// corner of the hit triangle nearest the hit: its heaviest bone). The skins are baked again only when the pose or
+    /// the design may have changed: Shape holds still, so pointing about costs only the ray tests.</summary>
+    private bool SkinUnder(Ray ray, out Segment bone)
     {
+        bone = null;
+        if (bakedStamp != shapeStamp)
+        {
+            bakedStamp = shapeStamp;
+            for (int s = 0; s < skins.Length; s++)
+                bakedSkins[s] = null;
+        }
+        float best = float.MaxValue;
+        int bestSkin = -1, bestCorner = -1;
         for (int s = 0; s < skins.Length; s++)
         {
             SkinnedMeshRenderer skin = skins[s];
-            if (!skin.enabled || !skin.gameObject.activeInHierarchy || triangles[s].Length == 0)
+            if (skin == null || !skin.enabled || !skin.gameObject.activeInHierarchy)
                 continue;
-            // BakeMesh(useScale: true) gives the renderer's own space, unscaled: its whole matrix (with the 4.65 scale the
-            // Nadder's skin has) takes that to the world. (Leaving the scale out tested a dragon a fifth the size.)
-            skin.BakeMesh(baked, true);
-            baked.GetVertices(bakedVertices);
-            List<Vector3> v = bakedVertices;
-            Matrix4x4 toLocal = skin.transform.worldToLocalMatrix;
+            int[] tri = LiveTriangles(s);
+            if (tri.Length == 0)
+                continue;
+            if (bakedSkins[s] == null)
+            {
+                // BakeMesh(useScale: true) gives the renderer's own space, unscaled: its whole matrix (with the 4.65 scale
+                // the Nadder's skin has) takes that to the world. (Leaving the scale out tested a dragon a fifth the size.)
+                skin.BakeMesh(baked, true);
+                baked.GetVertices(bakedVertices);
+                bakedSkins[s] = bakedVertices.ToArray();
+            }
+            Vector3[] v = bakedSkins[s];
+            Matrix4x4 toLocal = skin.transform.worldToLocalMatrix, toWorld = skin.transform.localToWorldMatrix;
             Vector3 o = toLocal.MultiplyPoint3x4(ray.origin), dir = toLocal.MultiplyVector(ray.direction);
-            int[] tri = triangles[s];
             for (int i = 0; i + 2 < tri.Length; i += 3)
-                if (RayHitsTriangle(o, dir, v[tri[i]], v[tri[i + 1]], v[tri[i + 2]]))
-                    return true;
+            {
+                if (!RayHitsTriangle(o, dir, v[tri[i]], v[tri[i + 1]], v[tri[i + 2]], out float t, out float u, out float w))
+                    continue;
+                float d = (toWorld.MultiplyPoint3x4(o + dir * t) - ray.origin).sqrMagnitude;
+                if (d >= best)
+                    continue;
+                best = d;
+                bestSkin = s;
+                bestCorner = 1 - u - w >= u && 1 - u - w >= w ? tri[i] : u >= w ? tri[i + 1] : tri[i + 2];
+            }
         }
+        if (bestSkin < 0)
+            return false;
+        if (skins[bestSkin] == body)
+        {
+            if (bestCorner < vertexSegment.Length && vertexSegment[bestCorner] >= 0)
+                bone = segments[vertexSegment[bestCorner]];
+        }
+        else if (bestCorner < skinWeights[bestSkin].Length) // another skin: the first bone of the joint moving it most
+        {
+            Transform[] skinBones = skins[bestSkin].bones;
+            int b = skinWeights[bestSkin][bestCorner].boneIndex0;
+            for (Transform t = b < skinBones.Length ? skinBones[b] : null; t != null && bone == null; t = t.parent)
+                if (boneOf.TryGetValue(t, out Bone joint) && joint.Segments.Count > 0)
+                    bone = joint.Segments[0];
+        }
+        return true;
+    }
+
+    /// <summary>A skin's triangles as drawn now: read again when their count changes (parts take the tail's spikes out
+    /// of the body after the editor is made).</summary>
+    private int[] LiveTriangles(int s)
+    {
+        Mesh mesh = skins[s].sharedMesh;
+        if (mesh == null || !mesh.isReadable)
+            return new int[0];
+        int count = 0;
+        for (int m = 0; m < mesh.subMeshCount; m++)
+            count += (int)mesh.GetIndexCount(m);
+        if (count != liveIndexCount[s])
+        {
+            liveIndexCount[s] = count;
+            liveTriangles[s] = mesh.triangles;
+        }
+        return liveTriangles[s];
+    }
+
+    /// <summary>What a bone (from the skin under the mouse) picks at this level: itself, if it's shown here; else the
+    /// control it's folded into that's directly at this level; else nothing (inside a control: the skin outside it).</summary>
+    private void Pickable(Segment s, out Segment bone, out Control control)
+    {
+        bone = null;
+        control = null;
+        if (s == null)
+            return;
+        if (s.Owner == inside)
+        {
+            bone = s;
+            return;
+        }
+        for (Control c = s.Owner; c != null; c = c.Parent)
+            if (c.Parent == inside)
+            {
+                control = c;
+                return;
+            }
+    }
+
+    /// <summary>Does the control hold this bone (folded into it, or into a control inside it)?</summary>
+    private static bool Holds(Control c, Segment s)
+    {
+        if (c == null)
+            return false;
+        for (Control o = s.Owner; o != null; o = o.Parent)
+            if (o == c)
+                return true;
         return false;
     }
 
-    private static bool RayHitsTriangle(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c)
+    // ------------------------------------------------------------------ the highlight on the skin
+
+    private static readonly Color SkinHover = new(1f, 0.9f, 0.6f, 0.16f), SkinSelected = new(1f, 0.6f, 0.08f, 0.24f);
+    private static readonly Color SkinGrey = new(0.5f, 0.5f, 0.53f, 0.72f);
+
+    /// <summary>A material that draws over the dragon: lit (added) or a wash (blended), behind what's in front of it.</summary>
+    internal static Material OverlayMaterial(string name, Color color, bool added, int queue)
     {
+        Shader shader = Shader.Find("Hidden/Internal-Colored");
+        if (shader == null)
+            return null;
+        Material m = new(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, color = color, renderQueue = queue };
+        m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetInt("_DstBlend", (int)(added ? UnityEngine.Rendering.BlendMode.One : UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+        m.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Back);
+        m.SetInt("_ZWrite", 0);
+        m.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.LessEqual);
+        return m;
+    }
+
+    /// <summary>The body's skin again, a little out along its normals, on the same bones: three submeshes, the skin
+    /// greyed out (inside a control: what it doesn't move), the skin under the mouse (its control's or bone's) and the
+    /// selection's. Named as a part, so parts and the part maker leave it alone. Made the first time it's needed (after
+    /// the paint has taken the dragon's materials).</summary>
+    private bool MakeHighlight()
+    {
+        if (highlight != null)
+            return true;
+        if (skinMesh == null || vertexSegment.Length == 0)
+            return false;
+        highlightMaterials = new[]
+        {
+            OverlayMaterial("Shape greyed", SkinGrey, false, 3000),
+            OverlayMaterial("Shape hover", SkinHover, true, 3001),
+            OverlayMaterial("Shape selected", SkinSelected, true, 3002),
+        };
+        if (highlightMaterials.Any(m => m == null))
+            return false;
+        highlightMesh = Object.Instantiate(skinMesh);
+        highlightMesh.name = "Shape highlight";
+        Vector3[] v = highlightMesh.vertices, n = highlightMesh.normals;
+        if (n.Length == v.Length)
+            for (int i = 0; i < v.Length; i++)
+                v[i] += n[i] * 0.004f;
+        highlightMesh.vertices = v;
+        highlightMesh.colors32 = Enumerable.Repeat(new Color32(255, 255, 255, 255), v.Length).ToArray(); // the shader multiplies by them
+        highlightMesh.subMeshCount = 3;
+        for (int s = 0; s < 3; s++)
+            highlightMesh.SetTriangles(new int[0], s, false);
+        highlightMesh.bindposes = skinMesh.bindposes;
+        highlight = new GameObject("Part shape highlight") { layer = body.gameObject.layer };
+        highlight.transform.SetParent(body.transform.parent, false);
+        highlight.transform.localPosition = body.transform.localPosition;
+        highlight.transform.localRotation = body.transform.localRotation;
+        highlight.transform.localScale = body.transform.localScale;
+        SkinnedMeshRenderer r = highlight.AddComponent<SkinnedMeshRenderer>();
+        r.bones = body.bones;
+        r.rootBone = body.rootBone;
+        r.sharedMesh = highlightMesh;
+        r.updateWhenOffscreen = true;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.sharedMaterials = highlightMaterials;
+        highlight.SetActive(false);
+        return true;
+    }
+
+    /// <summary>Each frame: the highlight's triangles again when what's lit has changed. A triangle goes with the bone
+    /// moving two or more of its corners most.</summary>
+    private void UpdateHighlight()
+    {
+        Segment hb = hover != selected && !(mirror && hover != null && hover == selected?.Mirror) ? hover : null;
+        Control hc = hoverC != selectedC && !(mirror && hoverC != null && hoverC == selectedC?.Mirror) ? hoverC : null;
+        bool shown = active && !Quiet && (hb != null || hc != null || selected != null || selectedC != null || inside != null);
+        if (!shown)
+        {
+            if (highlight != null && highlight.activeSelf)
+                highlight.SetActive(false);
+            return;
+        }
+        if (!MakeHighlight())
+            return;
+        int bodyIndex = Array.IndexOf(skins, body);
+        int[] tri = bodyIndex >= 0 ? LiveTriangles(bodyIndex) : new int[0];
+        var now = (hb, hc, selected, selectedC, inside, mirror, ControlsVersion, tri.Length);
+        if (!now.Equals(highlightShown))
+        {
+            highlightShown = now;
+            // Per bone: 1 greyed, 2 under the mouse, 4 selected.
+            byte[] flag = new byte[segments.Count];
+            for (int i = 0; i < segments.Count; i++)
+            {
+                Segment s = segments[i];
+                if (inside != null && !Holds(inside, s) && !(mirror && Holds(inside.Mirror, s)))
+                    flag[i] |= 1;
+                if (hb != null && (s == hb || mirror && s == hb.Mirror) || hc != null && (Holds(hc, s) || mirror && Holds(hc.Mirror, s)))
+                    flag[i] |= 2;
+                if (selected != null && (s == selected || mirror && s == selected.Mirror) ||
+                    selectedC != null && (Holds(selectedC, s) || mirror && Holds(selectedC.Mirror, s)))
+                    flag[i] |= 4;
+            }
+            List<int>[] lists = { new(), new(), new() };
+            byte Of(int vertex) => vertex < vertexSegment.Length && vertexSegment[vertex] >= 0 ? flag[vertexSegment[vertex]] : (byte)0;
+            for (int i = 0; i + 2 < tri.Length; i += 3)
+            {
+                byte a = Of(tri[i]), b = Of(tri[i + 1]), c = Of(tri[i + 2]);
+                for (int k = 0; k < 3; k++)
+                {
+                    int bit = 1 << k;
+                    if (((a & bit) != 0 ? 1 : 0) + ((b & bit) != 0 ? 1 : 0) + ((c & bit) != 0 ? 1 : 0) >= 2)
+                    {
+                        lists[k].Add(tri[i]);
+                        lists[k].Add(tri[i + 1]);
+                        lists[k].Add(tri[i + 2]);
+                    }
+                }
+            }
+            for (int k = 0; k < 3; k++)
+                highlightMesh.SetTriangles(lists[k], k, false);
+        }
+        if (!highlight.activeSelf)
+            highlight.SetActive(true);
+    }
+
+    /// <summary>Möller–Trumbore: where along the ray (t) and where in the triangle (u towards b, w towards c).</summary>
+    private static bool RayHitsTriangle(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c, out float t, out float u, out float w)
+    {
+        t = u = w = 0;
         Vector3 e1 = b - a, e2 = c - a, p = Vector3.Cross(d, e2);
         float det = Vector3.Dot(e1, p);
         if (det > -1e-8f && det < 1e-8f)
             return false;
         float inv = 1 / det;
         Vector3 s = o - a;
-        float u = Vector3.Dot(s, p) * inv;
+        u = Vector3.Dot(s, p) * inv;
         if (u < 0 || u > 1)
             return false;
         Vector3 q = Vector3.Cross(s, e1);
-        float w = Vector3.Dot(d, q) * inv;
+        w = Vector3.Dot(d, q) * inv;
         if (w < 0 || u + w > 1)
             return false;
-        return Vector3.Dot(e2, q) * inv > 0;
+        t = Vector3.Dot(e2, q) * inv;
+        return t > 0;
     }
 
     // ------------------------------------------------------------------ controls
@@ -1610,7 +1856,7 @@ internal sealed class BoneEditor : IDisposable
             lineMaterial.SetInt("_ZWrite", 0);
             lineMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
         }
-        if (!active || !ShowBones)
+        if (!active || Quiet)
             return;
         Project(camera); // the camera moved after Tick
         float k = Mathf.SmoothStep(0, 1, pose), alpha = Mathf.Lerp(0.5f, 1f, k), px = Px;
@@ -1618,51 +1864,36 @@ internal sealed class BoneEditor : IDisposable
         Segment sel = selected, selTwin = sel != null && mirror ? sel.Mirror : null;
         Segment lit = hover != sel && hover != selTwin ? hover : null, twin = lit != null && mirror ? lit.Mirror : null;
         Control selC = selectedC, selTwinC = selC != null && mirror ? selC.Mirror : null;
-        Control litC = hoverC != selC && hoverC != selTwinC ? hoverC : null, twinC = litC != null && mirror ? litC.Mirror : null;
         bool Shown(Segment s) => s != sel && s != selTwin && s != lit && s != twin;
-        bool ShownC(Control c) => c != selC && c != selTwinC && c != litC && c != twinC;
 
         GL.PushMatrix();
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
         GL.Begin(GL.TRIANGLES);
-        // Inside a control: what's shown one level up, dimmed (the control itself only as its pivot's ring).
-        foreach (Segment s in segments)
-            if (s.Dim)
-                DrawBone(s, s.Edited ? Edited : Plain, alpha * 0.3f, px);
-        foreach (Control c in controls)
-            if (c.Dim)
-                DrawControl(c, c.Edited ? ControlEdited : ControlPlain, alpha * 0.3f, px);
-        if (inside != null)
-            PivotRing(inside, ControlPlain, 0.5f * alpha, 9 * px, px);
-        // This level: its bones and the controls directly in it.
-        foreach (Segment s in segments)
-            if (s.Bright && Shown(s))
-                DrawBone(s, s.Edited ? Edited : Plain, alpha, px);
-        foreach (Control c in controls)
-            if (c.Bright && ShownC(c))
-                DrawControl(c, c.Edited ? ControlEdited : ControlPlain, alpha, px);
-        foreach (Bone b in joints)
-            if (b.Disc > 0 && b.Screen.z > 0)
-                Disc(b.Screen, 2.2f * px, Fade(Outline, (b.Disc == 1 ? 0.25f : 0.8f) * alpha));
-        foreach (Control c in controls)
-            if (c.Bright && ShownC(c))
-                PivotRing(c, c.Edited ? ControlEdited : ControlPlain, alpha, 5 * px, px);
-        foreach (Control c in new[] { twinC, litC })
-            if (c != null && c.Bright)
-            {
-                DrawControl(c, Hovered, 1, px);
-                PivotRing(c, Hovered, 1, 6 * px, px);
-            }
+        // Controls aren't drawn (the skin under the mouse lights up instead); the bones that aren't controls only with
+        // Show bones: inside a control, what's shown one level up dimmed, then this level's.
+        if (ShowBones)
+        {
+            foreach (Segment s in segments)
+                if (s.Dim)
+                    DrawBone(s, s.Edited ? Edited : Plain, alpha * 0.3f, px);
+            foreach (Segment s in segments)
+                if (s.Bright && Shown(s))
+                    DrawBone(s, s.Edited ? Edited : Plain, alpha, px);
+            foreach (Bone b in joints)
+                if (b.Disc > 0 && b.Screen.z > 0)
+                    Disc(b.Screen, 2.2f * px, Fade(Outline, (b.Disc == 1 ? 0.25f : 0.8f) * alpha));
+            foreach (Segment s in new[] { twin, lit })
+                if (s != null)
+                    DrawBone(s, Hovered, 1, px);
+        }
+        // The selection, which its handles sit on: a control's bone(s) and pivot, or a bone, in gold.
         foreach (Control c in new[] { selTwinC, selC })
             if (c != null && c.Bright)
             {
-                DrawControl(c, Lit, 1, px);
+                DrawControl(c, Lit, 0.4f, px); // faint: the skin's glow shows what it holds
                 PivotRing(c, Lit, 1, 6 * px, px);
             }
-        foreach (Segment s in new[] { twin, lit })
-            if (s != null)
-                DrawBone(s, Hovered, 1, px);
         foreach (Segment s in new[] { selTwin, sel })
             if (s != null)
                 DrawBone(s, Lit, 1, px);

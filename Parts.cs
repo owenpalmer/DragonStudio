@@ -63,7 +63,7 @@ internal sealed class Parts
         public PartRig Rig;      // a bone part's skeleton
         public Renderer Renderer;
         public Material[] Plain, Glowing; // a bone part's materials: the dragon's, and with the glow on top
-        public bool GlowOn;
+        public bool GlowOn, GreyOn;
         /// <summary>Moved over the skin it keeps the angle it was made with (a part cut at a bone: the one it had on
         /// the dragon, so a leg hangs down anywhere; any other: upright), instead of standing out of the skin.</summary>
         public bool KeepsAngle;
@@ -133,6 +133,9 @@ internal sealed class Parts
     public bool OverUi { get; set; }
 
     public bool KeysBlocked { get; set; }
+
+    /// <summary>Inside a control (editing its bones): the parts it doesn't carry are greyed out, like the skin.</summary>
+    public Func<Transform, bool> Greyed { get; set; }
 
     public bool Dragging => drag != null;
     public bool OwnsLeftButton => drag != null || grabbed != null || stretching || sizing;
@@ -511,8 +514,8 @@ internal sealed class Parts
             }
             else if (hover != null)
             {
-                pressedOn = hover; // a click selects it (its handles appear); a drag from it turns the camera: parts
-                pressAt = mouse;   // move only by their arrows
+                pressedOn = hover; // a click selects it (its handles appear); a drag does nothing: parts move only
+                pressAt = mouse;   // by their arrows
             }
         }
         if (pressedOn != null && !Input.GetMouseButton(0))
@@ -1000,19 +1003,22 @@ internal sealed class Parts
     private void Tint(Part p, Part lit, Part litTwin, Part selectedTwin)
     {
         bool isLit = p == lit || p == litTwin, isSelected = p == selected || p == selectedTwin;
-        if (p.Kind.OwnLook) // the dragon's own look, with a glow over it when lit or selected
+        bool grey = Greyed != null && p.Go != null && Greyed(p.T);
+        if (p.Kind.OwnLook) // the dragon's own look, with a glow over it when lit or selected, or a grey wash
         {
             Color glow = isLit ? GlowLit : GlowSelected;
-            if (p.GlowOn != (isLit || isSelected))
+            bool glowing = (isLit || isSelected) && !grey;
+            if (p.GlowOn != glowing || p.GreyOn != grey)
             {
-                p.GlowOn = isLit || isSelected;
-                p.Renderer.sharedMaterials = p.GlowOn ? p.Glowing : p.Plain;
+                p.GlowOn = glowing;
+                p.GreyOn = grey;
+                p.Renderer.sharedMaterials = grey && GreyWash() is { } wash ? p.Plain.Concat(new[] { wash }).ToArray() : glowing ? p.Glowing : p.Plain;
             }
-            if ((isLit || isSelected) && p.Material.GetColor(TintColor) != glow)
+            if (glowing && p.Material.GetColor(TintColor) != glow)
                 p.Material.SetColor(TintColor, glow);
             return;
         }
-        Color c = isLit ? Lit : isSelected ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
+        Color c = grey ? Color.Lerp(Plain, new Color(0.62f, 0.62f, 0.64f), 0.7f) : isLit ? Lit : isSelected ? Color.Lerp(Plain, Lit, 0.55f) : Plain;
         if (p.Material.color != c)
             p.Material.color = c;
     }
@@ -1073,6 +1079,11 @@ internal sealed class Parts
     private static readonly Color GlowLit = new(0.55f, 0.32f, 0.05f, 0.5f), GlowSelected = new(0.3f, 0.18f, 0.03f, 0.5f);
     private static readonly int TintColor = Shader.PropertyToID("_TintColor");
 
+    private static Material greyWash;
+
+    /// <summary>The grey the bone editor washes the skin with, over a part of the dragon's look (one for all).</summary>
+    private static Material GreyWash() => greyWash != null ? greyWash : greyWash = BoneEditor.OverlayMaterial("Part greyed", new Color(0.5f, 0.5f, 0.53f, 0.72f), false, 3000);
+
     /// <summary>Additive, drawn over a bone part's skin when it's lit or selected.</summary>
     private static Material GlowMaterial()
     {
@@ -1095,7 +1106,7 @@ internal sealed class Parts
             p.Material = null;
         p.Rig?.Dispose();
         p.Rig = null;
-        p.GlowOn = false;
+        p.GlowOn = p.GreyOn = false;
         Fill(p, kind);
         p.T.SetParent(was.parent, false);
         (p.T.localPosition, p.T.localRotation, p.T.localScale) = (was.localPosition, was.localRotation, was.localScale);
@@ -1469,6 +1480,19 @@ internal sealed class Parts
         for (int i = 0; i + 2 < tri.Length; i += 3)
             if (mine.Contains(tri[i]) && mine.Contains(tri[i + 1]) && mine.Contains(tri[i + 2]))
                 own.AddRange(new[] { tri[i], tri[i + 1], tri[i + 2] });
+        // Its submesh, for the dragon's own material there (its UVs are the skin's): drawn like the tail's spikes, and
+        // painted with the dragon, not in clay.
+        int submesh = -1;
+        for (int s = 0; s < mesh.subMeshCount && submesh < 0 && own.Count > 0; s++)
+        {
+            int[] st = mesh.GetTriangles(s);
+            for (int i = 0; i + 2 < st.Length; i += 3)
+                if (st[i] == own[0] && st[i + 1] == own[1] && st[i + 2] == own[2])
+                {
+                    submesh = s;
+                    break;
+                }
+        }
         // The tip: the corner every triangle has; the base: the other corners.
         Dictionary<Vector3Int, int> uses = new();
         foreach (int i in own)
@@ -1518,7 +1542,7 @@ internal sealed class Parts
         made.SetTriangles(own.Select(i => index[i]).ToList(), 0);
         made.RecalculateBounds();
         Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
-        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Ours = true };
+        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Ours = true, Submesh = submesh };
     }
 
     // ------------------------------------------------------------------ the skin under the mouse
