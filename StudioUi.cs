@@ -668,6 +668,7 @@ internal sealed class StudioUi
 
     public const string ControlMakerName = "dragon-studio-control-maker";
     private readonly ValueRow cmLength = new(), cmSize = new(), cmThickness = new();
+    private bool cmOpen, bonesBefore; // Show bones goes on while a control is made, and back as it was after
 
     /// <summary>Add new control / Choose its bones: a panel of its own over the left one. Step 1 (the driver is clicked
     /// on the dragon): a line saying so, Cancel, Next. Step 2 (its bones and the controls in it are clicked on the
@@ -707,9 +708,19 @@ internal sealed class StudioUi
             .Gap(4);
     }
 
-    /// <summary>Each frame while making a control: its sliders.</summary>
+    /// <summary>Each frame: Show bones on while a control is made (its bones are picked where they're drawn), put back
+    /// as it was once it's done; and the maker's sliders.</summary>
     private void RefreshControlMaker()
     {
+        bool making = DevScene.Editor is { Making: true };
+        if (making != cmOpen)
+        {
+            cmOpen = making;
+            if (making)
+                (bonesBefore, ShowBones) = (ShowBones, true);
+            else
+                ShowBones = bonesBefore;
+        }
         if (DevScene.Editor is not { Making: true } e)
             return;
         Sync(cmLength, e.MakerValue(0), BoneEditor.FactorMin, BoneEditor.FactorMax);

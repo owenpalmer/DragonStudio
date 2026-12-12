@@ -184,7 +184,8 @@ Texture, Animations, Saving), the action in white, what it does in the panels' f
   - nothing: a hint (or "Inside: <control>", Esc backs out) and **Reset all proportions**.
   The control maker is a panel of its own over this one: step 1 a line ("Click the bone the control starts at") and
   Cancel / Next; step 2 its name, the three sliders, a dropdown per value (`Ui.Dropdown`, the Graphics settings'),
-  Cancel / Done. An open dropdown takes Esc (`Ui.PopupOpen`).
+  Cancel / Done. An open dropdown takes Esc (`Ui.PopupOpen`). Show bones goes on while it's open (its bones are
+  picked where they're drawn) and back as it was after.
   While the name field has the keyboard, the studio's keys (R, M, Esc, F, Space) do nothing. Strings are made only
   when what they show changes. The part maker's steps take the panel's place while a part is being made.
 - **Shape**, the right panel (a scrolling panel of sections, like Paint's, its own `Panel.X` / `W`): **Shapes**, tiles
