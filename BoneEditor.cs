@@ -61,6 +61,7 @@ internal sealed class BoneEditor : IDisposable
         public Vector3 RestPos, RestScale, BasePos, BaseScale, WrotePos, WroteScale;
         public Quaternion RestRot, BaseRot, WroteRot;
         public bool Wrote;
+        public int Index;      // its place in the rig, parents first
         public Vector3 Screen; // pixels; z: depth in front of the camera
         public int Disc;       // its dot at this level: 0 none, 1 dimmed, 2 shown
     }
@@ -77,9 +78,36 @@ internal sealed class BoneEditor : IDisposable
         public Vector3 MeshStart, MeshEnd;
         public Vector3 Start, End;       // pixels
         public bool Edited => Length != 1 || Radius != 1;
-        public Control Owner;            // the control it's folded into (the nearest one on, at or above its joint)
+        public Control Owner;            // the innermost control on that acts on it (picked for it on the skin)
         public bool Bright, Dim;         // at this level: shown and editable / shown dimmed (one level up) / hidden
+        public readonly List<Control> Holders = new(); // the controls on that act on it, parents first
+        public readonly List<Ways> HeldAs = new();     // how it follows each (null: a branch control: on its own)
+        public readonly List<Control> KeepsSize = new(); // chosen-bone controls above it whose size it doesn't take
     }
+
+    /// <summary>How one of a control's bones follows the control's length, size or thickness (the control maker):
+    /// not at all; on its own (in its own frame: longer along itself, thicker around itself); scales (evenly: longer and
+    /// thicker by the same factor, so a foot grows as a leg thickens); with the driver (as one piece with the control's
+    /// first bone: stretched along, or thickened around, the control's own axis, so a head stretches as one shape).
+    /// Size: not at all (it moves along, keeping its size) or with the driver (it grows with the whole control).</summary>
+    public enum Follow
+    {
+        Off,
+        Own,
+        Scales,
+        Driver,
+    }
+
+    /// <summary>How a control's chosen bones follow its length, thickness and size: one set for all of them. They follow
+    /// the controls it's part of the same way, so different ways for different bones come from controls inside others
+    /// (a leg's foot as a control of its own, set to scale: it grows as the leg thickens).</summary>
+    private sealed class Ways
+    {
+        public Follow Length = Follow.Own, Thickness = Follow.Own, Size = Follow.Driver;
+        public Ways Copy() => new() { Length = Length, Thickness = Thickness, Size = Size };
+        public override string ToString() => $"{Length.ToString().ToLowerInvariant()},{Thickness.ToString().ToLowerInvariant()},{Size.ToString().ToLowerInvariant()}";
+    }
+
 
     /// <summary>One handle for a bone and everything under it, down to the next control. Drawn as one bone of its own
     /// (two when it holds both sides and nothing in the middle, like a both-wings control): from its pivot to the far
@@ -97,6 +125,26 @@ internal sealed class BoneEditor : IDisposable
         public int Bones;            // bones folded into it, nested controls' included
         public int ListDepth;        // controls above it, on or off (the sidebar's list)
         public readonly List<List<Bone>> Groups = new(); // its joints: one group, or the left and the right side
+        public List<Segment> Chosen;  // its bones, chosen in the control maker; null: its whole branch (each on its own)
+        public Ways BoneWays = new(); // how its chosen bones follow it
+        public List<Control> Kids = new(); // controls chosen as part of it (their bones follow it their own way)
+        public string KidsText;       // as loaded, until every control is there to find them
+        public Segment Driver;        // a chosen-bone control's first bone: its joint is the pivot of "with the driver"
+        public readonly HashSet<Segment> Holds = new(); // the bones it acts on: chosen ones and its kids', or its branch
+        public Vector3 AxisMesh, AxisLocal; // from its pivot to its farthest bone's end, at rest: in the mesh, and in the pivot's own space
+        public bool Picks => Chosen != null; // made in the control maker (chosen bones), not a whole branch
+
+        /// <summary>How a bone it acts on follows it: a kid's bone the way it follows that kid, one of its chosen bones
+        /// its way, or (a branch control's) null: on its own.</summary>
+        public Ways WaysOf(Segment s)
+        {
+            if (Chosen == null)
+                return null;
+            foreach (Control k in Kids)
+                if (k.Holds.Contains(s))
+                    return k.Picks ? k.WaysOf(s) : k.BoneWays;
+            return BoneWays;
+        }
         public Vector3 Pivot;        // pixels; z: depth
         public Vector3[] Ends = new Vector3[0]; // pixels: where each group's bone ends
         public Vector3[] Mids = new Vector3[0]; // pixels: each group's bone's middle (its ball and ring)
@@ -221,6 +269,7 @@ internal sealed class BoneEditor : IDisposable
             active = value;
             if (!value)
             {
+                CancelMaker();
                 hover = pressS = null;
                 hoverC = pressC = null;
                 handleHover = handleDrag = Handle.None;
@@ -243,7 +292,8 @@ internal sealed class BoneEditor : IDisposable
 
     /// <summary>Inside a control, something hung on this transform (a part) is outside it (and its other side's, when
     /// mirroring): greyed out like the skin there.</summary>
-    public bool Greyed(Transform t) => inside != null && !IsUnder(t, inside.B.T) && !(mirror && inside.Mirror != null && IsUnder(t, inside.Mirror.B.T));
+    public bool Greyed(Transform t) => making != null ? !IsUnder(t, making.B.T)
+        : inside != null && !IsUnder(t, inside.B.T) && !(mirror && inside.Mirror != null && IsUnder(t, inside.Mirror.B.T));
 
     /// <summary>The mouse is on the UI (or a part is being dragged): it neither picks bones nor poses the dragon.</summary>
     public bool MouseBlocked { get; set; }
@@ -298,7 +348,9 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>Esc: up a level. Inside a control: back out, with that control selected; at the top: nothing selected.</summary>
     public void Back()
     {
-        if (inside != null)
+        if (Making)
+            CancelMaker();
+        else if (inside != null)
             Leave();
         else
             Deselect();
@@ -483,6 +535,7 @@ internal sealed class BoneEditor : IDisposable
                 RestRot = pc != null ? pc.localRotation : c.localRotation,
                 RestScale = pc != null ? pc.localScale : c.localScale,
             };
+            b.Index = bones.Count;
             bones.Add(b);
             boneOf[c] = b;
             boneNamed[c.name] = b;
@@ -666,7 +719,7 @@ internal sealed class BoneEditor : IDisposable
         Array.Copy(restBind, shapedBind, restBind.Length);
         foreach (Segment s in segments)
             if (IsShaped(s))
-                shapedBind[s.SkinIndex] = Stretch(s.Axis, LengthOf(s), RadiusOf(s)) * restBind[s.SkinIndex];
+                shapedBind[s.SkinIndex] = Shaping(s) * restBind[s.SkinIndex];
         if (skinMesh != null)
             skinMesh.bindposes = shapedBind;
         if (highlightMesh != null)
@@ -679,31 +732,78 @@ internal sealed class BoneEditor : IDisposable
     {
         foreach (Segment s in segments)
             if (IsShaped(s) && s.SkinIndex < skinBones.Length && skinBones[s.SkinIndex] == bone)
-                return Stretch(s.Axis, LengthOf(s), RadiusOf(s)).MultiplyPoint3x4(point);
+                return Shaping(s).MultiplyPoint3x4(point);
         return point;
     }
 
-    /// <summary>A bone's length with its controls' on top: the control it's folded into and each one above that (each
-    /// on), as nested controls' sizes multiply.</summary>
+    /// <summary>What the design does to a bone's skin, in its joint's own space at rest: its own length and thickness
+    /// (with its controls' on top), then the stretches it takes with a control's driver.</summary>
+    private Matrix4x4 Shaping(Segment s)
+    {
+        Matrix4x4 m = Stretch(s.Axis, LengthOf(s), RadiusOf(s));
+        for (int i = 0; i < s.Holders.Count; i++)
+            if (DriverFactors(s.Holders[i], s.HeldAs[i], out float length, out float radius))
+                m = Stretch(restBind[s.SkinIndex].MultiplyVector(s.Holders[i].AxisMesh).normalized, length, radius) * m;
+        return m;
+    }
+
+    /// <summary>A bone's length with its controls' on top: each control on that acts on it, as it follows that one
+    /// (a branch control's bones: on their own), as nested controls' sizes multiply. Under a chosen-bone control that
+    /// doesn't size it, the control's size is taken back out (it moves along, keeping its size).</summary>
     private static float LengthOf(Segment s)
     {
         float f = s.Length;
-        for (Control c = s.Owner; c != null; c = c.Parent)
-            if (c.Enabled)
+        for (int i = 0; i < s.Holders.Count; i++)
+        {
+            Control c = s.Holders[i];
+            Ways m = s.HeldAs[i];
+            if (m == null || m.Length is Follow.Own or Follow.Scales)
                 f *= c.Length;
+            if (m is { Thickness: Follow.Scales })
+                f *= c.Radius;
+        }
+        foreach (Control c in s.KeepsSize)
+            if (c.Applies)
+                f /= c.Size;
         return f;
     }
 
     private static float RadiusOf(Segment s)
     {
         float f = s.Radius;
-        for (Control c = s.Owner; c != null; c = c.Parent)
-            if (c.Enabled)
+        for (int i = 0; i < s.Holders.Count; i++)
+        {
+            Control c = s.Holders[i];
+            Ways m = s.HeldAs[i];
+            if (m == null || m.Thickness is Follow.Own or Follow.Scales)
                 f *= c.Radius;
+            if (m is { Length: Follow.Scales })
+                f *= c.Length;
+        }
+        foreach (Control c in s.KeepsSize)
+            if (c.Applies)
+                f /= c.Size;
         return f;
     }
 
-    private static bool IsShaped(Segment s) => LengthOf(s) != 1 || RadiusOf(s) != 1;
+    /// <summary>The stretch a member takes with its control's driver: along the control's axis (length) and around it
+    /// (thickness). False when there's none.</summary>
+    private static bool DriverFactors(Control c, Ways m, out float length, out float radius)
+    {
+        length = m is { Length: Follow.Driver } ? c.Length : 1;
+        radius = m is { Thickness: Follow.Driver } ? c.Radius : 1;
+        return length != 1 || radius != 1;
+    }
+
+    private bool IsShaped(Segment s)
+    {
+        if (LengthOf(s) != 1 || RadiusOf(s) != 1)
+            return true;
+        for (int i = 0; i < s.Holders.Count; i++)
+            if (DriverFactors(s.Holders[i], s.HeldAs[i], out _, out _))
+                return true;
+        return false;
+    }
 
     private static Matrix4x4 Stretch(Vector3 axis, float length, float radius)
     {
@@ -892,13 +992,53 @@ internal sealed class BoneEditor : IDisposable
             to.position += (length - 1) * (to.position - s.From.T.position);
             s.To.WrotePos = to.localPosition;
         }
+        // Bones that go with a control's driver: their joints stretched along (or around) the control's axis, about its
+        // pivot, as their skin is (Shaping). Where they are now (lengths done), then set parents first.
+        foreach (Control c in controls)
+        {
+            if (!c.Enabled || !c.Picks || c.Driver == null || !c.Shapes)
+                continue;
+            Transform pivot = c.Driver.From.T;
+            Vector3 p = pivot.position, axis = pivot.TransformDirection(c.AxisLocal).normalized;
+            driverMoves.Clear();
+            foreach (Segment s in c.Holds)
+            {
+                if (!DriverFactors(c, c.WaysOf(s), out float length, out float radius))
+                    continue;
+                Matrix4x4 stretch = Stretch(axis, length, radius);
+                if (s.From != c.Driver.From && !driverMoves.ContainsKey(s.From))
+                    driverMoves[s.From] = stretch;
+                if (s.To != null)
+                    driverMoves[s.To] = stretch; // a joint goes with the bone it ends
+            }
+            if (driverMoves.Count == 0)
+                continue;
+            driverOrder.Clear();
+            driverOrder.AddRange(driverMoves.Keys);
+            driverOrder.Sort((a, b) => a.Index.CompareTo(b.Index));
+            driverAt.Clear();
+            foreach (Bone b in driverOrder)
+                driverAt.Add(b.T.position);
+            for (int i = 0; i < driverOrder.Count; i++)
+            {
+                Bone b = driverOrder[i];
+                b.T.position = p + driverMoves[b].MultiplyVector(driverAt[i] - p);
+                b.WrotePos = b.T.localPosition;
+            }
+        }
     }
+
+    private readonly Dictionary<Bone, Matrix4x4> driverMoves = new();
+    private readonly List<Bone> driverOrder = new();
+    private readonly List<Vector3> driverAt = new();
+    private int membersVersion, membersSeen = -1; // bumped when what the controls act on, or how, changes
 
     /// <summary>Are the lengths and radii the ones the bind poses were made for? (If not, they are noted now.)</summary>
     private bool DesignUnchanged()
     {
         int n = segments.Count * 2 + controls.Count * 3;
-        bool same = designSeen != null && designSeen.Length == n;
+        bool same = designSeen != null && designSeen.Length == n && membersSeen == membersVersion;
+        membersSeen = membersVersion;
         if (!same)
             designSeen = new float[n];
         for (int i = 0; i < segments.Count; i++)
@@ -1008,6 +1148,11 @@ internal sealed class BoneEditor : IDisposable
         Vector2 mouse = Input.mousePosition;
         bool turning = Input.GetMouseButton(1) || Input.GetMouseButton(2); // the camera moving: nothing lights up
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (Making)
+        {
+            MakerMouse(camera, mouse, turning);
+            return;
+        }
 
         // What's under the mouse: the selection's handles first, then (none while a part is) a bone drawn there (Show
         // bones), then the skin: the control or bone moving it, as shown at this level.
@@ -1275,13 +1420,13 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>The bone drawn under the mouse (Show bones), among those shown at this level. Where bones meet at a
     /// joint, the one starting there wins over the one ending there; overlapping ones: the nearer one. (Controls
     /// aren't drawn: they're picked by their skin.)</summary>
-    private Segment Pick(Vector2 mouse)
+    private Segment Pick(Vector2 mouse, Func<Segment, bool> offered = null)
     {
         float reach = 7 * Px, best = float.MaxValue;
         Segment bone = null;
         foreach (Segment s in segments)
         {
-            if (!s.Bright || !Visible(s))
+            if (!(offered?.Invoke(s) ?? s.Bright) || !Visible(s))
                 continue;
             float d = DistanceToSegment(mouse, s.Start, s.End, out float t);
             float score = d + t * 3 * Px + s.Start.z * 0.001f;
@@ -1293,6 +1438,55 @@ internal sealed class BoneEditor : IDisposable
         }
         return bone;
     }
+
+    /// <summary>The control maker: any bone under the mouse (its skin, or where it's drawn with Show bones) lights up;
+    /// a click takes it as the driver (step 1) or adds or removes it (step 2: only bones in the driver's branch).</summary>
+    private void MakerMouse(Camera camera, Vector2 mouse, bool turning)
+    {
+        handleHover = handleDrag = Handle.None;
+        hover = null;
+        hoverC = null;
+        makerHover = null;
+        makerHoverC = null;
+        if (!MouseBlocked && !turning)
+        {
+            Segment s = ShowBones ? Pick(mouse, MakerOffers) : null;
+            if (s == null && HitDragon(camera, mouse) && lastHitSegment != null && MakerOffers(lastHitSegment))
+                s = lastHitSegment;
+            // Step 2: a bone of another control in the branch stands for that control (a click makes it a kid).
+            if (s != null && makerStep == 2 && KidFor(s) is { } kid)
+                makerHoverC = kid;
+            else
+                makerHover = s;
+        }
+        if (Input.GetMouseButtonDown(0) && !MouseBlocked)
+        {
+            pressed = true;
+            pressAt = mouse;
+            pressS = makerHover;
+            pressC = makerHoverC;
+        }
+        if (Input.GetMouseButtonUp(0))
+        {
+            if (pressed && (mouse - pressAt).magnitude < 5 * Px)
+            {
+                if (makerStep == 1 && pressS != null && pressS == makerHover)
+                {
+                    makerDriver = pressS;
+                    MakerVersion++;
+                }
+                else if (makerStep == 2 && pressC != null && pressC == makerHoverC)
+                    MakerToggleKid(pressC);
+                else if (makerStep == 2 && pressS != null && pressS == makerHover)
+                    MakerToggle(pressS);
+            }
+            pressed = false;
+            pressS = null;
+            pressC = null;
+        }
+    }
+
+    private bool MakerOffers(Segment s) => makerStep == 1 || making != null && IsUnder(s.From.T, making.B.T) && s != making.Driver;
 
     private static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b, out float t)
     {
@@ -1441,16 +1635,8 @@ internal sealed class BoneEditor : IDisposable
             }
     }
 
-    /// <summary>Does the control hold this bone (folded into it, or into a control inside it)?</summary>
-    private static bool Holds(Control c, Segment s)
-    {
-        if (c == null)
-            return false;
-        for (Control o = s.Owner; o != null; o = o.Parent)
-            if (o == c)
-                return true;
-        return false;
-    }
+    /// <summary>Does the control act on this bone (one of its chosen bones, or in its branch)?</summary>
+    private static bool Holds(Control c, Segment s) => c != null && c.Holds.Contains(s);
 
     // ------------------------------------------------------------------ the highlight on the skin
 
@@ -1523,11 +1709,14 @@ internal sealed class BoneEditor : IDisposable
     /// moving two or more of its corners most.</summary>
     private void UpdateHighlight()
     {
-        // Bones light their skin only inside a control (at the top they're drawn instead, with Show bones).
+        // Bones light their skin only inside a control (at the top they're drawn instead, with Show bones), and in the
+        // control maker: the bone under the mouse, and the control's bones (or the driver, step 1).
         Segment sb = inside != null ? selected : null;
         Segment hb = inside != null && hover != selected && !(mirror && hover != null && hover == selected?.Mirror) ? hover : null;
         Control hc = hoverC != selectedC && !(mirror && hoverC != null && hoverC == selectedC?.Mirror) ? hoverC : null;
-        bool shown = active && !Quiet && (hb != null || hc != null || sb != null || selectedC != null || inside != null);
+        if (Making)
+            (sb, hb, hc) = (null, makerHover, null);
+        bool shown = active && !Quiet && (hb != null || hc != null || sb != null || selectedC != null || inside != null || Making);
         if (!shown)
         {
             if (highlight != null && highlight.activeSelf)
@@ -1538,7 +1727,7 @@ internal sealed class BoneEditor : IDisposable
             return;
         int bodyIndex = Array.IndexOf(skins, body);
         int[] tri = bodyIndex >= 0 ? LiveTriangles(bodyIndex) : new int[0];
-        var now = (hb, hc, sb, selectedC, inside, mirror, ControlsVersion, tri.Length);
+        var now = (hb, hc, sb, selectedC, inside, mirror, ControlsVersion, tri.Length, MakerVersion, (makerDriver, makerHoverC));
         if (!now.Equals(highlightShown))
         {
             highlightShown = now;
@@ -1547,6 +1736,16 @@ internal sealed class BoneEditor : IDisposable
             for (int i = 0; i < segments.Count; i++)
             {
                 Segment s = segments[i];
+                if (Making)
+                {
+                    if (making != null && !IsUnder(s.From.T, making.B.T)) // outside the driver's branch
+                        flag[i] |= 1;
+                    if (s == makerHover || makerHoverC != null && makerHoverC.Holds.Contains(s))
+                        flag[i] |= 2;
+                    if (making != null ? making.Holds.Contains(s) : s == makerDriver)
+                        flag[i] |= 4;
+                    continue;
+                }
                 if (inside != null && !Holds(inside, s) && !(mirror && Holds(inside.Mirror, s)))
                     flag[i] |= 1;
                 if (hb != null && (s == hb || mirror && s == hb.Mirror) || hc != null && (Holds(hc, s) || mirror && Holds(hc.Mirror, s)))
@@ -1624,20 +1823,88 @@ internal sealed class BoneEditor : IDisposable
     /// <summary>Bumped whenever the controls change (added, deleted, on / off, renamed): the sidebar's list follows.</summary>
     public int ControlsVersion { get; private set; }
 
-    /// <summary>After the controls change: who's inside whom, mirror twins, which control each bone is folded into, each
-    /// control's joints (one group, or left and right), and what's shown at this level.</summary>
+    /// <summary>After the controls change: what each acts on (its chosen bones, or its whole branch), how each bone
+    /// follows the controls on it, which control each bone is picked for (the innermost), who's inside whom (a control
+    /// is inside another that acts on its first bone), mirror twins, each control's joints (one group, or left and
+    /// right), and what's shown at this level.</summary>
     private void Recontrol()
     {
-        controls.Sort((a, b) => bones.IndexOf(a.B).CompareTo(bones.IndexOf(b.B))); // parents first
+        controls.Sort((a, b) => a.B.Index.CompareTo(b.B.Index)); // parents first
+        foreach (Segment s in segments)
+        {
+            s.Holders.Clear();
+            s.HeldAs.Clear();
+            s.KeepsSize.Clear();
+        }
+        // What each acts on, children first (a control's kids are below it, so later in the list): its chosen bones and
+        // its kids' bones, or its whole branch.
+        for (int i = controls.Count - 1; i >= 0; i--)
+        {
+            Control c = controls[i];
+            c.Holds.Clear();
+            if (c.Picks)
+            {
+                c.Chosen.RemoveAll(s => s == null || !IsUnder(s.From.T, c.B.T)); // a chosen bone stays in its branch
+                c.Kids.RemoveAll(k => k == c || !controls.Contains(k) || k.B == c.B || !IsUnder(k.B.T, c.B.T));
+                foreach (Control k in c.Kids)
+                    c.Chosen.RemoveAll(k.Holds.Contains); // a kid's bones follow it as the kid
+                c.Chosen.Sort((a, b) => segments.IndexOf(a).CompareTo(segments.IndexOf(b)));
+                c.Holds.UnionWith(c.Chosen);
+                foreach (Control k in c.Kids)
+                    c.Holds.UnionWith(k.Holds);
+                if (c.Driver == null || !c.Chosen.Contains(c.Driver))
+                    c.Driver = c.Chosen.Count > 0 ? c.Chosen.OrderBy(s => s.From.Index).First() : c.Holds.OrderBy(s => s.From.Index).FirstOrDefault();
+                // Its axis: from the pivot to the end of its farthest bone, at rest.
+                if (c.Driver != null)
+                {
+                    Vector3 pivot = c.Driver.MeshStart, far = c.Driver.MeshEnd;
+                    foreach (Segment s in c.Holds)
+                        if ((s.MeshEnd - pivot).sqrMagnitude > (far - pivot).sqrMagnitude)
+                            far = s.MeshEnd;
+                    c.AxisMesh = (far - pivot).sqrMagnitude > 1e-12f ? (far - pivot).normalized : Vector3.up;
+                    c.AxisLocal = restBind.Length > c.Driver.SkinIndex ? restBind[c.Driver.SkinIndex].MultiplyVector(c.AxisMesh).normalized : Vector3.up;
+                }
+            }
+            else
+                foreach (Segment s in segments)
+                    if (IsUnder(s.From.T, c.B.T))
+                        c.Holds.Add(s);
+        }
+        foreach (Control c in controls) // parents first, so each bone's list is too
+        {
+            if (!c.Enabled)
+                continue;
+            foreach (Segment s in segments)
+            {
+                if (c.Holds.Contains(s))
+                {
+                    s.Holders.Add(c);
+                    s.HeldAs.Add(c.WaysOf(s));
+                }
+                // A chosen-bone control's size scales its whole branch (its pivot's transform): what it doesn't size,
+                // under it, has the size taken back out.
+                if (c.Picks && IsUnder(s.From.T, c.B.T) && !(c.Holds.Contains(s) && c.WaysOf(s).Size == Follow.Driver))
+                    s.KeepsSize.Add(c);
+            }
+        }
+        foreach (Segment s in segments)
+        {
+            s.Owner = null;
+            foreach (Control c in s.Holders)
+                if (s.Owner == null || Depth(c.B.T) >= Depth(s.Owner.B.T))
+                    s.Owner = c;
+        }
         foreach (Control c in controls)
         {
-            c.Parent = c.Enabled ? ControlAbove(c.B.T.parent) : null;
+            c.Parent = c.Enabled ? Around(c, onOnly: true) : null;
             c.ListDepth = 0;
-            for (Control up = ControlAbove(c.B.T.parent, onOnly: false); up != null; up = ControlAbove(up.B.T.parent, onOnly: false))
+            for (Control up = Around(c, onOnly: false); up != null && c.ListDepth < 16; up = Around(up, onOnly: false))
                 c.ListDepth++;
             c.Mirror = OtherSide(c.B.Name) is { } other ? controls.FirstOrDefault(x => x.B.Name == other) : null;
-            c.Bones = 0;
-            List<Bone> mine = joints.Where(j => IsUnder(j.T, c.B.T)).ToList();
+            c.Bones = c.Holds.Count;
+            List<Bone> mine = c.Picks
+                ? c.Holds.SelectMany(s => s.To != null ? new[] { s.From, s.To } : new[] { s.From }).Distinct().OrderBy(b => b.Index).ToList()
+                : joints.Where(j => IsUnder(j.T, c.B.T)).ToList();
             c.Groups.Clear();
             if (mine.Any(j => Side(j.Name) == 'C') || mine.All(j => Side(j.Name) == 'L') || mine.All(j => Side(j.Name) == 'R'))
                 c.Groups.Add(mine);
@@ -1647,16 +1914,35 @@ internal sealed class BoneEditor : IDisposable
                 c.Groups.Add(mine.Where(j => Side(j.Name) == 'R').ToList());
             }
         }
-        foreach (Segment s in segments)
-        {
-            s.Owner = ControlAbove(s.From.T);
-            for (Control c = s.Owner; c != null; c = c.Parent)
-                c.Bones++;
-        }
         if (inside != null && (!controls.Contains(inside) || !inside.Enabled))
             inside = null;
+        membersVersion++;
         ControlsVersion++;
         Relevel();
+    }
+
+    /// <summary>The control this one is inside: the innermost other control (on, or any) that acts on its first bone,
+    /// with its pivot above this one's. Chosen-bone controls side by side (a tail's base and its tip) aren't inside
+    /// each other.</summary>
+    private Control Around(Control c, bool onOnly)
+    {
+        Segment first = c.Picks ? c.Driver : c.Holds.OrderBy(s => s.From.Index).FirstOrDefault();
+        if (first == null)
+            return null;
+        Control best = null;
+        foreach (Control p in controls)
+            if (p != c && (p.Enabled || !onOnly) && p.B != c.B && IsUnder(c.B.T, p.B.T) && p.Holds.Contains(first) &&
+                (best == null || Depth(p.B.T) > Depth(best.B.T)))
+                best = p;
+        return best;
+    }
+
+    private static int Depth(Transform t)
+    {
+        int d = 0;
+        for (; t != null; t = t.parent)
+            d++;
+        return d;
     }
 
     /// <summary>What's shown at this level (the top, or inside a control): the bones not folded into a control below it
@@ -1761,6 +2047,309 @@ internal sealed class BoneEditor : IDisposable
         return c;
     }
 
+    // ------------------------------------------------------------------ the control maker
+
+    // Add new control (or Choose its bones on a control): step 1, click the bone it starts at (its driver); step 2,
+    // click the bones it acts on (in the driver's branch), or another control there to make it part of this one (a
+    // leg's foot); then how its bones follow its length, size and thickness (one way for all of them), and how each
+    // kid's bones do. The control is live while it's made; the preview sliders try its values out and are put back.
+    private int makerStep;           // 0: not making; 1: the driver; 2: its bones
+    private Segment makerDriver, makerHover;
+    private Control makerHoverC;     // step 2: another control under the mouse (a click makes it a kid, or not)
+    private Control making;          // step 2: the control being made or changed
+    private bool makingNew;
+    private Control makerWas;        // what a changed control was (its bones, kids, ways, name), for Cancel
+    private float keptLength = 1, keptRadius = 1, keptSize = 1; // its values before, put back when it ends
+
+    public bool Making => makerStep > 0;
+    public int MakerStep => makerStep;
+
+    /// <summary>Bumped when the maker's step, driver, bones or kids change (the highlight is made again).</summary>
+    private int MakerVersion { get; set; }
+
+    public bool MakerHasDriver => makerDriver != null;
+    public string MakerName => making?.Name ?? "";
+    public float MakerSizeMin => making?.Min ?? ControlMin;
+    public float MakerSizeMax => making?.Max ?? ControlMax;
+
+    /// <summary>Add new control: step 1, nothing selected, at the top level.</summary>
+    public void BeginNewControl()
+    {
+        if (!active)
+            return;
+        CancelMaker();
+        Deselect();
+        inside = null;
+        Relevel();
+        makerStep = 1;
+        makerDriver = null;
+        MakerVersion++;
+    }
+
+    /// <summary>Choose its bones, on the selected control: straight to step 2 with what it acts on now (a branch control
+    /// becomes a chosen-bone one: its own bones chosen, the controls directly inside it its kids, all following as they
+    /// did: on their own, size with the driver).</summary>
+    public void BeginChangeControl()
+    {
+        if (!active || selectedC == null)
+            return;
+        Control c = selectedC;
+        CancelMaker();
+        Deselect();
+        inside = null;
+        makerDriver = c.Picks ? c.Driver : c.Holds.OrderBy(s => s.From.Index).FirstOrDefault();
+        if (makerDriver != null)
+            Adopt(c);
+    }
+
+    /// <summary>Step 1 → 2: the control on the driver's spot (one already there is changed, as Choose its bones does;
+    /// Cancel puts it back), or a new one with just the driver.</summary>
+    public void MakerNext()
+    {
+        if (makerStep != 1 || makerDriver == null)
+            return;
+        Bone target = ControlTarget(makerDriver);
+        if (ControlOn(target) is { } there)
+        {
+            there.Enabled = true;
+            Adopt(there);
+            return;
+        }
+        Control c = new() { B = target, Name = ControlName(target.Name) };
+        controls.Add(c);
+        StartMaking(c, isNew: true);
+        c.Chosen = new List<Segment> { makerDriver };
+        c.Kids = new List<Control>();
+        c.BoneWays = new Ways();
+        c.Driver = makerDriver;
+        Recontrol();
+    }
+
+    /// <summary>Changing a control: a branch control becomes a chosen-bone one (its own bones chosen, the controls
+    /// directly inside it its kids, all following as they did: on their own, size with the driver).</summary>
+    private void Adopt(Control c)
+    {
+        StartMaking(c, isNew: false);
+        if (!c.Picks)
+        {
+            c.Kids = controls.Where(k => k.Enabled && k.Parent == c).ToList();
+            c.Chosen = c.Holds.Where(s => !c.Kids.Any(k => k.Holds.Contains(s))).ToList();
+            c.BoneWays = new Ways();
+            c.Driver = makerDriver;
+        }
+        Recontrol();
+    }
+
+    private void StartMaking(Control c, bool isNew)
+    {
+        making = c;
+        makingNew = isNew;
+        makerWas = isNew ? null : new Control
+        {
+            B = c.B, Name = c.Name, Enabled = c.Enabled, Driver = c.Driver, Chosen = c.Chosen?.ToList(), BoneWays = c.BoneWays.Copy(),
+            Kids = c.Kids.ToList(),
+        };
+        (keptLength, keptRadius, keptSize) = (c.Length, c.Radius, c.Size);
+        makerStep = 2;
+        MakerVersion++;
+    }
+
+    /// <summary>Done: the values tried out put back, the other side's control made to match (while mirroring), saved,
+    /// and the control selected.</summary>
+    public void MakerDone()
+    {
+        if (makerStep == 1)
+        {
+            CancelMaker();
+            return;
+        }
+        if (making == null)
+            return;
+        Control c = making;
+        (c.Length, c.Radius, c.Size) = (keptLength, keptRadius, keptSize); // the sliders only try it out
+        if (mirror && c.Driver?.Mirror is { } twinDriver)
+        {
+            Bone target = ControlTarget(twinDriver);
+            if (target != c.B)
+            {
+                Control twin = ControlOn(target);
+                if (twin == null)
+                {
+                    twin = new Control { B = target, Name = MirrorName(c.Name) ?? ControlName(target.Name) };
+                    controls.Add(twin);
+                }
+                twin.Enabled = true;
+                twin.Driver = twinDriver;
+                twin.Chosen = c.Chosen.Where(s => s.Mirror != null).Select(s => s.Mirror).ToList();
+                twin.BoneWays = c.BoneWays.Copy();
+                twin.Kids = c.Kids.Where(k => k.Mirror != null).Select(k => k.Mirror).ToList();
+            }
+        }
+        EndMaker();
+        Recontrol();
+        SaveControls();
+        Save();
+        Select(null, c.Bright ? c : null);
+        Plugin.Log.LogInfo($"bone editor: control {c.Name} on {c.Driver?.Key}: {c.Chosen?.Count} bones, {c.Kids.Count} controls in it");
+    }
+
+    /// <summary>Cancel (or Esc, or leaving Shape): a new control goes, a changed one is put back as it was.</summary>
+    public void CancelMaker()
+    {
+        if (makerStep == 0)
+            return;
+        if (making != null)
+        {
+            (making.Length, making.Radius, making.Size) = (keptLength, keptRadius, keptSize);
+            if (makingNew)
+                controls.Remove(making);
+            else if (makerWas != null)
+            {
+                (making.Name, making.Enabled, making.Driver) = (makerWas.Name, makerWas.Enabled, makerWas.Driver);
+                (making.Chosen, making.BoneWays, making.Kids) = (makerWas.Chosen, makerWas.BoneWays, makerWas.Kids);
+            }
+        }
+        EndMaker();
+        Recontrol();
+    }
+
+    private void EndMaker()
+    {
+        makerStep = 0;
+        making = null;
+        makerWas = null;
+        makerDriver = makerHover = null;
+        makerHoverC = null;
+        MakerVersion++;
+    }
+
+    public void SetMakerName(string name)
+    {
+        if (making != null && !string.IsNullOrWhiteSpace(name))
+            making.Name = name.Trim();
+    }
+
+    /// <summary>Everything in the driver's branch: the controls directly in it as kids, every other bone chosen.</summary>
+    public void MakerAddBelow()
+    {
+        if (making == null)
+            return;
+        foreach (Segment s in segments)
+        {
+            if (!IsUnder(s.From.T, making.B.T) || making.Holds.Contains(s))
+                continue;
+            if (KidFor(s) is { } kid)
+            {
+                making.Kids.Add(kid);
+                making.Holds.UnionWith(kid.Holds); // so its other bones aren't looked at again
+            }
+            else
+                making.Chosen.Add(s);
+        }
+        Remembered();
+    }
+
+    /// <summary>The control a click on this bone makes part of the one being made: the outermost other control (on)
+    /// in the driver's branch that acts on it. None: the bone itself is added.</summary>
+    private Control KidFor(Segment s)
+    {
+        if (making == null)
+            return null;
+        Control best = null;
+        foreach (Control c in controls)
+            if (c != making && c.Enabled && c.B != making.B && IsUnder(c.B.T, making.B.T) && c.Holds.Contains(s) &&
+                (best == null || Depth(c.B.T) < Depth(best.B.T)))
+                best = c;
+        return best;
+    }
+
+    private void MakerToggle(Segment s)
+    {
+        if (making == null || s == making.Driver)
+            return;
+        if (!making.Chosen.Remove(s))
+            making.Chosen.Add(s);
+        Remembered();
+    }
+
+    private void MakerToggleKid(Control kid)
+    {
+        if (making == null)
+            return;
+        if (!making.Kids.Remove(kid))
+            making.Kids.Add(kid);
+        Remembered();
+    }
+
+    private void Remembered()
+    {
+        Recontrol();
+        MakerVersion++;
+    }
+
+    /// <summary>How its bones follow one of its values (channel 0: length, 1: size, 2: thickness).</summary>
+    public Follow MakerWay(int channel)
+    {
+        Ways w = making?.BoneWays;
+        return w == null ? Follow.Own : channel == 0 ? w.Length : channel == 1 ? w.Size : w.Thickness;
+    }
+
+    public void SetMakerWay(int channel, Follow f)
+    {
+        if (making?.BoneWays is not { } w)
+            return;
+        if (channel == 0)
+            w.Length = f;
+        else if (channel == 1)
+            w.Size = f is Follow.Off ? Follow.Off : Follow.Driver;
+        else
+            w.Thickness = f;
+        Recontrol();
+    }
+
+    public static string FollowText(Follow f, int channel) => f switch
+    {
+        Follow.Off => channel == 1 ? "Keeps its size" : "Not at all",
+        Follow.Own => "On its own",
+        Follow.Scales => "Scales",
+        _ => "With the driver",
+    };
+
+    /// <summary>The ways one of the values can be followed: size only grows with the control or keeps its size.</summary>
+    public static Follow[] FollowChoices(int channel) =>
+        channel == 1 ? new[] { Follow.Driver, Follow.Off } : new[] { Follow.Own, Follow.Scales, Follow.Driver, Follow.Off };
+
+    // Its values while it's made, to try it out: put back when the maker ends (Done or Cancel).
+    public float MakerValue(int channel) => making == null ? 1 : channel == 0 ? making.Length : channel == 1 ? making.Size : making.Radius;
+
+    public void SetMakerValue(int channel, float f)
+    {
+        if (making == null)
+            return;
+        if (channel == 0)
+            making.Length = Mathf.Clamp(f, MinFactor, MaxFactor);
+        else if (channel == 1)
+            making.Size = Mathf.Clamp(f, making.Min, making.Max);
+        else
+            making.Radius = Mathf.Clamp(f, MinFactor, MaxFactor);
+    }
+
+
+
+    /// <summary>"Left leg" ↔ "Right leg"; null when the name has no side.</summary>
+    private static string MirrorName(string name)
+    {
+        if (name.Contains("Left"))
+            return name.Replace("Left", "Right");
+        if (name.Contains("Right"))
+            return name.Replace("Right", "Left");
+        if (name.Contains("left"))
+            return name.Replace("left", "right");
+        if (name.Contains("right"))
+            return name.Replace("right", "left");
+        return null;
+    }
+
     // The controls, for the sidebar's list (parents first; their order changes only with ControlsVersion).
     public int ControlCount => controls.Count;
     public string ControlNameAt(int i) => controls[i].Name;
@@ -1774,7 +2363,7 @@ internal sealed class BoneEditor : IDisposable
     public void SelectControlAt(int i)
     {
         Control c = controls[i];
-        if (!c.Enabled)
+        if (!c.Enabled || Making)
             return;
         inside = c.Parent;
         Relevel();
@@ -1785,6 +2374,8 @@ internal sealed class BoneEditor : IDisposable
     /// there; it keeps its size.</summary>
     public void SetControlOn(int i, bool on)
     {
+        if (Making)
+            return;
         controls[i].Enabled = on;
         Recontrol();
         SaveControls();
@@ -1793,7 +2384,11 @@ internal sealed class BoneEditor : IDisposable
 
     /// <summary>Deletes one of the player's own controls (the sidebar's list: that one only); the mod's are only
     /// switched off.</summary>
-    public void DeleteControl(int i) => Drop(new[] { controls[i] });
+    public void DeleteControl(int i)
+    {
+        if (!Making)
+            Drop(new[] { controls[i] });
+    }
 
     /// <summary>The selected control goes (and its other side, while mirroring, as with every edit on the dragon):
     /// deleted if it's the player's own, switched off if it's the mod's.</summary>
@@ -1875,6 +2470,19 @@ internal sealed class BoneEditor : IDisposable
         lineMaterial.SetPass(0);
         GL.LoadPixelMatrix();
         GL.Begin(GL.TRIANGLES);
+        if (Making) // the control maker: every bone it offers with Show bones; the driver always, in gold
+        {
+            if (ShowBones)
+                foreach (Segment s in segments)
+                    if (MakerOffers(s) || s == makerDriver || making != null && s == making.Driver)
+                        DrawBone(s, s == makerHover || makerHoverC != null && makerHoverC.Holds.Contains(s) ? Hovered
+                            : making != null && making.Holds.Contains(s) ? Lit : Plain, 1, px);
+            if ((making?.Driver ?? makerDriver) is { } driver && Visible(driver))
+                DrawBone(driver, Lit, 1, px);
+            GL.End();
+            GL.PopMatrix();
+            return;
+        }
         // Controls aren't drawn (the skin under the mouse lights up instead); the bones that aren't controls only with
         // Show bones: inside a control, what's shown one level up dimmed, then this level's.
         if (ShowBones)
@@ -2098,6 +2706,7 @@ internal sealed class BoneEditor : IDisposable
                 if (ControlOn(c.B) is { } there)
                 {
                     (there.Name, there.Min, there.Max, there.Enabled) = (c.Name, c.Min, c.Max, c.Enabled);
+                    (there.Chosen, there.BoneWays, there.KidsText, there.Driver) = (c.Chosen, c.BoneWays, c.KidsText, c.Driver); // if chosen
                     listed.Add(there);
                 }
                 else
@@ -2110,6 +2719,7 @@ internal sealed class BoneEditor : IDisposable
                 foreach (Control c in controls.Where(c => c.IsDefault && !listed.Contains(c)))
                     c.Enabled = false;
         }
+        FindKids();
         Plugin.Log.LogInfo($"bone editor: {controls.Count(c => c.IsDefault)} default controls, " +
                            $"{controls.Count(c => !c.IsDefault)} of the player's, {controls.Count(c => !c.Enabled)} off" +
                            (mine != null ? $" ({controlsPath})" : ""));
@@ -2124,13 +2734,60 @@ internal sealed class BoneEditor : IDisposable
         if (!bone.Success || !boneNamed.TryGetValue(bone.Groups[1].Value, out Bone b))
             return null;
         Match name = Regex.Match(o, "\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-        return new Control
+        Control c = new()
         {
             B = b, Name = name.Success ? Regex.Unescape(name.Groups[1].Value) : ControlName(b.Name),
             Min = Number(o, "min", ControlMin), Max = Number(o, "max", ControlMax),
             Enabled = !Regex.IsMatch(o, "\"enabled\"\\s*:\\s*false"),
         };
+        // Chosen bones (the control maker): "bones": "Key|Key|...", how they follow ("ways": "length,thickness,size"),
+        // the controls made part of it ("kids": "Bone|...", found once every control is there), its first bone.
+        Match chosen = Regex.Match(o, "\"bones\"\\s*:\\s*\"([^\"]*)\"");
+        if (chosen.Success)
+        {
+            c.Chosen = new List<Segment>();
+            string firstWays = null; // the first version kept ways on each bone: "Key=ways"
+            foreach (string entry in chosen.Groups[1].Value.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] kv = entry.Split('=');
+                if (segments.FirstOrDefault(x => x.Key == kv[0]) is { } s)
+                    c.Chosen.Add(s);
+                if (kv.Length > 1)
+                    firstWays ??= kv[1];
+            }
+            Match ways = Regex.Match(o, "\"ways\"\\s*:\\s*\"([^\"]*)\"");
+            c.BoneWays = ParseWays(ways.Success ? ways.Groups[1].Value : firstWays);
+            Match kids = Regex.Match(o, "\"kids\"\\s*:\\s*\"([^\"]*)\"");
+            c.KidsText = kids.Success ? kids.Groups[1].Value : null;
+            Match driver = Regex.Match(o, "\"driver\"\\s*:\\s*\"([^\"]+)\"");
+            c.Driver = driver.Success ? segments.FirstOrDefault(x => x.Key == driver.Groups[1].Value) : null;
+        }
+        return c;
     }
+
+    /// <summary>Each control's kids, from the names of their bones, once every control is loaded.</summary>
+    private void FindKids()
+    {
+        foreach (Control c in controls)
+        {
+            if (c.KidsText == null)
+                continue;
+            c.Kids = new List<Control>();
+            foreach (string entry in c.KidsText.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                if (boneNamed.TryGetValue(entry.Split('=')[0], out Bone b) && ControlOn(b) is { } kid && kid != c) // "=ways": an earlier version
+                    c.Kids.Add(kid);
+            c.KidsText = null;
+        }
+    }
+
+    private static Ways ParseWays(string text)
+    {
+        string[] f = text?.Split(',') ?? new string[0];
+        return new Ways { Length = ParseFollow(f, 0, Follow.Own), Thickness = ParseFollow(f, 1, Follow.Own), Size = ParseFollow(f, 2, Follow.Driver) };
+    }
+
+    private static Follow ParseFollow(string[] parts, int i, Follow fallback) =>
+        i < parts.Length && Enum.TryParse(parts[i], true, out Follow f) ? f : fallback;
 
     private static float Number(string json, string key, float fallback)
     {
@@ -2151,7 +2808,13 @@ internal sealed class BoneEditor : IDisposable
                   .Append("\", \"name\": \"").Append(c.Name.Replace("\\", "\\\\").Replace("\"", "\\\""))
                   .Append("\", \"min\": ").Append(c.Min.ToString("0.###", CultureInfo.InvariantCulture))
                   .Append(", \"max\": ").Append(c.Max.ToString("0.###", CultureInfo.InvariantCulture))
-                  .Append(", \"enabled\": ").Append(c.Enabled ? "true" : "false").Append(" }");
+                  .Append(", \"enabled\": ").Append(c.Enabled ? "true" : "false");
+                if (c.Picks)
+                    sb.Append(", \"driver\": \"").Append(c.Driver?.Key ?? "")
+                      .Append("\", \"bones\": \"").Append(string.Join("|", c.Chosen.Select(s => s.Key)))
+                      .Append("\", \"ways\": \"").Append(c.BoneWays)
+                      .Append("\", \"kids\": \"").Append(string.Join("|", c.Kids.Select(k => k.B.Name))).Append('"');
+                sb.Append(" }");
             }
             sb.Append(controls.Count == 0 ? "]\n}\n" : "\n  ]\n}\n");
             Directory.CreateDirectory(Path.GetDirectoryName(controlsPath));

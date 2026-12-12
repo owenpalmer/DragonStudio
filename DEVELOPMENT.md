@@ -177,11 +177,14 @@ Texture, Animations, Saving), the action in white, what it does in the panels' f
   set while dragging, saved when the button comes up; set from the selection every frame otherwise), its options and
   actions, rarer ones under **More**:
   - bone: Mirror left / right (the bone editor's, for bones and controls), Reset; More: **Make this bone a control**;
-  - control: Mirror left / right, Reset, **Edit its bones** (inside it); More: **Delete control** (the player's own) /
-    **Turn this control off** (the mod's; on again from the list);
+  - control: Mirror left / right, Reset, **Edit its bones** (inside it); More: **Choose its bones** (the control
+    maker), **Delete control** (the player's own) / **Turn this control off** (the mod's; on again from the list);
   - part: Mirror left / right (its own), **Points** along the skin / keeps its angle, **Moves with the other side**
     (cut from a side's bone only), **Remove part** (no Length row for a part with a skeleton of its own);
   - nothing: a hint (or "Inside: <control>", Esc backs out) and **Reset all proportions**.
+  The control maker is a panel of its own over this one: step 1 a line ("Click the bone the control starts at") and
+  Cancel / Next; step 2 its name, the three sliders, a dropdown per value (`Ui.Dropdown`, the Graphics settings'),
+  Cancel / Done. An open dropdown takes Esc (`Ui.PopupOpen`).
   While the name field has the keyboard, the studio's keys (R, M, Esc, F, Space) do nothing. Strings are made only
   when what they show changes. The part maker's steps take the panel's place while a part is being made.
 - **Shape**, the right panel (a scrolling panel of sections, like Paint's, its own `Panel.X` / `W`): **Shapes**, tiles
@@ -190,7 +193,9 @@ Texture, Animations, Saving), the action in white, what it does in the panels' f
   gone (not while inside a control). **Advanced** (folded at first): **Show bones**, then the controls, a row per control, nested ones indented under the control they're in: a tick
   box (on / off), its name (click: selects it, going inside the control above it if it's nested; light while
   selected), and for the player's own a close button (the hotkeys popup's) that deletes it. A row acts on its own
-  control only, mirroring or not. The header says how many are on / off.
+  control only, mirroring or not. The header says how many are on / off. Under the list, **Add new control** (the
+  control maker). The wheel anywhere over a panel scrolls it, never the view (`StudioUi.HasMouse` counts the panels'
+  whole area, empty spots too).
 - **Texture** (`Paint`): bones hidden, the dragon animates. A scrolling panel (wheel, or the Graphics settings' scrollbar) of
   sections whose headers open and close them, image-editor style; a header's right side says what it holds (a file
   name, "default", "choosing…"):
@@ -475,6 +480,32 @@ there: its bones show and its size isn't applied (it keeps it).
   (by bone, so renaming keeps them; a removed control's size is dropped).
 - The Nadder's defaults: Head (`Head_Scale`: 25 bones), Left / Right eye (`Eye_L_Scale` / `Eye_R_Scale`, inside
   the head: 3 each), Wings (`Wing_Scale`: both wings, 14). The `*_Scale` helpers aren't keyed by the animations.
+
+### Chosen-bone controls (the control maker)
+
+A branch control takes everything under its bone, so two controls on one tail nest. A **chosen-bone** control
+(`Control.Chosen` not null) acts on the bones it lists, in its driver's branch, plus the bones of the controls made
+part of it (its **kids**, `Control.Kids`), and nothing else under it: two tail controls sit side by side.
+- **Ways** (`Ways`: one `Follow` each for length, thickness, size) say how its chosen bones follow it: `Own` (L or R
+  ×f in the bone's own frame, as a branch control does), `Scales` (L and R ×f), `Driver` (stretched in the control's
+  frame: about its pivot, the driver's joint, along its axis, pivot → the farthest end of its bones at rest, in the
+  bind poses and by moving the joints at runtime, parents first) or `Off`. Size is `Driver` (the transform scale at
+  its bone, as for any control) or `Off` (the bone keeps its size: L and R ÷ size, `Segment.KeepsSize`). A kid's bones
+  follow it the way that kid's own ways say (`WaysOf`), so different bones follow differently through nesting: a
+  Left leg with its thigh, knee and ankle on their own and a Left ball control (thickness: scales) as its kid.
+- `Recontrol` works children first (by bone order, reversed) so a kid's `Holds` are known: chosen bones held by a kid
+  are dropped (they follow as the kid's), then `Holds` = chosen + kids'. Each bone keeps its holders and how it
+  follows each (`Segment.Holders` / `HeldAs`); `LengthOf` / `RadiusOf` multiply them in.
+- **The maker** (`BeginNewControl`, `BeginChangeControl`, `MakerNext`, `MakerDone`, `CancelMaker`): step 1 picks the
+  driver (any bone lights up), step 2 toggles bones and kids (a bone of another enabled control in the branch stands
+  for the outermost such control, `KidFor`) on the live control; a driver where a control already is changes that
+  one (a branch control becomes a chosen-bone one: its bones chosen, the controls directly in it its kids). The
+  sliders set the control's values to try it out; Done and Cancel put them back. Done while mirroring makes the other
+  side's control to match (by `Segment.Mirror`, kids by `Control.Mirror`, names Left ↔ Right). Everything outside the
+  driver's branch greys out and can't be picked.
+- **Saved** with the control: `"driver": "Key", "bones": "Key|Key|...", "ways": "own,scales,off", "kids": "Bone|..."`
+  (kids by their bone, found once every control is loaded). The first version kept ways per bone (`"Key=ways"`):
+  read as the first bone's ways.
 
 ## Bone shaping (`BoneEditor.cs`)
 

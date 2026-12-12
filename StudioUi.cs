@@ -203,6 +203,8 @@ internal sealed class StudioUi
             ("Click", "Select it: its handles appear"),
             ("Click empty space", "Nothing selected"),
             ("Double-click a control", "Edit its bones (the rest greys out)"),
+            ("Add new control (Advanced)", "Click its driver, then its bones"),
+            ("Choose its bones (a control)", "What it acts on, and how"),
             ("Esc", "Up a level, or nothing selected"),
             ("M", "Mirror left / right on or off"),
             ("R / Ctrl+R", "Reset the selection / everything"),
@@ -368,7 +370,9 @@ internal sealed class StudioUi
         Node controls = Ui.Section("Advanced", Ui.Stack(
                 Ui.Toggle("Show bones", () => ShowBones, on => ShowBones = on),
                 Ui.Label("Controls", 17, Faint),
-                Ui.Each(() => DevScene.Editor is { } e ? (e, e.ControlsVersion) : null, ControlRows).Gap(4)).Gap(8))
+                Ui.Each(() => DevScene.Editor is { } e ? (e, e.ControlsVersion) : null, ControlRows).Gap(4),
+                Ui.Button("Add new control", () => DevScene.Editor?.BeginNewControl()).Scale(ButtonScale)
+                  .Disabled(() => DevScene.Editor is not { Making: false })).Gap(8))
             .Closed().Summary(() => controlsSummary);
         Ui.Show(RightName, Ui.Panel(Ui.Scroll(Ui.Stack(shapes, controls).Gap(12)), RightWidth, Height).If(() => Mode == StudioMode.Shape),
             Edge.Right, depth: 10, layer: layer);
@@ -385,7 +389,7 @@ internal sealed class StudioUi
             string shape = key;
             yield return Ui.Tile(IconFor(parts, key, user), title).OnPress(() =>
             {
-                if (DevScene.Editor is not { IsInside: true }) // inside a control: only its bones
+                if (DevScene.Editor is not ({ IsInside: true } or { Making: true })) // inside a control, or making one: only bones
                     DevScene.Parts?.BeginNew(shape);
             });
         }
@@ -421,7 +425,7 @@ internal sealed class StudioUi
         }
         controlsSummary = n == 0 ? "" : n - on == 0 ? $"{n}" : $"{on} on, {n - on} off";
         if (n == 0)
-            yield return Ui.Label("None yet: select a bone, then\nMake this bone a control", 16, Faint).Centered();
+            yield return Ui.Label("None yet: Add new control", 16, Faint).Centered();
     }
 
     // ------------------------------------------------------------------ the hint line along the bottom
@@ -457,6 +461,8 @@ internal sealed class StudioUi
         }
         PartMaker maker = DevScene.Maker;
         int making = maker is { Busy: true } && Mode == StudioMode.Shape ? maker.Picking ? 1 : 2 : 0;
+        if (making == 0 && Mode == StudioMode.Shape && DevScene.Editor is { Making: true } shaper)
+            making = 2 + shaper.MakerStep; // the control maker: 3 the driver, 4 its bones
         var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null);
         if (hintMade && hintShown.Equals(now))
             return;
@@ -469,6 +475,8 @@ internal sealed class StudioUi
             StudioMode.Play => "Click an animation to play it\nSpace / Backspace: next / previous",
             _ when making == 1 => "Point at the dragon: what a bone moves lights up\nClick: take it" + gap + "Esc: cancel",
             _ when making == 2 => "Name it, then Save part\nSpace / Backspace: its animations" + gap + "Esc: cancel",
+            _ when making == 3 => "Point at the dragon: click the bone the control starts at\nthen Next: its bones" + gap + "Esc: cancel",
+            _ when making == 4 => "Click bones (or a control inside it) to add or take them out\nDone" + gap + "Esc: cancel",
             _ => shownKind switch
             {
                 Selection.Bone => "End arrow: length" + gap + "Ring or wheel: thickness\nR: reset" + gap + "M: mirror" + gap + "F: focus" + gap + "Esc: back",
@@ -511,8 +519,11 @@ internal sealed class StudioUi
         if (root == null)
             return;
         GameObject hovered = UICamera.hoveredObject;
-        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName) || On(hovered, RightName)) ||
-                    Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
+        // On a widget of ours, or anywhere over the panels and the bar (a panel's empty spots too: the wheel there
+        // scrolls the panel, not the view).
+        bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName) ||
+                                        On(hovered, RightName) || On(hovered, ControlMakerName)) ||
+                    Covers(Input.mousePosition) || Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
         bool down = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2);
         bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
         if (down)
@@ -543,6 +554,7 @@ internal sealed class StudioUi
             RefreshSelection();
         }
         RefreshMaker();
+        RefreshControlMaker();
         RefreshHint();
         FileDialog.Tick();
         if (Mode == StudioMode.Paint)
@@ -629,6 +641,7 @@ internal sealed class StudioUi
                         MirrorToggle(),
                         Ui.Row(SmallButton("Reset", () => E()?.ResetSelected()), SmallButton("Edit its bones", () => E()?.EnterSelected())).Gap(16),
                         Heading("More"),
+                        WideButton("Choose its bones", () => E()?.BeginChangeControl()),
                         Ui.Button(() => deleteText, () => E()?.RemoveControl()).Scale(ButtonScale))
                     .Gap(8).If(() => Is(Selection.Control)),
                 Ui.Stack(
@@ -645,9 +658,63 @@ internal sealed class StudioUi
                             .Disabled(() => !(P()?.SelectedHasSides ?? false)),
                         WideButton("Remove part", () => DevScene.Parts?.RemoveSelected()))
                     .Gap(8).If(() => Is(Selection.Part)))
-            .Gap(12).If(() => Mode == StudioMode.Shape && !makerBusy);
+            .Gap(12).If(() => Mode == StudioMode.Shape && !makerBusy && !(E()?.Making ?? false));
 
         Ui.Show(LeftName, Ui.Panel(selection, Width, Height), Edge.Left, depth: 10, layer: layer);
+        BuildControlMaker();
+    }
+
+    // ------------------------------------------------------------------ the control maker (left, over the panel)
+
+    public const string ControlMakerName = "dragon-studio-control-maker";
+    private readonly ValueRow cmLength = new(), cmSize = new(), cmThickness = new();
+
+    /// <summary>Add new control / Choose its bones: a panel of its own over the left one. Step 1 (the driver is clicked
+    /// on the dragon): a line saying so, Cancel, Next. Step 2 (its bones and the controls in it are clicked on the
+    /// dragon): its name, its length, thickness and size to try out (put back when it's done), how its bones follow
+    /// each, Cancel, Done.</summary>
+    private void BuildControlMaker()
+    {
+        BoneEditor E() => DevScene.Editor;
+        Node maker = Ui.Stack(
+                Ui.Stack(
+                        Ui.Label("Click the bone the control starts at:\nits driver.", 17, Faint).Centered(),
+                        Ui.Row(SmallButton("Cancel", () => E()?.CancelMaker()),
+                                SmallButton("Next", () => E()?.MakerNext()).Disabled(() => !(E()?.MakerHasDriver ?? false)))
+                            .Gap(16))
+                    .Gap(12).If(() => E() is { MakerStep: 1 }),
+                Ui.Stack(
+                        Ui.TextField(() => E()?.MakerName ?? "", n => E()?.SetMakerName(n)),
+                        FactorRow("Length", cmLength, f => E()?.SetMakerValue(0, f)),
+                        FactorRow("Thickness", cmThickness, f => E()?.SetMakerValue(2, f)),
+                        FactorRow("Size", cmSize, f => E()?.SetMakerValue(1, f)),
+                        WayRow("Length", 0), WayRow("Thickness", 2), WayRow("Size", 1),
+                        Ui.Row(SmallButton("Cancel", () => E()?.CancelMaker()), SmallButton("Done", () => E()?.MakerDone())).Gap(16))
+                    .Gap(10).If(() => E() is { MakerStep: 2 }))
+            .Gap(12);
+        Ui.Show(ControlMakerName, Ui.Panel(Ui.Scroll(maker), Width, Height).If(() => Mode == StudioMode.Shape && E() is { Making: true }),
+            Edge.Left, depth: 11, layer: layer);
+    }
+
+    /// <summary>How the control's bones follow one of its values (channel 0: length, 1: size, 2: thickness): a dropdown.</summary>
+    private static Node WayRow(string name, int channel)
+    {
+        BoneEditor.Follow[] ways = BoneEditor.FollowChoices(channel);
+        string[] texts = ways.Select(f => BoneEditor.FollowText(f, channel)).ToArray();
+        return Ui.Row(Ui.Label(name, 19).Width(92),
+                Ui.Dropdown(texts, () => DevScene.Editor is { Making: true } e ? Array.IndexOf(ways, e.MakerWay(channel)) : -1,
+                    i => DevScene.Editor?.SetMakerWay(channel, ways[i])))
+            .Gap(4);
+    }
+
+    /// <summary>Each frame while making a control: its sliders.</summary>
+    private void RefreshControlMaker()
+    {
+        if (DevScene.Editor is not { Making: true } e)
+            return;
+        Sync(cmLength, e.MakerValue(0), BoneEditor.FactorMin, BoneEditor.FactorMax);
+        Sync(cmSize, e.MakerValue(1), e.MakerSizeMin, e.MakerSizeMax);
+        Sync(cmThickness, e.MakerValue(2), BoneEditor.FactorMin, BoneEditor.FactorMax);
     }
 
     private const float ButtonScale = 0.7f; // the panel's buttons: the game's at 70% (about 44 high)

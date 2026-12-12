@@ -211,7 +211,7 @@ internal static class DevScene
             Editor?.Tick(camera);
             if (Parts != null) // the editor's handles (this frame's) win over parts; inside a control, only its bones
             {
-                bool inside = Editor != null && Editor.Active && Editor.IsInside;
+                bool inside = Editor != null && Editor.Active && (Editor.IsInside || Editor.Making); // or making a control
                 Parts.MouseBlocked = uiHasMouse || (Editor != null && Editor.Active && Editor.OwnsMouse) || inside;
                 Parts.Greyed = inside ? Editor.Greyed : null;
                 if (inside && Parts.HasSelection)
@@ -231,7 +231,7 @@ internal static class DevScene
                 else if (Editor != null)
                     Editor.Mirror = !Editor.Mirror;
             }
-            if (keys && shape && !making && Input.GetKeyDown(KeyCode.Escape)) // up a level: the part, out of a control
+            if (keys && shape && !making && !SoDMods.SodUi.Ui.PopupOpen && Input.GetKeyDown(KeyCode.Escape)) // up a level: the part, out of a control (an open dropdown takes Esc)
             {
                 if (Parts is { HasSelection: true })
                     Parts.Deselect();

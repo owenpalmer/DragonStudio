@@ -232,8 +232,14 @@ In progress (after the SodUi rebuild of the panels):
 - **Camera**: right drag orbits, Shift + right drag (or middle) and W A S D pan; the left button is only for
   selecting and handles.
 
+Done since (2026-12-11):
+1. **Controls you build bone by bone** (below, as first asked): built, then made simpler on the user's word. A
+   control's bones share one way per value (three dropdowns), and different ways for different bones come from
+   controls inside it: the foot as its own control (thickness: scales), picked as part of the leg. The maker panel is
+   just name, sliders (trying it out, put back on Done), dropdowns, Cancel / Done. DEVELOPMENT.md has the model.
+
 Next:
-1. **Controls you build bone by bone.** Today a control takes its bone's whole branch, so a control at the base of
+1. ~~**Controls you build bone by bone.**~~ Today a control takes its bone's whole branch, so a control at the base of
    the tail swallows one made on its last two bones (they nest, and a double-click is needed to reach the inner one).
    Instead a control lists its bones: a driver bone, and the bones it acts on (usually its children). Two tail
    controls can then sit side by side.

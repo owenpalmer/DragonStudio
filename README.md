@@ -23,6 +23,12 @@ your dragon as it always was, and nothing is sent to the server.
   Double-click one for its own bones (Esc backs out): only they can be picked then, and the rest of the dragon greys
   out. Make a bone a control, switch controls on and off in the list under **Advanced** on the right, reset one or
   all. **Mirror left / right** (on by default, or M) does the same to the other side.
+- **Making a control** (**Add new control** under **Advanced**, or **Choose its bones** on a control): click the bone
+  it starts at (its driver), Next, then click the bones it acts on, or another control's bones to make that control
+  part of this one (a leg's foot). Three dropdowns say how its bones follow its length, thickness and size: **on its
+  own** (each bone in its own frame), **scales** (grows evenly), **with the driver** (stretched as one piece, like a
+  head), or **not at all** / **keeps its size**. A control inside it follows the same way its own dropdowns say: a
+  foot set to scale with thickness gets bigger as the leg thickens. The sliders try it out and are put back on Done.
 - **Parts**: drag shapes from the library on the right onto the dragon (spikes cut from the Nadder's own mesh, so they
   look like its own, and the parts you make). Move them over the skin with their arrows, make them longer or shorter
   (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
