@@ -107,7 +107,8 @@ a part, a bone or control (`DevScene`: the editor runs first and sees last frame
 | Input (Shape mode) | |
 |---|---|
 | (always) | the dragon holds its default pose (the rig's bind pose: wings spread, jaw open); no animation in Shape |
-| point at the dragon | the skin of the control holding the bone under the mouse lights up (its own skin, if no control at this level holds it), a part under the mouse too (pale; the selection's skin is gold) |
+| point at the dragon | the skin of the control holding the bone under the mouse lights up, a part under the mouse too (pale; the selection's skin is gold); a bone no control holds is neither lit nor picked (the user: only controls light up) |
+| point at a bone drawn by Show bones | it lights up (a bone not in a control: only reachable this way) |
 | click | select it: the left panel shows it, its handles appear (a drag does nothing) |
 | click empty space (not the skin) | nothing selected |
 | the selected bone's end arrow | its length: the tip follows the mouse along the bone; what hangs off it keeps its size |
@@ -501,11 +502,13 @@ animation wrote this frame (the base); one that doesn't is an unanimated transfo
 blended towards the default pose (the prefab's own transforms), then the lengths go on top. Picking is by the skin: a
 ray test against the skinned meshes baked in their current pose (again only when the pose or design changed), the hit
 triangle's corner nearest the hit, and the bone moving that vertex most (after the skin split, every vertex's heaviest
-entry is one bone's); then what holds that bone at this level (`Pickable`): the bone if it's shown here, else the
-control directly at this level that holds it, else nothing. With Show bones, a bone drawn under the mouse (within 7 px
+entry is one bone's); then what holds that bone at this level (`Pickable`): the control directly at this level that
+holds it; inside a control, its own bones themselves; else nothing (at the top, the bones no control holds are picked
+only where drawn). Bones light their skin only inside a control. With Show bones, a bone drawn under the mouse (within 7 px
 of its axis) comes first. The lit skin is a second skinned copy of the body on the same bones, a little out along its
 normals, with three submeshes set when what's lit changes (a triangle goes with the bone moving two of its corners
-most): greyed (inside a control: what it doesn't hold, an alpha wash), under the mouse and selected (added light).
+most): greyed (inside a control: what it doesn't hold, an alpha wash), under the mouse and selected (added light;
+controls, and bones only inside a control).
 Controls aren't drawn, only the selected one's bone(s), faint, under its handles.
 Drawing: GL triangles in pixel space after the camera renders (`Hidden/Internal-Colored`, no depth test); no label
 by the mouse (the left panel shows the selection). The selection's handles are drawn there too, white with a dark

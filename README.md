@@ -14,8 +14,9 @@ your dragon as it always was, and nothing is sent to the server.
 - **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
   in place of the level you're in (the level is unloaded while you design: nothing of it runs or plays behind the
   studio); **Back to game** loads the level again, with its usual loading screen, and puts you back where you stood.
-- **Shape**: bones, controls and parts in one mode, the dragon holding still. Point at the dragon: the control (or
-  bone) that moves the skin under the mouse lights up, and a part under the mouse too; click to select it. The panel on the left then shows what it is, its values as sliders (length, thickness,
+- **Shape**: bones, controls and parts in one mode, the dragon holding still. Point at the dragon: the control that
+  moves the skin under the mouse lights up, and a part under the mouse too; click to select it. The bones that aren't
+  in a control are picked where they're drawn, with **Show bones** (under **Advanced**). The panel on the left then shows what it is, its values as sliders (length, thickness,
   size), its options and actions, and it gets handles, the same for everything: an **arrow at its end** for its
   length, a **ring** for its thickness, a **ball** for size, **four arrows** to move a part. A handle lights up when
   the mouse is near it; then drag it. The wheel on the selection does thickness or size. A line along the bottom says what the mouse and keys do with it.
