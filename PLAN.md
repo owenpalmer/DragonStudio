@@ -219,6 +219,43 @@ One plugin, three layers.
    players, the stables.
 6. More species, one at a time. Later: brush painting, hatching flow, expansion-pack species.
 
+## Roadmap (from the user, 2026-12-11)
+
+In progress (after the SodUi rebuild of the panels):
+- **Shape holds still**: no animation in Shape mode (editing a moving dragon was too hard); Texture and Animations
+  still animate.
+- **Pick by the skin again**: hovering the dragon lights the skin of the control (or bone) under the mouse; a click
+  selects it. Control kites aren't drawn; the selection's handles stay as they are.
+- **Editing a control's bones**: only that control's bones can be picked (no parts, no other controls), and
+  everything the control doesn't move is greyed out.
+- **Advanced section** (Shape panel, folded): Show bones (the bones that aren't controls) and the controls list.
+- **Camera**: right drag orbits, Shift + right drag (or middle) and W A S D pan; the left button is only for
+  selecting and handles.
+
+Next:
+1. **Controls you build bone by bone.** Today a control takes its bone's whole branch, so a control at the base of
+   the tail swallows one made on its last two bones (they nest, and a double-click is needed to reach the inner one).
+   Instead a control lists its bones: a driver bone, and the bones it acts on (usually its children). Two tail
+   controls can then sit side by side.
+   - **How each bone follows**, separately for the control's length, size and thickness, one of:
+     **on its own** (the bone does it in its own frame, as thickness does today), **scales** (the bone grows evenly
+     by the factor), **with the driver** (the bone moves as part of one rigid piece in the driver's frame). Examples:
+     a leg control's thickness thickens the thigh, knee and ankle each on their own, but scales the toes and the ball
+     of the foot (thicker legs, bigger feet). A head control's length and thickness act with the driver, so the head
+     stretches as one shape (today every head bone stretches on its own and the head looks wrong; size already works).
+   - **Making one**: an "Add new control" button turns the left panel into the control maker. Step 1: click the
+     driver bone, then Next. Step 2: click the bones it acts on; each joins the list. Three sections (Length, Size,
+     Thickness) list every bone with a selector for how it follows. At the top, in its own section, a **preview**:
+     sliders for the control's length, size and thickness to try it out on the dragon while choosing.
+2. **Parts stay on the skin.** When the skin under a part changes (a thinner tail), the part sits back on the new
+   surface. Today the tail's spikes float off a thinner tail.
+3. **Texture: Body and Parts tabs.** Body is today's page; Parts: click a part on the dragon, change its hue.
+4. **Decals**: parts for the texture. A marker dragged onto the dragon that places an image on the skin (scars,
+   paint, patterns, textures), with move, rotate and scale handles and its own hue. First, look at what SoD resource
+   packs and resource-pack plugins already do.
+5. **A backdrop**: the studio's own background, with the round stone platform from the game (the paved circle around
+   a post), the dragon standing in its middle. `client-mods/MapModels` has the game's map pieces as glTF to find it.
+
 ## Open questions
 
 - Editor UI: the game's own widgets (KAUI/NGUI copies, as the Mods tab does) vs Unity UI built in code.

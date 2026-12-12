@@ -14,15 +14,16 @@ your dragon as it always was, and nothing is sent to the server.
 - **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
   in place of the level you're in (the level is unloaded while you design: nothing of it runs or plays behind the
   studio); **Back to game** loads the level again, with its usual loading screen, and puts you back where you stood.
-- **Shape**: bones, controls and parts in one mode. Click one on the dragon to select it (hovering lights it up; the
-  skin itself does nothing). The panel on the left then shows what it is, its values as sliders (length, thickness,
+- **Shape**: bones, controls and parts in one mode, the dragon holding still. Point at the dragon: the control (or
+  bone) that moves the skin under the mouse lights up, and a part under the mouse too; click to select it. The panel on the left then shows what it is, its values as sliders (length, thickness,
   size), its options and actions, and it gets handles, the same for everything: an **arrow at its end** for its
   length, a **ring** for its thickness, a **ball** for size, **four arrows** to move a part. A handle lights up when
   the mouse is near it; then drag it. The wheel on the selection does thickness or size. A line along the bottom says what the mouse and keys do with it.
 - **Controls** (Left leg, Right leg, Tail, Head, eyes, ...) reshape a whole region at once: longer, thicker, or
   bigger (size within limits, ×0.5 to ×2).
-  Double-click one for its own bones (Esc backs out). Make a bone a control, switch controls on and off in the list on
-  the right, reset one or all. **Mirror left / right** (on by default, or M) does the same to the other side.
+  Double-click one for its own bones (Esc backs out): only they can be picked then, and the rest of the dragon greys
+  out. Make a bone a control, switch controls on and off in the list under **Advanced** on the right, reset one or
+  all. **Mirror left / right** (on by default, or M) does the same to the other side.
 - **Parts**: drag shapes from the library on the right onto the dragon (spikes cut from the Nadder's own mesh, so they
   look like its own, and the parts you make). Move them over the skin with their arrows, make them longer or shorter
   (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
@@ -90,10 +91,11 @@ in `BepInEx/config/DragonStudio/`.
    ![The Studio button on the journal's dragon page](docs/journal.jpg)
 
 3. Pick a mode in the top bar: **Shape**, **Texture** or **Animations**. The **?** (top right) explains the mouse and
-   keys; **Show bones** hides the skeleton.
+   keys. **Advanced** (folded, at the bottom of the right panel) has the controls list and **Show bones**, which draws
+   the bones that aren't controls.
 4. **Back to game** (top right): your Nadder wears the design.
 
-The camera: right drag (or left drag off a handle) orbits, middle drag pans, the wheel zooms, F focuses on the
+The camera: right drag orbits, Shift + right drag (or middle drag) and W A S D pan, the wheel zooms, F focuses on the
 selection (nothing selected: the whole dragon). It centres on the space between the panels, not the whole screen.
 
 ## Your files

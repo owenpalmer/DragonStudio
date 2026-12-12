@@ -202,15 +202,21 @@ internal static class DevScene
             if (Editor != null)
             {
                 Editor.Active = shape && !(Maker?.Fitting ?? false);
-                Editor.ShowBones = (Ui == null || Ui.ShowBones) && !making;
+                Editor.ShowBones = Ui != null && Ui.ShowBones;
+                Editor.Quiet = making;
                 Editor.MouseBlocked = uiHasMouse || making || (Parts?.OwnsLeftButton ?? false);
                 Editor.ObjectsBlocked = Parts?.HasMouse ?? false; // last frame's: parts are picked after the editor poses
                 Editor.KeysBlocked = typing || making;
-                Editor.HoldPose = (Parts?.Dragging ?? false) || (Maker?.Picking ?? false); // picking: wings out
             }
             Editor?.Tick(camera);
-            if (Parts != null) // the editor's handles (this frame's) win over parts
-                Parts.MouseBlocked = uiHasMouse || (Editor != null && Editor.Active && Editor.OwnsMouse);
+            if (Parts != null) // the editor's handles (this frame's) win over parts; inside a control, only its bones
+            {
+                bool inside = Editor != null && Editor.Active && Editor.IsInside;
+                Parts.MouseBlocked = uiHasMouse || (Editor != null && Editor.Active && Editor.OwnsMouse) || inside;
+                Parts.Greyed = inside ? Editor.Greyed : null;
+                if (inside && Parts.HasSelection)
+                    Parts.Deselect();
+            }
             Parts?.Tick(camera); // on the dragon as the editor posed it
             Maker?.Tick(camera, Parts);
             Painter?.Tick();
@@ -239,8 +245,8 @@ internal static class DevScene
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
             UpdateCamera(mouse: !uiHasMouse,
-                leftDragOrbits: (Editor == null || !Editor.Active || !Editor.OwnsLeftButton) && !(Parts?.OwnsLeftButton ?? false),
-                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false));
+                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false),
+                keys: keys && !making);
         }
         catch (Exception e)
         {
@@ -561,21 +567,30 @@ internal static class DevScene
         Fit(b.center, Mathf.Max(b.extents.magnitude, 0.5f) * 1.05f);
     }
 
-    /// <summary>Mouse orbit: right drag (and left drag that didn't start on a bone) turns, middle drag pans, the
-    /// wheel zooms. F frames the selection (or the dragon); Space / Backspace: next / previous animation.</summary>
-    private static void UpdateCamera(bool mouse, bool leftDragOrbits, bool wheelZooms)
+    /// <summary>Right drag orbits; Shift + right drag, a middle drag or W A S D pan; the wheel zooms. The left button is
+    /// the editors' alone (it used to orbit too, off the dragon: the user wanted it only for selecting and handles).</summary>
+    private static void UpdateCamera(bool mouse, bool wheelZooms, bool keys)
     {
         Vector3 at = Input.mousePosition, delta = at - lastMouse;
         lastMouse = at;
-        if (mouse && ((leftDragOrbits && Input.GetMouseButton(0)) || Input.GetMouseButton(1)))
+        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        bool right = mouse && Input.GetMouseButton(1);
+        if (right && !shift)
         {
             yaw += delta.x * 0.3f;
             pitch = Mathf.Clamp(pitch - delta.y * 0.3f, -15, 85);
         }
-        if (mouse && Input.GetMouseButton(2))
+        if (mouse && Input.GetMouseButton(2) || right && shift)
         {
             float speed = distance * 0.0016f;
             pivot -= (camera.transform.right * delta.x + camera.transform.up * delta.y) * speed;
+        }
+        if (keys) // across and up the view, about the dragon's width a second at the usual distance
+        {
+            float x = (Input.GetKey(KeyCode.D) ? 1 : 0) - (Input.GetKey(KeyCode.A) ? 1 : 0);
+            float y = (Input.GetKey(KeyCode.W) ? 1 : 0) - (Input.GetKey(KeyCode.S) ? 1 : 0);
+            if (x != 0 || y != 0)
+                pivot += (camera.transform.right * x + camera.transform.up * y) * (distance * 0.6f * Time.unscaledDeltaTime);
         }
         float wheel = Input.mouseScrollDelta.y;
         if (wheel != 0 && mouse && wheelZooms)
