@@ -726,6 +726,9 @@ internal sealed class BoneEditor : IDisposable
             highlightMesh.bindposes = shapedBind;
     }
 
+    /// <summary>The skin's bind poses as the design shapes them (the renderer's), for skinning a vertex by hand.</summary>
+    internal Matrix4x4[] SkinBind => skinMesh != null ? shapedBind : null;
+
     /// <summary>Where the design's shaping (a bone's length and thickness) puts a point of the skin given in the bone's
     /// own space at rest; unchanged on a bone that isn't shaped.</summary>
     public Vector3 Shaped(Transform bone, Vector3 point)

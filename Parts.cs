@@ -73,6 +73,11 @@ internal sealed class Parts
         /// moved it there (<see cref="Blend"/>), not only the bone it's on. Moved, it's on its bone like any part.</summary>
         public bool InPlace;
         public (Transform Bone, float Weight, Vector3 Pos, Quaternion Rot)[] Blend;
+        /// <summary>Where it sits on the skin (<see cref="Anchor"/>): placed from the skin as drawn every frame, so it
+        /// stays on it when the design reshapes it. Null until it's on the dragon (or with no skin to stick to).</summary>
+        public Anchor On;
+        public Vector3 WroteAt;     // its place and turn on its bone as last put on the skin: something else changed
+        public Quaternion WroteTurn; // them (a drop, an arrow, its angle switched) when they differ
         /// <summary>Mirrored: it has a twin on the other side (or gets one when it's moved off the middle line), and
         /// moving, sizing and removing one does the same to the other. Off: edited on its own (a twin it has stays,
         /// edited apart). On for parts dragged in from the shapes, off for the dragon's own spikes.</summary>
@@ -105,6 +110,34 @@ internal sealed class Parts
     private readonly int layer;
     private readonly Shader shader;
     private readonly Transform loose; // where a part being dragged off the dragon hangs
+
+    /// <summary>A part's place on the skin: a triangle of the body (its three vertices, which stay when the spikes are
+    /// taken out) and the point in it (barycentric), the part's offset (in its bone's size) and turn in that spot's
+    /// frame. The point is skinned as the renderer does it (posed, and shaped by the design's bind poses), so a part
+    /// stays on the skin when it changes: a thinner tail, a longer leg, a control's size. The frame is the turn of the
+    /// bones moving that spot (by its weights), not the triangle's: reshaping squashes triangles (a thinner tail tip
+    /// turned its spikes every which way), it doesn't turn bones.</summary>
+    private sealed class Anchor
+    {
+        public int A, B, C;
+        public float U, V;
+        public Vector3 Offset;
+        public Quaternion Turn;
+    }
+
+    // The body's skin, to keep parts on it: its vertices, its bones and its bind poses as loaded (the bone editor's
+    // shaped ones when there's one); each bone's matrix (bone × bind pose) made once per pass, and every vertex skinned
+    // once per pass when a part needs anchoring.
+    private readonly int bodyIndex = -1; // in skins
+    private readonly Vector3[] bodyVertices;
+    private readonly Transform[] bodyBones;
+    private readonly Matrix4x4[] bodyBind;
+    private Matrix4x4[] boneMatrix = new Matrix4x4[0];
+    private Quaternion[] boneTurn = new Quaternion[0];
+    private int[] bonePass = new int[0];
+    private Vector3[] skinnedAll = new Vector3[0];
+    private int pass = 1, skinnedPass;
+    private bool anchorsToSave; // the file had parts without their place on the skin: written once they're anchored
     private readonly PartGizmo gizmo; // the selected part's arrows
 
     private Part hover, drag, selected;
@@ -300,6 +333,17 @@ internal sealed class Parts
         triangles = skins.Select(s => s.sharedMesh.triangles).ToArray();
         bodyTriangles = skins.Select((s, i) => MainPiece(s.sharedMesh, triangles[i])).ToArray();
         weights = skins.Select(s => s.sharedMesh.boneWeights).ToArray();
+        bodyIndex = Array.IndexOf(skins, skins.OrderByDescending(s => s.sharedMesh.vertexCount).First());
+        Mesh bodyMesh = skins[bodyIndex].sharedMesh;
+        if (bodyMesh.isReadable && weights[bodyIndex].Length == bodyMesh.vertexCount)
+        {
+            bodyVertices = bodyMesh.vertices;
+            bodyBones = skins[bodyIndex].bones;
+            bodyBind = bodyMesh.bindposes;
+            boneMatrix = new Matrix4x4[bodyBones.Length];
+            boneTurn = new Quaternion[bodyBones.Length];
+            bonePass = new int[bodyBones.Length];
+        }
         foreach (SkinnedMeshRenderer s in skins)
             foreach (Transform b in s.bones)
                 if (b != null && !boneNamed.ContainsKey(b.name))
@@ -447,14 +491,25 @@ internal sealed class Parts
         return a + "; " + b;
     }
 
-    /// <summary>Every bone part's skeleton turned as its originals are this frame (after the design's pose).</summary>
+    /// <summary>After the design's pose: every part put back on the skin where it sits (or, with no skin to stick to,
+    /// a spike in place on its bones' blend), and every bone part's skeleton turned as its originals are.</summary>
     public void Animate()
     {
+        pass++;
         foreach (Part p in parts)
         {
             p.Rig?.Animate();
-            if (p.InPlace && p != drag)
+            if (Moving(p))
+                continue;
+            if (!Settle(p) && p.InPlace)
                 FollowBlend(p);
+        }
+        // A file from before parts kept their place on the skin: written with it right away, while it still matches the
+        // design (reshaped later, a part moved off its spike's place would load where the old shape had it).
+        if (anchorsToSave && drag == null)
+        {
+            anchorsToSave = false;
+            Save();
         }
         if (drag != null && dragIsNew)
             drag.Rig?.Animate();
@@ -1426,6 +1481,183 @@ internal sealed class Parts
         p.T.SetPositionAndRotation(at, new Quaternion(turn.x, turn.y, turn.z, turn.w));
     }
 
+    // ------------------------------------------------------------------ staying on the skin
+
+    private bool CanStick => bodyVertices != null && skins[bodyIndex] != null;
+
+    /// <summary>Carried by the mouse or an arrow (or that one's twin): placed by the drag, anchored once it's let go.</summary>
+    private bool Moving(Part p) => drag != null && (p == drag || p == drag.Twin);
+
+    /// <summary>On the skin where its anchor says; anchored again first if something else moved it since it was last
+    /// put there (a drop, an arrow, its angle switched, a load): where it is then is where it goes on the skin.</summary>
+    private bool Settle(Part p)
+    {
+        if (!CanStick || p.T.parent == null || p.T.parent == loose || !p.Go.activeSelf)
+            return false;
+        if (p.On == null || p.T.localPosition != p.WroteAt || p.T.localRotation != p.WroteTurn)
+        {
+            if (p.On == null && p.InPlace && p.Blend != null)
+                FollowBlend(p); // placed when loaded, in whatever pose the bones had then: where the skin has it now
+            if (!AnchorHere(p))
+                return false;
+        }
+        return Stick(p);
+    }
+
+    private bool Stick(Part p)
+    {
+        if (!TriangleNow(p.On, out Vector3 point, out Quaternion frame))
+            return false;
+        float size = p.T.parent.lossyScale.x;
+        p.T.SetPositionAndRotation(point + frame * (p.On.Offset * size), frame * p.On.Turn);
+        p.WroteAt = p.T.localPosition;
+        p.WroteTurn = p.T.localRotation;
+        return true;
+    }
+
+    /// <summary>Anchors the part where it is now: the nearest point of the body's main piece to its origin, and its
+    /// place and turn in that spot's frame.</summary>
+    private bool AnchorHere(Part p)
+    {
+        Vector3[] at = SkinnedAll();
+        int[] tri = bodyTriangles[bodyIndex];
+        Vector3 origin = p.T.position;
+        float best = float.MaxValue;
+        Anchor a = null;
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+        {
+            Vector3 q = ClosestOnTriangle(origin, at[tri[i]], at[tri[i + 1]], at[tri[i + 2]], out float u, out float v);
+            float d = (q - origin).sqrMagnitude;
+            if (d >= best)
+                continue;
+            best = d;
+            a ??= new Anchor();
+            (a.A, a.B, a.C, a.U, a.V) = (tri[i], tri[i + 1], tri[i + 2], u, v);
+        }
+        if (a == null || !TriangleNow(a, out Vector3 point, out Quaternion frame))
+            return false;
+        Quaternion back = Quaternion.Inverse(frame);
+        a.Offset = back * (origin - point) / Mathf.Max(1e-6f, p.T.parent.lossyScale.x);
+        a.Turn = back * p.T.rotation;
+        p.On = a;
+        return true;
+    }
+
+    /// <summary>The anchor's point on the skin as drawn now, and its frame: the turn of the bones that move that spot,
+    /// blended by its weights (the three vertices' by where the point is between them).</summary>
+    private bool TriangleNow(Anchor a, out Vector3 point, out Quaternion frame)
+    {
+        point = default;
+        frame = Quaternion.identity;
+        if (a == null)
+            return false;
+        float w0 = 1 - a.U - a.V;
+        point = Skinned(a.A) * w0 + Skinned(a.B) * a.U + Skinned(a.C) * a.V;
+        Vector4 sum = Vector4.zero;
+        Quaternion first = default;
+        bool any = false;
+        void Add(int bone, float weight)
+        {
+            if (weight <= 0 || bodyBones[bone] == null)
+                return;
+            BoneMatrix(bone);
+            Quaternion q = boneTurn[bone];
+            if (!any)
+                (first, any) = (q, true);
+            else if (Quaternion.Dot(first, q) < 0)
+                q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+            sum += weight * new Vector4(q.x, q.y, q.z, q.w);
+        }
+        void AddVertex(int i, float share)
+        {
+            BoneWeight w = weights[bodyIndex][i];
+            Add(w.boneIndex0, w.weight0 * share);
+            Add(w.boneIndex1, w.weight1 * share);
+            Add(w.boneIndex2, w.weight2 * share);
+            Add(w.boneIndex3, w.weight3 * share);
+        }
+        AddVertex(a.A, w0);
+        AddVertex(a.B, a.U);
+        AddVertex(a.C, a.V);
+        if (!any || sum.sqrMagnitude < 1e-12f)
+            return false;
+        sum.Normalize();
+        frame = new Quaternion(sum.x, sum.y, sum.z, sum.w);
+        return true;
+    }
+
+    /// <summary>A vertex of the body where the renderer draws it: its bones' matrices times their bind poses (the
+    /// design's shaping is in those), by its weights.</summary>
+    private Vector3 Skinned(int i)
+    {
+        BoneWeight w = weights[bodyIndex][i];
+        Vector3 v = bodyVertices[i];
+        Vector3 r = BoneMatrix(w.boneIndex0).MultiplyPoint3x4(v) * w.weight0;
+        if (w.weight1 > 0)
+            r += BoneMatrix(w.boneIndex1).MultiplyPoint3x4(v) * w.weight1;
+        if (w.weight2 > 0)
+            r += BoneMatrix(w.boneIndex2).MultiplyPoint3x4(v) * w.weight2;
+        if (w.weight3 > 0)
+            r += BoneMatrix(w.boneIndex3).MultiplyPoint3x4(v) * w.weight3;
+        return r;
+    }
+
+    private Matrix4x4 BoneMatrix(int b)
+    {
+        if (bonePass[b] != pass)
+        {
+            Matrix4x4[] bind = shaper?.SkinBind is { } shaped && shaped.Length == bodyBones.Length ? shaped : bodyBind;
+            boneMatrix[b] = bodyBones[b] != null ? bodyBones[b].localToWorldMatrix * bind[b] : Matrix4x4.identity;
+            boneTurn[b] = bodyBones[b] != null ? bodyBones[b].rotation : Quaternion.identity;
+            bonePass[b] = pass;
+        }
+        return boneMatrix[b];
+    }
+
+    /// <summary>Every vertex of the body skinned, once per pass (for anchoring: finding the nearest triangle).</summary>
+    private Vector3[] SkinnedAll()
+    {
+        if (skinnedPass == pass && skinnedAll.Length == bodyVertices.Length)
+            return skinnedAll;
+        if (skinnedAll.Length != bodyVertices.Length)
+            skinnedAll = new Vector3[bodyVertices.Length];
+        for (int i = 0; i < skinnedAll.Length; i++)
+            skinnedAll[i] = Skinned(i);
+        skinnedPass = pass;
+        return skinnedAll;
+    }
+
+    /// <summary>The point of a triangle nearest to p (Ericson, Real-Time Collision Detection 5.1.5), and where it is in
+    /// the triangle: a + u (b - a) + v (c - a).</summary>
+    private static Vector3 ClosestOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c, out float u, out float v)
+    {
+        Vector3 ab = b - a, ac = c - a, ap = p - a;
+        float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+        if (d1 <= 0 && d2 <= 0) { u = v = 0; return a; }
+        Vector3 bp = p - b;
+        float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+        if (d3 >= 0 && d4 <= d3) { u = 1; v = 0; return b; }
+        float vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) { u = d1 / (d1 - d3); v = 0; return a + u * ab; }
+        Vector3 cp = p - c;
+        float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+        if (d6 >= 0 && d5 <= d6) { u = 0; v = 1; return c; }
+        float vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) { u = 0; v = d2 / (d2 - d6); return a + v * ac; }
+        float va = d3 * d6 - d5 * d4;
+        if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
+        {
+            float w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+            u = 1 - w;
+            v = w;
+            return b + w * (c - b);
+        }
+        float denom = 1 / (va + vb + vc);
+        u = vb * denom;
+        v = vc * denom;
+        return a + ab * u + ac * v;
+    }
+
     // ------------------------------------------------------------------ the spike, from the dragon's own mesh
 
     /// <summary>The biggest tail spike, cut out of the skin's mesh: the skin's spikes are pieces of their own in it (the
@@ -1711,6 +1943,9 @@ internal sealed class Parts
             bool first = true;
             List<Part> saved = parts.Where(p => p.T.parent != null && p.T.parent != loose).ToList();
             foreach (Part p in saved)
+                if (!Moving(p))
+                    Settle(p); // an edit not anchored yet (it's made between frames)
+            foreach (Part p in saved)
             {
                 Transform t = p.T;
                 sb.Append(first ? "\n" : ",\n").Append("    { \"shape\": \"").Append(p.Shape).Append("\", \"bone\": \"").Append(t.parent.name)
@@ -1729,6 +1964,9 @@ internal sealed class Parts
                     sb.Append(", \"inPlace\": true");
                 if (p.Mirroring != (p.Kind.Island == null))
                     sb.Append(", \"mirroring\": ").Append(p.Mirroring ? "true" : "false"); // where the skin had it: placed from the skin again when loaded
+                if (p.On is { } a) // where it sits on the skin: triangle, point in it, offset, turn (in the triangle's frame)
+                    sb.Append(", \"onSkin\": ").Append("[" + string.Join(", ", new[] { a.A, a.B, a.C }.Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray()) + ", " +
+                                                      string.Join(", ", new[] { a.U, a.V, a.Offset.x, a.Offset.y, a.Offset.z, a.Turn.x, a.Turn.y, a.Turn.z, a.Turn.w }.Select(N).ToArray()) + "]");
                 int twin = p.Twin != null ? saved.IndexOf(p.Twin) : -1;
                 if (twin >= 0)
                     sb.Append(", \"twin\": ").Append(twin); // its index in this list
@@ -1802,6 +2040,22 @@ internal sealed class Parts
                 // Still where the skin had it (saved so, or saved before there was a flag, unmoved): it follows its bones again.
                 if (p.Kind.Island is { } island && (Regex.IsMatch(o, "\"inPlace\"\\s*:\\s*true") || Unmoved(p, island)))
                     PutInPlace(p, island);
+                // Where it sits on the skin, whatever shape the design gives it now (a file from before: anchored where
+                // it's placed, on the first frame).
+                float[] onSkin = Floats(o, "onSkin");
+                if (onSkin.Length == 12 && bodyVertices != null && onSkin.Take(3).All(i => i >= 0 && i < bodyVertices.Length))
+                {
+                    p.On = new Anchor
+                    {
+                        A = (int)onSkin[0], B = (int)onSkin[1], C = (int)onSkin[2], U = onSkin[3], V = onSkin[4],
+                        Offset = new Vector3(onSkin[5], onSkin[6], onSkin[7]),
+                        Turn = new Quaternion(onSkin[8], onSkin[9], onSkin[10], onSkin[11]).normalized,
+                    };
+                    p.WroteAt = t.localPosition;
+                    p.WroteTurn = t.localRotation;
+                }
+                else if (bodyVertices != null)
+                    anchorsToSave = true;
                 parts.Add(p);
                 inFile[inFile.Count - 1] = p;
             }

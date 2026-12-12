@@ -331,6 +331,18 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   Moving, sizing and removing one does the same to its twin; with mirroring off they're
   edited apart, still paired (removing one then leaves the other on its own), and nothing snaps to the middle. A twin's rotation is the reflection's
   (forward and up reflected): fine for a spike; a shape with a handedness will need its mesh flipped too.
+- **On the skin** (`Part.On`, an `Anchor`): every part is pinned to a spot on the body's skin: a triangle's three
+  vertices (they stay when the tail's spikes are taken out), the point in it (barycentric), and the part's offset (in
+  its bone's scale) and turn in that spot's frame. Every frame, after the bone editor has posed the dragon, the three
+  vertices are skinned as the renderer does it (the bones now × the design's bind poses, `BoneEditor.SkinBind`; four
+  weights each) and the part is put back there, so it stays on the skin whatever changes it: a thinner tail, a longer
+  leg, a control's size, the animation. Before, a part sat at a fixed place on its bone, and the tail's own spikes
+  took their place from the shaped skin once, when loaded: thinning the tail left them all in the air. The frame is
+  the turn of the bones moving that spot (their rotations blended by the weights there), not the triangle's: a
+  reshape squashes triangles without turning bones (on the triangle's frame, a thinner tail turned its tip spikes
+  every which way). A part moved by anything else (a drop, an arrow, its angle switched, a load) is anchored again
+  where it then is (`AnchorHere`: the nearest point of the body's main piece to its origin); a carried part and its
+  twin are left to the drag. 74 parts cost 0.4 ms a frame.
 - **Size**: a new part is its shape's own size (a spike: as tall as the one it was cut from). The skin renderer's
   bounds are no use for sizing (twice the dragon).
 - **Picking**: the skinned meshes are baked and ray-tested each frame only while a part is carried (a couple of ms);
@@ -340,7 +352,9 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   relative to the bone (`length` only when it isn't 1, `mirroring` when it isn't the default, `mirrored`,
   `keepsAngle`, `otherSide` and `inPlace` only when true: a file from before there was a choice loads its parts
   pointing along the skin, as they were placed); `twin` is the other's index in the list (written after every
-  change).
+  change). `"onSkin": [A, B, C, u, v, offset x y z, turn x y z w]` is the part's anchor, used as is when loaded (the
+  bone-relative place is then only a fallback); a file without anchors is written once with them right after loading,
+  while it still matches the design (reshaped later, a moved part would come back where the old shape had it).
 - **Gotcha**: `SkinnedMeshRenderer.BakeMesh(mesh, useScale: true)` gives the renderer's own space unscaled; its
   `localToWorldMatrix` (with the 4.65 scale the Nadder's skin has) takes that to the world. Without `useScale` the
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
@@ -367,8 +381,9 @@ like added ones (and saved with them).
   (`Island.Blend`: each bone's share of its vertices' weights, and where the spike is in that bone's space at rest,
   through the bind pose; `FollowBlend` averages the places and the turns every frame): 0.006 off on average, 0.032
   at worst (the skin also bends a spike a little; a part stays rigid). The design's stretch of a bone
-  (`BoneEditor.Shaped`) is included. Moved (dragged, its angle switched), it's on the bone it's dropped on like
-  any part; sized or lengthened, it stays in place.
+  (`BoneEditor.Shaped`) is included. That places it when it has no anchor yet (then it's anchored on the skin like
+  any part, Parts: On the skin) and wherever the anchor can't be used. Moved (dragged, its angle switched), it's on
+  the bone it's dropped on like any part; sized or lengthened, it stays in place.
 - **Twins**: a spike's side is where its middle is (the bases are all near the tail's middle line: a tail is thin,
   the spikes fan out round it); a left and a right one whose bases and tips are each other's mirror images (each
   other's nearest, within half a spike) are twins and each other's `Mirror` shape. The Nadder's tail has 5 pairs;

@@ -33,7 +33,8 @@ your dragon as it always was, and nothing is sent to the server.
   look like its own, and the parts you make). Move them over the skin with their arrows, make them longer or shorter
   (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
   the spikes already there. **Mirror left / right** gives the selected one a twin on the other side, edited with it: on
-  for parts you drag in, off for the dragon's own spikes. Parts follow the animation.
+  for parts you drag in, off for the dragon's own spikes. Parts follow the animation and stay on the skin when you
+  reshape the dragon (a thinner tail takes its spikes in with it).
 - **The dragon's own tail spikes are parts too**: click one to select it, then move it, size it, lengthen it or
   delete it like a spike you added. Left and right spikes that match are twins.
 - **Make your own parts**: **New part** in the shape library, point at the dragon (what the bone under the mouse moves

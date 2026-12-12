@@ -237,6 +237,8 @@ Done since (2026-12-11):
    control's bones share one way per value (three dropdowns), and different ways for different bones come from
    controls inside it: the foot as its own control (thickness: scales), picked as part of the leg. The maker panel is
    just name, sliders (trying it out, put back on Done), dropdowns, Cancel / Done. DEVELOPMENT.md has the model.
+2. **Parts stay on the skin**: each part is pinned to a spot on the skin and put back there every frame, as the skin
+   is drawn (reshaped, posed); a thinner tail takes its spikes in with it. DEVELOPMENT.md, Parts: On the skin.
 
 Next:
 1. ~~**Controls you build bone by bone.**~~ Today a control takes its bone's whole branch, so a control at the base of
@@ -253,7 +255,7 @@ Next:
      driver bone, then Next. Step 2: click the bones it acts on; each joins the list. Three sections (Length, Size,
      Thickness) list every bone with a selector for how it follows. At the top, in its own section, a **preview**:
      sliders for the control's length, size and thickness to try it out on the dragon while choosing.
-2. **Parts stay on the skin.** When the skin under a part changes (a thinner tail), the part sits back on the new
+2. ~~**Parts stay on the skin.**~~ When the skin under a part changes (a thinner tail), the part sits back on the new
    surface. Today the tail's spikes float off a thinner tail.
 3. **Texture: Body and Parts tabs.** Body is today's page; Parts: click a part on the dragon, change its hue.
 4. **Decals**: parts for the texture. A marker dragged onto the dragon that places an image on the skin (scars,
