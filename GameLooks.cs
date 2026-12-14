@@ -8,9 +8,9 @@ using Object = UnityEngine.Object;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// The studio's design on the player's own Broad Wing Deadly Nadders in the game: wherever the game shows one (the
-/// dragon beside you, the customization screen's preview), its shape (bone lengths and radii, control sizes), its
-/// paint (colours and maps) and its parts, from the same per-species files the studio saves. Each such dragon gets a
+/// The studio's designs on the player's own dragons in the game: wherever the game shows one whose model has a design
+/// (the dragon beside you, the customization screen's preview), its shape (bone lengths and radii, control sizes), its
+/// paint (colours and maps) and its parts, from the same per-model files the studio saves. Each such dragon gets a
 /// <see cref="GameLook"/>: the studio's own <see cref="BoneEditor"/>, <see cref="Painter"/> and <see cref="Parts"/>,
 /// built on the game's pet and only applying (no mouse, nothing drawn). Other players' dragons and the studio's own
 /// are left alone.
@@ -32,7 +32,7 @@ internal static class GameLooks
     private const string Key = "DragonStudio.GameLooks";
     private const float ScanSeconds = 0.5f;
     private static readonly Dictionary<SanctuaryPet, GameLook> looks = new();
-    private static readonly HashSet<SanctuaryPet> skipped = new(); // not ours, or not a Broad Wing Nadder
+    private static readonly HashSet<SanctuaryPet> skipped = new(); // not ours, or its model has no design
     private static readonly AccessTools.FieldRef<SanctuaryPet, bool> loadDone = AccessTools.FieldRefAccess<SanctuaryPet, bool>("mPetLoadDone");
     private static float nextScan;
     private static int refreshFrame = -1; // looks taken off this frame: their parts are only gone at its end
@@ -126,7 +126,7 @@ internal static class GameLooks
         return look;
     }
 
-    /// <summary>Whether this pet gets the design: one of the player's own Broad Wing Nadders, not the studio's, loaded.
+    /// <summary>Whether this pet gets a design: one of the player's own dragons whose model has one, not the studio's, loaded.
     /// <paramref name="decided"/>: the answer won't change (false while it's still loading).</summary>
     private static bool Wants(SanctuaryPet pet, out bool decided)
     {
@@ -135,11 +135,18 @@ internal static class GameLooks
         if (data == null || UserInfo.pInstance == null)
             return false;
         decided = true;
-        if (pet.gameObject.scene.name == DevScene.SceneName || data.pNoSave || !GameSession.IsStudioDragon(data) ||
+        if (pet.gameObject.scene.name == DevScene.SceneName || data.pNoSave || DragonModel.Of(data) is not { } model || !HasDesign(model) ||
             !string.Equals(data.UserID.ToString(), UserInfo.pInstance.UserID, StringComparison.OrdinalIgnoreCase))
             return false;
         decided = false;
         return loadDone(pet) && pet.GetComponentsInChildren<SkinnedMeshRenderer>().Any(s => s.sharedMesh != null);
+    }
+
+    /// <summary>The studio saved something for this model: its shape, paint or parts.</summary>
+    private static bool HasDesign(DragonModel model)
+    {
+        string dir = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio");
+        return new[] { ".json", ".paint.json", ".parts.json" }.Any(e => System.IO.File.Exists(System.IO.Path.Combine(dir, model.Key + e)));
     }
 
     private static void Drop(IDisposable look)
@@ -205,9 +212,10 @@ internal sealed class GameLook : IDisposable
         if (!string.IsNullOrEmpty(pet.pData.Geometry) && pet.pData.Geometry.Split('/').Length == 3 &&
             RsResourceManager.LoadAssetFromBundle(pet.pData.Geometry, typeof(GameObject)) is GameObject go)
             prefab = go.transform;
-        shape = new BoneEditor(pet, prefab, DevScene.Species) { Active = false };
-        Paint = new Painter(pet, DevScene.Species);
-        parts = new Parts(pet, DevScene.Species, prefab, shape);
+        string key = DragonModel.Of(pet.pData)?.Key ?? DevScene.Species;
+        shape = new BoneEditor(pet, prefab, key) { Active = false };
+        Paint = new Painter(pet, key);
+        parts = new Parts(pet, key, prefab, shape);
         root = pet.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Main_Root");
         Plugin.Log.LogInfo($"game look: on {pet.pData.Name} ({pet.name}, pet {pet.pData.RaisedPetID})");
     }

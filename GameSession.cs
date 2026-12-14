@@ -11,7 +11,8 @@ namespace SoDMods.DragonStudio;
 /// <summary>
 /// The studio from inside the game. The dragon customization screen (the journal's dragon page,
 /// <see cref="UiDragonCustomization"/>) gets a <b>Studio</b> button, a copy of its own Stats button, beside it, for a
-/// Broad Wing (adult) Deadly Nadder, the one dragon the studio knows. It opens the studio in place of the level: the
+/// dragon whose stage has a model of its own (<see cref="DragonModel.Of"/>: Baby, Broad Wing, Titan Wing). It opens the
+/// studio on that dragon's model in place of the level: the
 /// same scene the dev boot opens (<see cref="DevScene"/>), with a <b>Back to game</b> button that closes it again.
 /// <para>
 /// The level goes while the studio is open (the user's call: nothing of it should run behind the studio): its scene is
@@ -58,7 +59,7 @@ internal static class GameSession
         }
     }
 
-    /// <summary>Left of Stats; shown for a Broad Wing Nadder while Stats is (and Make Active, which stands there for a
+    /// <summary>Left of Stats; shown for a dragon the studio opens while Stats is (and Make Active, which stands there for a
     /// dragon that isn't the active one, isn't).</summary>
     private static void UpdateButton(UiDragonCustomization window)
     {
@@ -95,10 +96,9 @@ internal static class GameSession
             Open(__instance.pPetData);
     }
 
-    /// <summary>The dragons the studio can open: the Broad Wing (adult) Deadly Nadder.</summary>
-    public static bool IsStudioDragon(RaisedPetData dragon) =>
-        dragon != null && dragon.pStage == DevScene.Stage &&
-        SanctuaryData.FindSanctuaryPetTypeInfo(DevScene.Species) is { } type && dragon.PetTypeID == type._TypeID;
+    /// <summary>The dragons the studio can open: those whose stage has a model of its own (not a Short Wing, which
+    /// shows the Broad Wing's smaller).</summary>
+    public static bool IsStudioDragon(RaisedPetData dragon) => DragonModel.Of(dragon) != null;
 
     /// <summary>Takes the buttons of an earlier build away (a hot reload: their clicks would run its code).</summary>
     public static void RemoveButtons()

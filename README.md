@@ -4,14 +4,21 @@ A dragon designer inside School of Dragons (SoDOff), as a BepInEx mod. Open the 
 journal and reshape your dragon, add spikes to it, recolour it, give it your own textures and watch its animations.
 Back in the game, your dragon wears the design: beside you, in the journal and while you ride it.
 
-**For now: the Broad Wing (adult) Deadly Nadder only.** The design is **only on your computer**: other players see
-your dragon as it always was, and nothing is sent to the server.
+**Made on the Broad Wing (adult) Deadly Nadder**: the studio opens every dragon model the game has (each species'
+Baby, Broad Wing and Titan Wing), but its tools are only tried on the Nadder so far. The design is **only on your
+computer**: other players see your dragon as it always was, and nothing is sent to the server.
 
 ## Features
 
-- **A Studio button** on the journal's dragon page (next to Stats) for a Broad Wing Deadly Nadder. It opens the studio
+- **A Studio button** on the journal's dragon page (next to Stats) for a Baby, Broad Wing or Titan Wing dragon (a
+  Short Wing shows its Broad Wing's model, smaller: not yet). It opens the studio on that dragon's model
   in place of the level you're in (the level is unloaded while you design: nothing of it runs or plays behind the
   studio); **Back to game** loads the level again, with its usual loading screen, and puts you back where you stood.
+- **Dragons** (top bar): every dragon model in the game, found the way the store finds dragons: class tabs (**All
+  Dragons** lists the ones you opened lately first), a card with each species' portrait (drawn once, in the pose the
+  game photographs it in, then kept), and on the right the picked one in 3D (drag to turn it), its **Baby**, **Broad
+  Wing** and **Titan Wing** (the ones it has a model of its own for) and **Choose**, which opens that model in the
+  studio. Esc or the red X closes it. The studio opens on the model you had last.
 - **Shape**: bones, controls and parts in one mode, the dragon holding still. Point at the dragon: the control that
   moves the skin under the mouse lights up, and a part under the mouse too; click to select it. The bones that aren't
   in a control are picked where they're drawn, with **Show bones** (under **Advanced**). The panel on the left then shows what it is, its values as sliders (length, thickness,
@@ -36,7 +43,8 @@ your dragon as it always was, and nothing is sent to the server.
   for parts you drag in, off for the dragon's own spikes. Parts follow the animation and stay on the skin when you
   reshape the dragon (a thinner tail takes its spikes in with it).
 - **The dragon's own tail spikes are parts too**: click one to select it, then move it, size it, lengthen it or
-  delete it like a spike you added. Left and right spikes that match are twins.
+  delete it like a spike you added. Left and right spikes that match are twins. Only spikes: other loose pieces of
+  the tail's skin (the Monstrous Nightmare's fin, which three bones bend) stay in the skin.
 - **Make your own parts**: **New part** in the shape library, point at the dragon (what the bone under the mouse moves
   lights up: the upper arm lights the whole wing), click, and the part stands on a ball, playing the dragon's
   animations. Name it, choose how much body comes with it and how deep it sits, **Save part**. It's a new shape
@@ -54,10 +62,10 @@ your dragon as it always was, and nothing is sent to the server.
 - **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
 
 - **Help**: the **?** button in the top bar lists every mouse move and key.
-- **In the game**: your Broad Wing Deadly Nadders wear the design wherever the game shows them: beside you, in the
+- **In the game**: your dragons of a model you designed wear the design wherever the game shows them: beside you, in the
   journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
   ground).
-- Saved automatically, per species, as you go.
+- Saved automatically, per model (a Baby Nadder's design is apart from the Broad Wing's), as you go.
 - Built from the game's own widgets, so it looks like part of the game.
 - Works with [ModSettings](https://github.com/owenpalmer/ModSettings) if you have it: Dragon Studio can be switched off
   and on from its Mods tab without restarting. Not required.
@@ -83,13 +91,15 @@ in `BepInEx/config/DragonStudio/`.
 
 ## Use
 
-1. Have a Broad Wing (adult) Deadly Nadder as your active dragon. Open the **journal**, go to **Dragons** and pick it.
+1. Have a Baby, Broad Wing or Titan Wing dragon as your active dragon. Open the **journal**, go to **Dragons** and
+   pick it.
 2. Click **Studio** (left of Stats). The studio opens with your dragon.
 
 3. Pick a mode in the top bar: **Shape**, **Texture** or **Animations**. The **?** (top right) explains the mouse and
    keys. **Advanced** (folded, at the bottom of the right panel) has the controls list and **Show bones**, which draws
    the bones that aren't controls.
-4. **Back to game** (top right): your Nadder wears the design.
+4. **Dragons** (top bar) opens another model in the studio, to try a design on it.
+5. **Back to game** (top right): your dragon wears the design.
 
 The camera: right drag orbits, Shift + right drag (or middle drag) and W A S D pan, the wheel zooms, F focuses on the
 selection (nothing selected: the whole dragon). It centres on the space between the panels, not the whole screen.
@@ -99,7 +109,10 @@ selection (nothing selected: the whole dragon). It centres on the space between 
 Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
 
 - `DeadlyNadder.json` (shape), `DeadlyNadder.parts.json` (parts), `DeadlyNadder.paint.json` (colours and images),
-  `DeadlyNadder.part-shapes.json` (the parts you made), `controls/DeadlyNadder.json` (your own controls).
+  `DeadlyNadder.part-shapes.json` (the parts you made), `controls/DeadlyNadder.json` (your own controls). That's the
+  Broad Wing's; a Baby's or Titan Wing's files are named `DeadlyNadder-Baby.json`, `DeadlyNadder-Titan.json`, ...
+- `recent.txt`: the models you opened, the latest first. `portraits/`: the browser's pictures (delete them to have
+  them drawn again).
 - `Textures/`: your images, and copies of the dragon's original Detail, Mask and Normal maps to paint over.
 
 Copy the folder to keep a backup or to move your design to another computer. Delete the files to start over.
@@ -108,8 +121,9 @@ Copy the folder to keep a backup or to move your design to another computer. Del
 
 - **Only you see it.** Other players see your dragon as the game made it, and the design isn't saved to your account
   or the server. That's on purpose for now: it can't make dragons look different (or bigger) to anyone else.
-- Only the Broad Wing (adult) Deadly Nadder; other species and stages are left alone. More species are planned.
-- One design per species: all your Broad Wing Nadders wear the same one.
+- The tools are made and tried on the Broad Wing Deadly Nadder; on other rigs some may not work yet. Short Wing
+  (and child) dragons are left alone.
+- One design per model: all your Broad Wing Nadders wear the same one.
 - A part you made can't be deleted from the studio yet: save another with the same name to replace it, or remove it
   from `DeadlyNadder.part-shapes.json`.
 - PC only (BepInEx doesn't run on the Android client).

@@ -69,6 +69,9 @@ internal sealed class StudioUi
 
     /// <summary>The sidebar's layer over the game (unused by the game): the game's UI camera draws only this then.</summary>
     public const int Layer = 20;
+
+    /// <summary>The layer the studio's UI is on (<see cref="Layer"/> over the game; the UI camera's own in the dev boot).</summary>
+    public int UiLayer => layer;
     private bool pressStartedHere;
 
     public StudioMode Mode { get; private set; } = StudioMode.Shape;
@@ -247,8 +250,8 @@ internal sealed class StudioUi
         }),
         ("Saving", new[]
         {
-            ("Automatic", "Per species, as you go"),
-            ("Back to game", "Broad Wing Nadders wear it"),
+            ("Automatic", "Per dragon model, as you go"),
+            ("Back to game", "Your dragons of that model wear it"),
             ("", "Only you see it: not online"),
         }),
     };
@@ -342,10 +345,11 @@ internal sealed class StudioUi
         Ui.Show(BarName, Ui.Bar(height: BarHeight,
                 left: Ui.Stack(
                     Ui.Label("Dragon Studio", 26, Color.white),
-                    Ui.Label(DevScene.SpeciesTitle, 15, Faint)).Gap(5),
+                    Ui.Label(DevScene.Model.Title, 15, Faint)).Gap(5),
                 center: Ui.Row(modes.Select(m => (Node)Ui.Button(Title(m), () => SetMode(m)).Lit(() => Mode == m)).ToArray())
                           .SameWidth().Gap(9),
                 right: Ui.Row(
+                    Ui.Button("Dragons", DragonBrowser.Open),
                     Ui.HelpButton(() => SetHelp(!HelpOpen)),
                     GameSession.Active ? Ui.Button("Back to game", DevScene.RequestClose) : null).Gap(21))
             .Margin(9).Gap(80), Edge.Top, depth: 30, layer: layer);

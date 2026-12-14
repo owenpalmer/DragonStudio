@@ -12,8 +12,9 @@ namespace SoDMods.DragonStudio;
 
 /// <summary>
 /// The development scene: an empty Unity scene ("DragonStudio") with lights, a ground plane, an orbiting camera and
-/// one dragon, the adult Deadly Nadder, built the way the store's 3D preview builds one (KAUIStoreChoose3D.CreatePet:
-/// a stand-in RaisedPetData, the species' adult prefab and an animation set from the asset server, SanctuaryPet.Init).
+/// one dragon, <see cref="Model"/> (the Broad Wing Deadly Nadder at first; the dragon browser picks others), built the
+/// way the store's 3D preview builds one (KAUIStoreChoose3D.CreatePet: a stand-in RaisedPetData, the model's prefab and
+/// an animation set from the asset server, SanctuaryPet.Init).
 /// Everything lives under the root object "DragonStudio"; the dragon is "DragonStudio/Dragon" once it animates.
 /// Per-frame work runs in the plugin's LateUpdate hook (<see cref="Hooks"/>): hot-reloaded builds can't add
 /// MonoBehaviours. Loading runs as a coroutine on the plugin component.
@@ -21,13 +22,22 @@ namespace SoDMods.DragonStudio;
 internal static class DevScene
 {
     public const string SceneName = "DragonStudio", RootName = "DragonStudio";
-    public const string Species = "DeadlyNadder";
-    public const string SpeciesTitle = "Deadly Nadder (Broad Wing)"; // the top bar's
-    public const RaisedPetStage Stage = RaisedPetStage.ADULT; // the Broad Wing
     private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
 
+    private static DragonModel? model;
+
+    /// <summary>The dragon model the studio shows: the one opened last (<see cref="RecentModels"/>), at first.</summary>
+    public static DragonModel Model
+    {
+        get => model ??= RecentModels.Latest;
+        private set => model = value;
+    }
+
+    /// <summary>The name the studio's files for <see cref="Model"/> go under (<see cref="DragonModel.Key"/>).</summary>
+    public static string Species => Model.Key;
+
     /// <summary>The plugin instance BepInEx loaded (the first build), which runs our coroutines.</summary>
-    private static MonoBehaviour Host => Chainloader.PluginInfos[Plugin.Guid].Instance;
+    internal static MonoBehaviour Host => Chainloader.PluginInfos[Plugin.Guid].Instance;
 
     public static bool IsOpen => SceneManager.GetSceneByName(SceneName).IsValid();
 
@@ -62,9 +72,11 @@ internal static class DevScene
     }
 
     /// <summary>Opens the studio from the running game (<see cref="GameSession"/> unloads the level once this scene is
-    /// the active one).</summary>
+    /// the active one), on that dragon's model.</summary>
     public static void OpenOverGame(RaisedPetData dragon)
     {
+        if (DragonModel.Of(dragon) is { } shown)
+            Model = shown;
         Scene scene = SceneManager.GetSceneByName(SceneName);
         if (!scene.IsValid())
             scene = SceneManager.CreateScene(SceneName);
@@ -82,6 +94,13 @@ internal static class DevScene
             return;
         Parts?.Dispose();
         Parts = new Parts(Pet, Species, prefab, Editor);
+    }
+
+    /// <summary>Another dragon model in the studio (the browser's Choose): the scene is built again around it.</summary>
+    public static void Open(DragonModel next)
+    {
+        Model = next;
+        Build();
     }
 
     /// <summary>The Back to game button: closes at the start of the next frame (not inside the sidebar's own click).</summary>
@@ -144,6 +163,7 @@ internal static class DevScene
         SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // their roots were in the scene too
         SoDMods.SodUi.Ui.Hide(StudioUi.LeftName);
         SoDMods.SodUi.Ui.Hide(StudioUi.RightName);
+        DragonBrowser.Close();
         Pet = null;
         Editor?.Dispose();
         Editor = null;
@@ -179,10 +199,13 @@ internal static class DevScene
                 Cursor.visible = true; // the game's cursor (a UI widget) is hidden with its windows
             }
             bool helpWasOpen = Ui?.HelpOpen ?? false; // Esc that closes it does nothing else
+            bool browsing = DragonBrowser.IsOpen;     // so does the dragon browser's
             Ui?.Tick();
-            bool uiHasMouse = Ui != null && Ui.HasMouse;
+            DragonBrowser.Tick();
+            browsing |= DragonBrowser.IsOpen;
+            bool uiHasMouse = Ui != null && Ui.HasMouse || browsing;
             bool shape = Ui == null || Ui.Mode == StudioMode.Shape;
-            bool typing = UICamera.inputHasFocus || helpWasOpen || (Ui?.HelpOpen ?? false); // a control's name, the help
+            bool typing = UICamera.inputHasFocus || helpWasOpen || (Ui?.HelpOpen ?? false) || browsing; // a control's name, the help, the browser
             if (Maker != null)
             {
                 if (Maker.Busy && !shape)
@@ -323,7 +346,7 @@ internal static class DevScene
         cam.allowHDR = false;
         cam.allowMSAA = false;
         // Not the UI layers (the game's 2D and 3D NGUI, its loading screen, the sidebar's).
-        cam.cullingMask = ~((1 << StudioUi.Layer) | (1 << 29) | (1 << 30) | (1 << 31));
+        cam.cullingMask = ~((1 << StudioUi.Layer) | (1 << ModelStage.Layer) | (1 << 29) | (1 << 30) | (1 << 31));
         if (!GameSession.Active) // over the game, its own listener (the level's camera's) keeps working
             cameraObject.AddComponent<AudioListener>();
         lastMouse = Input.mousePosition;
@@ -340,6 +363,7 @@ internal static class DevScene
         light.type = LightType.Directional;
         light.color = color;
         light.intensity = intensity;
+        light.cullingMask = ~(1 << ModelStage.Layer); // the browser's dragons have lights of their own
         return light;
     }
 
@@ -385,15 +409,15 @@ internal static class DevScene
             Timeline.Mark("pet types loaded");
         }
 
-        SanctuaryPetTypeInfo type = SanctuaryData.FindSanctuaryPetTypeInfo(Species);
+        DragonModel opening = Model;
+        SanctuaryPetTypeInfo type = opening.Info;
         if (type == null)
         {
-            Plugin.Log.LogError($"dev scene: no pet type {Species}");
+            Plugin.Log.LogError($"dev scene: no pet type {opening.Type}");
             yield break;
         }
-        int age = RaisedPetData.GetAgeIndex(Stage);
-        string prefab = type._AgeData[age]._PetResList.Length > 0 ? type._AgeData[age]._PetResList[0]._Prefab : "";
-        RaisedPetData data = RaisedPetData.CreateCustomizedPetData(type._TypeID, Stage, prefab, Gender.Male, null, noColorMap: true);
+        string prefab = opening.Prefab ?? "";
+        RaisedPetData data = RaisedPetData.CreateCustomizedPetData(type._TypeID, opening.Stage, prefab, Gender.Male, null, noColorMap: true);
         data.pNoSave = true;
         data.Name = type._Name;
 
@@ -424,7 +448,8 @@ internal static class DevScene
         DevScene.prefab = item.m3DData._Prefab;
         Parts = new Parts(pet, Species, DevScene.prefab, Editor);
         Maker = new PartMaker(pet, Species);
-        Timeline.Mark("Nadder animating");
+        RecentModels.Opened(opening); // the studio opens it again next time (not one that failed to load)
+        Timeline.Mark("dragon animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
                            $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());
         Frame();
