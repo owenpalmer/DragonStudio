@@ -17,7 +17,7 @@ internal enum Map
 }
 
 /// <summary>
-/// The dragon's paint, saved per species to <c>BepInEx/config/DragonStudio/&lt;Species&gt;.paint.json</c>:
+/// The dragon's paint, saved to its design's <c>paint.json</c> (<see cref="Design.PaintFile"/>):
 /// <list type="bullet">
 /// <item>its three colours (Skin, Pattern, Details: the shader's primary, secondary and tertiary tints, which the
 /// colour mask spreads over the body), set on every material of the dragon that has them, as SanctuaryPet does with a
@@ -54,7 +54,7 @@ internal sealed class Painter
 
     public static string TexturesDir => Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), "Textures");
 
-    public Painter(SanctuaryPet pet, string species)
+    public Painter(SanctuaryPet pet, string species, string paintFile)
     {
         this.species = species;
         // Renderer.materials: the dragon's own instances (SanctuaryPet made them already).
@@ -69,7 +69,7 @@ internal sealed class Painter
             originals[(int)Map.Mask] = body.GetTexture("_ColorMask");
             originals[(int)Map.Normal] = body.HasProperty("_BumpMap") ? body.GetTexture("_BumpMap") : null;
         }
-        paintPath = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".paint.json");
+        paintPath = paintFile; // the design's paint.json (Design.PaintFile)
         WriteOriginalCopies();
         Load();
         ApplyColors();

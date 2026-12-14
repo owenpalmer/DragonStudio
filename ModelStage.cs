@@ -173,69 +173,150 @@ internal static class ModelStage
             RsResourceManager.Unload(bundle);
     }
 
-    /// <summary>The model posed, framed and photographed: twice, over black and over white, so its edges' coverage
-    /// comes out exactly (a picture with see-through edges for the card behind it).</summary>
+    /// <summary>The model posed and photographed (<see cref="Picture"/>).</summary>
     private static Texture2D Shoot(GameObject prefab, string name)
     {
         GameObject dragon = Pose(prefab, PortraitSpot);
         try
         {
-            List<Vector3> points = SkinPoints(dragon);
-            if (points.Count == 0)
-                return null;
-            Rig rig = Rig.Get();
-            Bounds b = new(points[0], Vector3.zero);
-            foreach (Vector3 p in points)
-                b.Encapsulate(p);
-            float r = b.extents.magnitude;
-            Transform eye = rig.Camera.transform;
-            eye.position = b.center + Quaternion.Euler(PortraitView) * Vector3.forward * r * 3;
-            eye.LookAt(b.center);
-            Camera cam = rig.Camera;
-            cam.nearClipPlane = r * 0.5f;
-            cam.farClipPlane = r * 6;
-            // As close as the skin allows: the picture's frame round the skin as the camera sees it, a little room around.
-            float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue;
-            foreach (Vector3 w in points)
-            {
-                Vector3 p = eye.InverseTransformPoint(w);
-                x0 = Mathf.Min(x0, p.x / p.z);
-                x1 = Mathf.Max(x1, p.x / p.z);
-                y0 = Mathf.Min(y0, p.y / p.z);
-                y1 = Mathf.Max(y1, p.y / p.z);
-            }
-            float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = Mathf.Max(x1 - x0, y1 - y0) / 2 * 1.06f, n = cam.nearClipPlane;
-            cam.projectionMatrix = Matrix4x4.Frustum((cx - half) * n, (cx + half) * n, (cy - half) * n, (cy + half) * n, n, cam.farClipPlane);
-            RenderTexture rt = RenderTexture.GetTemporary(PortraitSize, PortraitSize, 24, RenderTextureFormat.ARGB32);
-            Color[] black, white;
-            try
-            {
-                cam.targetTexture = rt;
-                black = Grab(cam, rt, Color.black);
-                white = Grab(cam, rt, Color.white);
-            }
-            finally
-            {
-                cam.targetTexture = null;
-                cam.ResetProjectionMatrix();
-                RenderTexture.ReleaseTemporary(rt);
-            }
-            Color[] pixels = new Color[black.Length];
-            for (int i = 0; i < pixels.Length; i++)
-            {
-                Color k = black[i], w = white[i];
-                float a = Mathf.Clamp01(1 - (w.r - k.r + w.g - k.g + w.b - k.b) / 3f);
-                pixels[i] = a > 0.004f ? new Color(k.r / a, k.g / a, k.b / a, a) : new Color(0, 0, 0, 0);
-            }
-            Texture2D tex = new(PortraitSize, PortraitSize, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
-            tex.SetPixels(pixels);
-            tex.Apply();
-            return tex;
+            return Picture(SkinPoints(dragon), name);
         }
         finally
         {
             Object.Destroy(dragon);
         }
+    }
+
+    /// <summary>What's on <see cref="Layer"/> round these points, framed as close as they allow and photographed
+    /// twice, over black and over white, so its edges' coverage comes out exactly (a picture with see-through edges
+    /// for the card behind it). Null with no points.</summary>
+    private static Texture2D Picture(List<Vector3> points, string name)
+    {
+        if (points.Count == 0)
+            return null;
+        Rig rig = Rig.Get();
+        Bounds b = new(points[0], Vector3.zero);
+        foreach (Vector3 p in points)
+            b.Encapsulate(p);
+        float r = b.extents.magnitude;
+        Transform eye = rig.Camera.transform;
+        eye.position = b.center + Quaternion.Euler(PortraitView) * Vector3.forward * r * 3;
+        eye.LookAt(b.center);
+        Camera cam = rig.Camera;
+        cam.nearClipPlane = r * 0.5f;
+        cam.farClipPlane = r * 6;
+        // As close as the skin allows: the picture's frame round the skin as the camera sees it, a little room around.
+        float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue;
+        foreach (Vector3 w in points)
+        {
+            Vector3 p = eye.InverseTransformPoint(w);
+            x0 = Mathf.Min(x0, p.x / p.z);
+            x1 = Mathf.Max(x1, p.x / p.z);
+            y0 = Mathf.Min(y0, p.y / p.z);
+            y1 = Mathf.Max(y1, p.y / p.z);
+        }
+        float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = Mathf.Max(x1 - x0, y1 - y0) / 2 * 1.06f, n = cam.nearClipPlane;
+        cam.projectionMatrix = Matrix4x4.Frustum((cx - half) * n, (cx + half) * n, (cy - half) * n, (cy + half) * n, n, cam.farClipPlane);
+        RenderTexture rt = RenderTexture.GetTemporary(PortraitSize, PortraitSize, 24, RenderTextureFormat.ARGB32);
+        Color[] black, white;
+        try
+        {
+            cam.targetTexture = rt;
+            black = Grab(cam, rt, Color.black);
+            white = Grab(cam, rt, Color.white);
+        }
+        finally
+        {
+            cam.targetTexture = null;
+            cam.ResetProjectionMatrix();
+            RenderTexture.ReleaseTemporary(rt);
+        }
+        Color[] pixels = new Color[black.Length];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            Color k = black[i], w = white[i];
+            float a = Mathf.Clamp01(1 - (w.r - k.r + w.g - k.g + w.b - k.b) / 3f);
+            pixels[i] = a > 0.004f ? new Color(k.r / a, k.g / a, k.b / a, a) : new Color(0, 0, 0, 0);
+        }
+        Texture2D tex = new(PortraitSize, PortraitSize, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+        tex.SetPixels(pixels);
+        tex.Apply();
+        return tex;
+    }
+
+    // ------------------------------------------------------------------ design pictures
+
+    private static readonly Dictionary<string, Texture2D> designPictures = new(); // by design id
+
+    /// <summary>The design's picture (<see cref="Design.PictureFile"/>): null until the studio has photographed it.</summary>
+    public static Texture DesignPicture(Design d)
+    {
+        if (d == null)
+            return null;
+        if (designPictures.TryGetValue(d.Id, out Texture2D tex))
+            return tex;
+        tex = null;
+        if (File.Exists(d.PictureFile))
+        {
+            tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { name = d.Id, wrapMode = TextureWrapMode.Clamp };
+            if (!tex.LoadImage(File.ReadAllBytes(d.PictureFile)))
+            {
+                Object.Destroy(tex);
+                tex = null;
+            }
+        }
+        designPictures[d.Id] = tex; // none: asked again only once one is taken
+        return tex;
+    }
+
+    /// <summary>The studio's dragon as it is now (the design on it), photographed as the portraits are, into the
+    /// design's picture: its skins and parts lent to the stage's layer for the moment.</summary>
+    public static void Photograph(GameObject dragon, Design d)
+    {
+        List<Renderer> shown = new();
+        List<Vector3> points = new(), local = new();
+        Mesh baked = new();
+        foreach (Renderer r in dragon.GetComponentsInChildren<Renderer>())
+        {
+            if (!r.enabled || r.name.IndexOf("highlight", StringComparison.OrdinalIgnoreCase) >= 0)
+                continue;
+            if (r is SkinnedMeshRenderer skin && skin.sharedMesh != null)
+            {
+                skin.BakeMesh(baked, true);
+                baked.GetVertices(local);
+                Matrix4x4 toWorld = skin.transform.localToWorldMatrix;
+                foreach (Vector3 v in local)
+                    points.Add(toWorld.MultiplyPoint3x4(v));
+                shown.Add(r);
+            }
+            else if (r is MeshRenderer && r.name.StartsWith("Part "))
+            {
+                points.Add(r.bounds.min);
+                points.Add(r.bounds.max);
+                shown.Add(r);
+            }
+        }
+        Object.Destroy(baked);
+        int[] layers = shown.Select(r => r.gameObject.layer).ToArray();
+        Texture2D tex;
+        try
+        {
+            foreach (Renderer r in shown)
+                r.gameObject.layer = Layer;
+            tex = Picture(points, d.Id);
+        }
+        finally
+        {
+            for (int i = 0; i < shown.Count; i++)
+                if (shown[i] != null)
+                    shown[i].gameObject.layer = layers[i];
+        }
+        if (tex == null)
+            return;
+        File.WriteAllBytes(d.PictureFile, tex.EncodeToPNG());
+        if (designPictures.TryGetValue(d.Id, out Texture2D old) && old != null)
+            Object.Destroy(old);
+        designPictures[d.Id] = tex;
     }
 
     private static Color[] Grab(Camera cam, RenderTexture rt, Color background)

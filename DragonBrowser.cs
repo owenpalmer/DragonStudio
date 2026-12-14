@@ -7,12 +7,13 @@ using UnityEngine;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// The dragon browser: every dragon model the game has, found the way its store finds dragons (the user's design,
-/// 2026-12-12, from the Dragon Eggs store): class tabs (All Dragons first: the ones opened lately at its front),
-/// cards with each species' portrait (<see cref="ModelStage.Portrait"/>) in a scrolling grid, and on the right the
-/// picked one in 3D (drag to turn it), its stages (Baby, Broad Wing, Titan Wing: the ones it has a model for) and
-/// Choose, which opens that model in the studio. Only for choosing a dragon: designs are another matter.
-/// Made of SodUi's store parts (copies of the store's own widgets), over the studio; Esc or the red X closes it.
+/// The dragon browser, for a new design (My Designs' New design): every dragon model the game has, found the way its
+/// store finds dragons (the user's design, 2026-12-12, from the Dragon Eggs store): class tabs (All Dragons first:
+/// the ones you have designs for at its front, the latest edited first), cards with each species' portrait
+/// (<see cref="ModelStage.Portrait"/>) in a scrolling grid, and on the right the picked one in 3D (drag to turn it),
+/// its stages (Baby, Broad Wing, Titan Wing: the ones it has a model for) and Start design, which makes a design for
+/// that model and opens it in the studio. Made of SodUi's store parts (copies of the store's own widgets), over My
+/// Designs; Esc or the red X closes it, back to My Designs.
 /// </summary>
 internal static class DragonBrowser
 {
@@ -49,7 +50,7 @@ internal static class DragonBrowser
         int insetHeight = Height - 16 - TitleHeight - 10 - 82 - 10 - 16;
 
         Node left = Ui.Stack(
-            Ui.StoreTitle("Choose a Dragon").Size(TitleHeight, 30),
+            Ui.StoreTitle("Choose a Dragon for Your Design").Size(TitleHeight, 30),
             Ui.Each(() => 0, Tabs).Columns(4, 10).Gap(6),
             Ui.StoreInset(Ui.Scroll(Ui.Each(() => tab, Cards).Columns(5, 10).Gap(10))).Height(insetHeight)).Gap(10);
         Node side = Ui.StoreSide(Ui.Stack(
@@ -58,7 +59,7 @@ internal static class DragonBrowser
                 Ui.Each(() => picked, StageTabs),
                 Ui.Picture(() => ModelStage.PreviewTexture, PictureWidth, PictureHeight).Premultiplied()
                   .OnDrag(d => ModelStage.Turn(d.x)),
-                Ui.StoreButton("Choose", Choose).Disabled(() => picked == null))
+                Ui.StoreButton("Start design", Choose).Disabled(() => picked == null))
             .Centered(true).Gap(8), SideWidth, Height - 32);
         Ui.Show(Name, Ui.StoreWindow(Ui.Row(left, side).Gap(Gap), width, Height).OnClose(Close),
             Edge.Center, depth: 60, layer: DevScene.Ui?.UiLayer ?? -1);
@@ -120,7 +121,7 @@ internal static class DragonBrowser
         ModelStage.First(TypesShown().Select(t => t._Name));
     }
 
-    /// <summary>The species the open tab shows: a class's in name order; All Dragons, the ones opened lately first.</summary>
+    /// <summary>The species the open tab shows: a class's in name order; All Dragons, the ones with designs first.</summary>
     private static List<SanctuaryPetTypeInfo> TypesShown()
     {
         IEnumerable<SanctuaryPetTypeInfo> all = SanctuaryData.pInstance._PetTypes
@@ -129,7 +130,7 @@ internal static class DragonBrowser
             .OrderBy(t => DragonNames.Of(t._Name), StringComparer.OrdinalIgnoreCase);
         if (tab != null)
             return all.ToList();
-        List<string> recent = RecentModels.All().Select(m => m.Type).Distinct().ToList();
+        List<string> recent = Designs.Latest().Select(d => d.Model.Type).Distinct().ToList();
         return all.OrderBy(t => recent.IndexOf(t._Name) is var i && i >= 0 ? i : int.MaxValue).ToList();
     }
 
@@ -174,13 +175,14 @@ internal static class DragonBrowser
         ModelStage.Preview(new DragonModel(picked, stage), Mathf.RoundToInt(PictureWidth * pixelsPerUnit), Mathf.RoundToInt(PictureHeight * pixelsPerUnit));
     }
 
+    /// <summary>Start design: a new design for the picked model, open in the studio.</summary>
     private static void Choose()
     {
         if (picked == null)
             return;
-        DragonModel model = new(picked, stage);
+        Design d = Designs.Create(new DragonModel(picked, stage));
         Close();
-        if (model != DevScene.Model)
-            DevScene.Open(model);
+        DesignBrowser.Close();
+        DevScene.Open(d);
     }
 }

@@ -39,7 +39,7 @@ namespace SoDMods.DragonStudio;
 /// The pose is rebuilt every frame after the animation (the plugin's LateUpdate): what the animation wrote this frame
 /// is the base (a value we wrote ourselves and nobody overwrote means the transform isn't animated), blended towards
 /// the default pose, then the controls' sizes, then the lengths. The design (lengths, radii, sizes) is saved to
-/// BepInEx/config/DragonStudio/&lt;species&gt;.json after every change and loaded on every (re)build.
+/// the design's shape.json (<see cref="Design.ShapeFile"/>) after every change and loaded on every (re)build.
 /// </summary>
 internal sealed class BoneEditor : IDisposable
 {
@@ -446,7 +446,7 @@ internal sealed class BoneEditor : IDisposable
         Save();
     }
 
-    public BoneEditor(SanctuaryPet pet, Transform prefab, string species)
+    public BoneEditor(SanctuaryPet pet, Transform prefab, string species, string designFile)
     {
         this.species = species;
         skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null).ToArray();
@@ -482,7 +482,7 @@ internal sealed class BoneEditor : IDisposable
             vertexSegment = skinMesh.boneWeights.Select(w => w.boneIndex0 < segmentOfSkin.Length ? segmentOfSkin[w.boneIndex0] : -1).ToArray();
         }
         string config = Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio");
-        designPath = Path.Combine(config, species + ".json");
+        designPath = designFile; // the design's shape.json (Design.ShapeFile)
         controlsPath = Path.Combine(Path.Combine(config, "controls"), species + ".json");
         LoadControls();
         Recontrol();

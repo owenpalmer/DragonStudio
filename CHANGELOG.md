@@ -2,6 +2,12 @@
 
 Each version's section is its release notes on the Releases page.
 
+## Unreleased
+
+- **My Designs** (top bar: Designs): every design you made, for any dragon, with its picture; rename, edit, wear in
+  game (one per dragon model), duplicate, delete. **New design** picks the dragon in the dragon browser.
+- Your old files became a design each, worn, the first time.
+
 ## 0.1.0
 
 The first release: the studio for the Broad Wing (adult) Deadly Nadder.

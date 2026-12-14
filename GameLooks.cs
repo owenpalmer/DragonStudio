@@ -142,12 +142,8 @@ internal static class GameLooks
         return loadDone(pet) && pet.GetComponentsInChildren<SkinnedMeshRenderer>().Any(s => s.sharedMesh != null);
     }
 
-    /// <summary>The studio saved something for this model: its shape, paint or parts.</summary>
-    private static bool HasDesign(DragonModel model)
-    {
-        string dir = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio");
-        return new[] { ".json", ".paint.json", ".parts.json" }.Any(e => System.IO.File.Exists(System.IO.Path.Combine(dir, model.Key + e)));
-    }
+    /// <summary>The model wears one of the player's designs (My Designs' Wear in game).</summary>
+    private static bool HasDesign(DragonModel model) => Designs.WornFor(model) != null;
 
     private static void Drop(IDisposable look)
     {
@@ -212,10 +208,12 @@ internal sealed class GameLook : IDisposable
         if (!string.IsNullOrEmpty(pet.pData.Geometry) && pet.pData.Geometry.Split('/').Length == 3 &&
             RsResourceManager.LoadAssetFromBundle(pet.pData.Geometry, typeof(GameObject)) is GameObject go)
             prefab = go.transform;
-        string key = DragonModel.Of(pet.pData)?.Key ?? DevScene.Species;
-        shape = new BoneEditor(pet, prefab, key) { Active = false };
-        Paint = new Painter(pet, key);
-        parts = new Parts(pet, key, prefab, shape);
+        DragonModel model = DragonModel.Of(pet.pData) ?? DevScene.Model;
+        Design design = Designs.WornFor(model);
+        string key = model.Key;
+        shape = new BoneEditor(pet, prefab, key, design?.ShapeFile) { Active = false };
+        Paint = new Painter(pet, key, design?.PaintFile);
+        parts = new Parts(pet, key, prefab, design?.PartsFile, shape);
         root = pet.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Main_Root");
         Plugin.Log.LogInfo($"game look: on {pet.pData.Name} ({pet.name}, pet {pet.pData.RaisedPetID})");
     }

@@ -115,7 +115,7 @@ internal readonly struct DragonModel : IEquatable<DragonModel>
         return new DragonModel(type._Name, dragon.pStage);
     }
 
-    /// <summary>"DeadlyNadder ADULT" (what <see cref="RecentModels"/> writes) back to a model.</summary>
+    /// <summary>"DeadlyNadder ADULT" (what worn.txt and design.json hold) back to a model.</summary>
     public static bool TryParse(string text, out DragonModel model)
     {
         model = default;
@@ -123,6 +123,29 @@ internal readonly struct DragonModel : IEquatable<DragonModel>
         if (parts.Length != 2 || parts[0].Length == 0 || !Enum.IsDefined(typeof(RaisedPetStage), parts[1]))
             return false;
         model = new DragonModel(parts[0], (RaisedPetStage)Enum.Parse(typeof(RaisedPetStage), parts[1]));
+        return true;
+    }
+
+    /// <summary>A file name's model (<see cref="Key"/>) back: "DeadlyNadder", "Humbanger-Titan".</summary>
+    public static bool TryParseKey(string key, out DragonModel model)
+    {
+        model = default;
+        if (string.IsNullOrEmpty(key) || key.Contains(' '))
+            return false;
+        int dash = key.LastIndexOf('-');
+        string type = dash > 0 ? key.Substring(0, dash) : key, word = dash > 0 ? key.Substring(dash + 1) : null;
+        RaisedPetStage? stage = word switch
+        {
+            null => RaisedPetStage.ADULT,
+            "Baby" => RaisedPetStage.BABY,
+            "Child" => RaisedPetStage.CHILD,
+            "Teen" => RaisedPetStage.TEEN,
+            "Titan" => RaisedPetStage.TITAN,
+            _ => null,
+        };
+        if (stage == null)
+            return false;
+        model = new DragonModel(type, stage.Value);
         return true;
     }
 
@@ -178,50 +201,5 @@ internal static class DragonNames
             sb.Append(type[i]);
         }
         return sb.ToString();
-    }
-}
-
-/// <summary>The models opened in the studio, the latest first (<c>BepInEx/config/DragonStudio/recent.txt</c>): the
-/// studio opens the latest again, and the browser lists their species first.</summary>
-internal static class RecentModels
-{
-    private const int Keep = 30;
-
-    private static string FilePath => Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), "recent.txt");
-
-    public static List<DragonModel> All()
-    {
-        List<DragonModel> list = new();
-        try
-        {
-            if (File.Exists(FilePath))
-                foreach (string line in File.ReadAllLines(FilePath))
-                    if (DragonModel.TryParse(line, out DragonModel m) && !list.Contains(m))
-                        list.Add(m);
-        }
-        catch (Exception e)
-        {
-            Plugin.Log.LogWarning("recent dragons: " + e.Message);
-        }
-        return list;
-    }
-
-    /// <summary>The latest one opened, or the Broad Wing Nadder.</summary>
-    public static DragonModel Latest => All() is { Count: > 0 } list ? list[0] : DragonModel.Default;
-
-    public static void Opened(DragonModel model)
-    {
-        List<DragonModel> list = All();
-        list.Remove(model);
-        list.Insert(0, model);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllLines(FilePath, list.Take(Keep).Select(m => m.ToString()).ToArray());
-        }
-        catch (Exception e)
-        {
-            Plugin.Log.LogWarning("recent dragons: " + e.Message);
-        }
     }
 }

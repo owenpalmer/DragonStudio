@@ -345,14 +345,30 @@ internal sealed class StudioUi
         Ui.Show(BarName, Ui.Bar(height: BarHeight,
                 left: Ui.Stack(
                     Ui.Label("Dragon Studio", 26, Color.white),
-                    Ui.Label(DevScene.Model.Title, 15, Faint)).Gap(5),
+                    Ui.Label(BarTitle, 15, Faint)).Gap(5),
                 center: Ui.Row(modes.Select(m => (Node)Ui.Button(Title(m), () => SetMode(m)).Lit(() => Mode == m)).ToArray())
                           .SameWidth().Gap(9),
                 right: Ui.Row(
-                    Ui.Button("Dragons", DragonBrowser.Open),
+                    Ui.Button("Designs", DesignBrowser.Open),
                     Ui.HelpButton(() => SetHelp(!HelpOpen)),
                     GameSession.Active ? Ui.Button("Back to game", DevScene.RequestClose) : null).Gap(21))
             .Margin(9).Gap(80), Edge.Top, depth: 30, layer: layer);
+    }
+
+    private static string barTitle;
+    private static int barVersion = -1;
+    private static Design barDesign;
+
+    /// <summary>Under "Dragon Studio": the design and its dragon ("Spiky Blue: Deadly Nadder (Broad Wing)").</summary>
+    private static string BarTitle()
+    {
+        if (barTitle == null || barVersion != Designs.Version || barDesign != DevScene.Design)
+        {
+            barVersion = Designs.Version;
+            barDesign = DevScene.Design;
+            barTitle = barDesign != null ? $"{barDesign.Name}: {barDesign.Model.Title}" : DevScene.Model.Title;
+        }
+        return barTitle;
     }
 
     // ------------------------------------------------------------------ the right panel (Shape): shapes and controls

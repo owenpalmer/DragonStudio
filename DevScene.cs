@@ -12,7 +12,7 @@ namespace SoDMods.DragonStudio;
 
 /// <summary>
 /// The development scene: an empty Unity scene ("DragonStudio") with lights, a ground plane, an orbiting camera and
-/// one dragon, <see cref="Model"/> (the Broad Wing Deadly Nadder at first; the dragon browser picks others), built the
+/// one dragon: <see cref="Design"/>'s model (the design opened last; My Designs opens others), built the
 /// way the store's 3D preview builds one (KAUIStoreChoose3D.CreatePet: a stand-in RaisedPetData, the model's prefab and
 /// an animation set from the asset server, SanctuaryPet.Init).
 /// Everything lives under the root object "DragonStudio"; the dragon is "DragonStudio/Dragon" once it animates.
@@ -24,16 +24,16 @@ internal static class DevScene
     public const string SceneName = "DragonStudio", RootName = "DragonStudio";
     private const string AnimSet = "Full"; // RS_SHARED/DW<Species>Anim<Set>: Basic (store), Player (your pet), Full
 
-    private static DragonModel? model;
+    private static Design design;
 
-    /// <summary>The dragon model the studio shows: the one opened last (<see cref="RecentModels"/>), at first.</summary>
-    public static DragonModel Model
-    {
-        get => model ??= RecentModels.Latest;
-        private set => model = value;
-    }
+    /// <summary>The design the studio edits: the one opened last, at first (<see cref="Designs.LastOpened"/>; none
+    /// yet: a new one for the Broad Wing Nadder). Null until the dragon loads.</summary>
+    public static Design Design => design;
 
-    /// <summary>The name the studio's files for <see cref="Model"/> go under (<see cref="DragonModel.Key"/>).</summary>
+    /// <summary>Its dragon model.</summary>
+    public static DragonModel Model => design?.Model ?? DragonModel.Default;
+
+    /// <summary>The name the model's own files go under (part shapes, controls: <see cref="DragonModel.Key"/>).</summary>
     public static string Species => Model.Key;
 
     /// <summary>The plugin instance BepInEx loaded (the first build), which runs our coroutines.</summary>
@@ -72,11 +72,19 @@ internal static class DevScene
     }
 
     /// <summary>Opens the studio from the running game (<see cref="GameSession"/> unloads the level once this scene is
-    /// the active one), on that dragon's model.</summary>
+    /// the active one), on the design that dragon's model wears (none: a new one, worn: it's that dragon you came to
+    /// design).</summary>
     public static void OpenOverGame(RaisedPetData dragon)
     {
         if (DragonModel.Of(dragon) is { } shown)
-            Model = shown;
+        {
+            design = Designs.WornFor(shown);
+            if (design == null)
+            {
+                design = Designs.Create(shown);
+                Designs.SetWorn(design, true);
+            }
+        }
         Scene scene = SceneManager.GetSceneByName(SceneName);
         if (!scene.IsValid())
             scene = SceneManager.CreateScene(SceneName);
@@ -93,14 +101,37 @@ internal static class DevScene
         if (Pet == null)
             return;
         Parts?.Dispose();
-        Parts = new Parts(Pet, Species, prefab, Editor);
+        Parts = new Parts(Pet, Species, prefab, design.PartsFile, Editor);
     }
 
-    /// <summary>Another dragon model in the studio (the browser's Choose): the scene is built again around it.</summary>
-    public static void Open(DragonModel next)
+    /// <summary>Another design in the studio (My Designs' Edit, a new one): the scene is built again around it.</summary>
+    public static void Open(Design next)
     {
-        Model = next;
+        design = next;
         Build();
+    }
+
+    /// <summary>A moment after the dragon loads (the design on it): its picture, for My Designs.</summary>
+    private static IEnumerator PictureSoon()
+    {
+        for (int i = 0; i < 15; i++)
+            yield return null;
+        TakePicture();
+    }
+
+    /// <summary>The design's picture (My Designs' cards), from the studio's dragon as it is now.</summary>
+    public static void TakePicture()
+    {
+        if (Pet == null || design == null || !System.IO.Directory.Exists(design.Folder))
+            return;
+        try
+        {
+            ModelStage.Photograph(Pet.gameObject, design);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning("design picture: " + e.Message);
+        }
     }
 
     /// <summary>The Back to game button: closes at the start of the next frame (not inside the sidebar's own click).</summary>
@@ -153,6 +184,7 @@ internal static class DevScene
     /// <summary>Stops our coroutines and hooks and destroys what the previous build made.</summary>
     public static void Teardown()
     {
+        TakePicture(); // the design as it's left
         Host.StopAllCoroutines();
         Hooks.Clear();
         Scene scene = SceneManager.GetSceneByName(SceneName);
@@ -164,6 +196,7 @@ internal static class DevScene
         SoDMods.SodUi.Ui.Hide(StudioUi.LeftName);
         SoDMods.SodUi.Ui.Hide(StudioUi.RightName);
         DragonBrowser.Close();
+        DesignBrowser.Close();
         Pet = null;
         Editor?.Dispose();
         Editor = null;
@@ -199,10 +232,12 @@ internal static class DevScene
                 Cursor.visible = true; // the game's cursor (a UI widget) is hidden with its windows
             }
             bool helpWasOpen = Ui?.HelpOpen ?? false; // Esc that closes it does nothing else
-            bool browsing = DragonBrowser.IsOpen;     // so does the dragon browser's
+            bool choosing = DragonBrowser.IsOpen;     // so does the dragon browser's, and My Designs'
+            bool browsing = choosing || DesignBrowser.IsOpen;
             Ui?.Tick();
             DragonBrowser.Tick();
-            browsing |= DragonBrowser.IsOpen;
+            DesignBrowser.Tick(escape: !choosing);
+            browsing |= DragonBrowser.IsOpen || DesignBrowser.IsOpen;
             bool uiHasMouse = Ui != null && Ui.HasMouse || browsing;
             bool shape = Ui == null || Ui.Mode == StudioMode.Shape;
             bool typing = UICamera.inputHasFocus || helpWasOpen || (Ui?.HelpOpen ?? false) || browsing; // a control's name, the help, the browser
@@ -409,7 +444,10 @@ internal static class DevScene
             Timeline.Mark("pet types loaded");
         }
 
-        DragonModel opening = Model;
+        if (design == null || !System.IO.Directory.Exists(design.Folder))
+            design = Designs.LastOpened ?? Designs.Create(DragonModel.Default);
+        Design opened = design;
+        DragonModel opening = opened.Model;
         SanctuaryPetTypeInfo type = opening.Info;
         if (type == null)
         {
@@ -443,12 +481,13 @@ internal static class DevScene
 
         Present(pet, root);
         Pet = pet;
-        Editor = new BoneEditor(pet, item.m3DData._Prefab, Species);
-        Painter = new Painter(pet, Species);
+        Editor = new BoneEditor(pet, item.m3DData._Prefab, Species, opened.ShapeFile);
+        Painter = new Painter(pet, Species, opened.PaintFile);
         DevScene.prefab = item.m3DData._Prefab;
-        Parts = new Parts(pet, Species, DevScene.prefab, Editor);
+        Parts = new Parts(pet, Species, DevScene.prefab, opened.PartsFile, Editor);
         Maker = new PartMaker(pet, Species);
-        RecentModels.Opened(opening); // the studio opens it again next time (not one that failed to load)
+        Designs.Opened(opened); // the studio opens it again next time (not one that failed to load)
+        Host.StartCoroutine(PictureSoon());
         Timeline.Mark("dragon animating");
         Plugin.Log.LogInfo($"dev scene: {type._Name} ({prefab}, anim set {AnimSet}, {pet.animation.GetClipCount()} clips, " +
                            $"{Editor.BoneCount} bones) ready; " + Timeline.Summary());

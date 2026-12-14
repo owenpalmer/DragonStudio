@@ -214,6 +214,44 @@ turned down); the brown ovals can't be drawn shorter than their rims (61 units),
 Settings window's own script ticks its toggle rows (swap the tick's sprite); the UI camera shows 768 units from top to
 bottom whatever the window's size.
 
+## Designs (`Design.cs`, `DesignBrowser.cs`, `DragonBrowser.cs`)
+
+Designs first (the user's direction, 2026-12-13): the studio always has one **design** open, and a design is for one
+dragon model (species + stage). A new one starts from the dragon browser.
+
+- **Storage** (`Designs`): `config/DragonStudio/designs/<Id>/` with `design.json` (name, species, stage, read with a
+  regex), `shape.json`, `parts.json`, `paint.json`, `picture.png`. The id is the creation time
+  (`yyyy-MM-dd_HH-mm-ss`, `_2` if taken; no `:` on NTFS). `worn.txt` maps a model ("DeadlyNadder ADULT") to the design
+  its game dragons wear; `last.txt` is what the studio opens. Delete moves the folder to `deleted/`. Part shapes
+  (`<Key>.part-shapes.json`) and `controls/` stay **per model**, shared by its designs.
+- **Migration** runs once, when `designs/` doesn't exist: each old `<Key>.json` / `.parts.json` / `.paint.json` set
+  becomes a worn design named "My <Name>"; `recent.txt` picks `last.txt` and is deleted.
+- **Editors take the design's files**: `BoneEditor`, `Painter` and `Parts` get a file path in their constructor, not a
+  model key. `DevScene.Open(Design)` rebuilds the studio round another design; `DevScene.Design` is the open one.
+  `GameLooks` reads `Designs.WornFor(model)`; no worn design = the model as the game made it.
+- **Pictures**: `ModelStage.Photograph(dragon, design)` renders the studio's dragon (its skin and `Part …` renderers,
+  moved to layer 19 for the shot) over black and white for exact alpha, into `picture.png`. Taken 15 frames after a
+  design opens, when My Designs opens, and on teardown. Cached in `ModelStage.DesignPicture`.
+- **My Designs** (`DesignBrowser`, depth 50) and the dragon browser (`DragonBrowser`, depth 60, over it) are SodUi
+  store windows on the studio's UI layer (`DevScene.Ui.UiLayer`: 20 over the game, the UI camera's in the dev boot).
+  Deleting the open design rebuilds the studio; `reopen` waits for the new top bar before showing the window again,
+  or it would be built on layer 0 and never drawn.
+- **Testing**: back up `config/DragonStudio/` first, test only on designs you made, and remove them afterwards
+  (`deleted/` too). The user's own designs (Naddy, Crashy, Screamy, ...) are theirs.
+
+### Gotchas found here
+
+- **Templates die with a level.** SodUi copies widgets from game prefabs it loads once. The store window loaded in the
+  hub is destroyed when the hub unloads (opening the studio over the game), and a destroyed prefab still sits in the
+  cache: the window came out empty (`_building` + `Anchor`, no widgets; the error is only on the surface's `error`
+  field, not always in the log). SodUi's `Templates` now drops dead entries and loads them again.
+- **Hot reloads and reflection**: after `sod reload`, `AccessTools.TypeByName` finds the *first* loaded assembly's
+  type. Use `typeof(SoDMods.DragonStudio.DevScene).Assembly.GetType(...)` or `sod restart` before checking state.
+- **Grids measured by what's drawn**: a short last row in `Each.Columns` used to be centred; `Each` now puts an
+  invisible full-width widget at the grid's top.
+- **No game art in the repo**: portraits, design pictures, mockups made of renders and rig dumps stay local
+  (`.git/info/exclude` for local files such as `docs/mockups/designs-browser.html`'s screenshots and `research/`).
+
 ## Paint (`Painter.cs`)
 
 Saved per species to `BepInEx/config/DragonStudio/<Species>.paint.json`: the colours, and the replaced maps (a file in

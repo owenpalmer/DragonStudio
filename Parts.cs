@@ -15,7 +15,7 @@ namespace SoDMods.DragonStudio;
 /// tail spike). Dragged from the sidebar onto the dragon, a part sits on the skin under the mouse, its base on
 /// the surface (up = the skin's normal there), and on
 /// release it's attached to the bone that moves that bit of skin most, so it follows the animation (and grows with a
-/// control above it). Saved per species to <c>BepInEx/config/DragonStudio/&lt;Species&gt;.parts.json</c>: each part's
+/// control above it). Saved to the design's <c>parts.json</c> (<see cref="Design.PartsFile"/>): each part's
 /// shape, bone, and position / rotation / size relative to the bone.
 /// </summary>
 internal sealed class Parts
@@ -316,7 +316,7 @@ internal sealed class Parts
             shaper?.Deselect();
     }
 
-    public Parts(SanctuaryPet pet, string species, Transform prefab, BoneEditor shaper = null)
+    public Parts(SanctuaryPet pet, string species, Transform prefab, string partsFile, BoneEditor shaper = null)
     {
         this.species = species;
         this.pet = pet.transform;
@@ -362,7 +362,7 @@ internal sealed class Parts
         loose = new GameObject("Loose parts").transform;
         loose.SetParent(pet.transform.parent, false);
         gizmo = new PartGizmo(pet.transform.parent, layer);
-        path = Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), species + ".parts.json");
+        path = partsFile; // the design's parts.json (Design.PartsFile)
         Load();
     }
 
