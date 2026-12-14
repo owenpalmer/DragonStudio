@@ -9,7 +9,8 @@ namespace SoDMods.DragonStudio;
 /// A loose piece of the dragon's own skin (a spike), taken out of it and made a part (<see cref="Parts"/>), so it can
 /// be moved, sized and removed like an added one. The Nadder's skin is one mesh, but its spikes are pieces of their own
 /// in it (welding vertices at the same place: 122 pieces, the body, eyes, eyelids, tongue, and the rest spikes and
-/// teeth; 54 on the tail, three triangles round a tip each, no base, sitting in the skin).
+/// teeth; 53 on the tail, three triangles round a tip each, no base, sitting in the skin). Only spikes are taken: other
+/// species' loose pieces can be fins and claws across several bones (the Nightmare's tail fin), which only the skin bends.
 /// <para>
 /// Read from the <b>prefab</b> (its mesh as shipped, its rig at rest), so the design's own copy of the skin (shaped,
 /// with these pieces taken out) never gets into it. Each piece gets a space of its own: its base's middle at the
@@ -127,6 +128,13 @@ internal sealed class Island
             foreach (int i in own)
                 uses[Key(i)] = (uses.TryGetValue(Key(i), out int c) ? c : 0) + 1;
             Vector3Int tipKey = uses.OrderByDescending(kv => kv.Value).First().Key;
+            // Only spikes: every triangle meets at the tip (the Nadder's 53 are three round one). Anything else stays
+            // in the skin, which bends it with the bones and a part can't: the Nightmare's tail fin spans three bones.
+            bool spike = true;
+            for (int i = 0; spike && i + 2 < own.Count; i += 3)
+                spike = Key(own[i]) == tipKey || Key(own[i + 1]) == tipKey || Key(own[i + 2]) == tipKey;
+            if (!spike)
+                continue;
             List<Vector3> corners = uses.Keys.Where(k => k != tipKey).Select(k => v[piece.First(i => Key(i) == k)]).ToList();
             if (corners.Count == 0)
                 continue;
