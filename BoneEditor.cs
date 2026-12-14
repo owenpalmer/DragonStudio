@@ -281,6 +281,10 @@ internal sealed class BoneEditor : IDisposable
         }
     }
 
+    /// <summary>The dragon holds its default pose (the animation doesn't show) though the editor isn't active: Texture
+    /// mode, painting a moving dragon was as hard as shaping one (the user, 2026-12-14).</summary>
+    public bool HoldStill { get; set; }
+
     /// <summary>The bones that aren't controls drawn ("Show bones", under Advanced): pointing at one picks it too.
     /// Off, bones and controls are picked by the skin under the mouse (which lights up) all the same.</summary>
     public bool ShowBones { get; set; }
@@ -898,8 +902,8 @@ internal sealed class BoneEditor : IDisposable
 
     public void Tick(Camera camera)
     {
-        if (active) // Shape mode holds the default pose: editing a moving dragon was too hard (the user, 2026-12-11)
-            poseTarget = 1;
+        // Shape mode holds the default pose: editing a moving dragon was too hard (the user, 2026-12-11); Texture too.
+        poseTarget = active || HoldStill ? 1 : 0;
         pose = Mathf.MoveTowards(pose, poseTarget, Time.unscaledDeltaTime / BlendSeconds);
         ApplyPose();
         Project(camera);

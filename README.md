@@ -64,6 +64,14 @@ computer**: other players see your dragon as it always was, and nothing is sent 
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
   dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
+  Three tabs: **Body** (all that), **Parts** (click a part on the dragon to give it its own colours, or the body's
+  again with **Same as the body**) and **Decals** (below). The dragon holds still here, as in Shape.
+- **Decals**: drag a shape (spot, ring, stripes, star, scales, claws) or your own PNG onto the dragon and it's
+  painted on the skin, where it lands. Drag it to move it; the wheel over it, or **Size**, sizes it; **Turn** turns
+  it; **Opacity** fades it; it takes the colour you pick (a PNG's white takes it; its transparency is kept).
+  **Delete** or **Remove** takes it off.
+- **The floor**: the round stone slab from under New Berk's plaza fountain, on grass. Its shape is read from the
+  game's files the first time the studio opens (a few seconds, once).
 
 - **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
 
@@ -116,13 +124,14 @@ selection (nothing selected: the whole dragon). It centres on the space between 
 Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
 
 - `designs/`: a folder per design (named for when it was made): `design.json` (its name and dragon), `shape.json`,
-  `parts.json`, `paint.json` (colours and images) and `picture.png`.
+  `parts.json` (with each part's own colours), `paint.json` (colours and images), `decals.json` and `picture.png`.
 - `worn.txt`: which design each dragon model wears in the game. `last.txt`: the design the studio opens.
 - Per dragon model, shared by its designs: `DeadlyNadder.part-shapes.json` (the parts you made with New part) and
   `controls/DeadlyNadder.json` (your own controls). That's the Broad Wing's; a Baby's or Titan Wing's are named
   `DeadlyNadder-Baby...`, `DeadlyNadder-Titan...`.
 - `deleted/`: designs you deleted (not used; delete the folder to free the space).
 - `portraits/`: the dragon browser's pictures (delete them to have them drawn again).
+- `backdrop/platform.mesh`: the floor's slab, read from the game (delete it to have it read again).
 - `Textures/`: your images, and copies of the dragon's original Detail, Mask and Normal maps to paint over.
 
 Copy the folder to keep a backup or to move your designs to another computer. The files from before designs

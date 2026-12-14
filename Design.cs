@@ -26,6 +26,7 @@ internal sealed class Design
     public string PartsFile => Path.Combine(Folder, "parts.json");
     public string PaintFile => Path.Combine(Folder, "paint.json");
     public string PictureFile => Path.Combine(Folder, "picture.png");
+    public string DecalsFile => Path.Combine(Folder, "decals.json"); // written by the painter's Decals
 
     /// <summary>When its shape, parts or paint last changed (none yet: when it was made).</summary>
     public DateTime Edited
@@ -33,7 +34,7 @@ internal sealed class Design
         get
         {
             DateTime latest = DateTime.MinValue;
-            foreach (string f in new[] { ShapeFile, PartsFile, PaintFile })
+            foreach (string f in new[] { ShapeFile, PartsFile, PaintFile, DecalsFile })
                 if (File.Exists(f) && File.GetLastWriteTime(f) > latest)
                     latest = File.GetLastWriteTime(f);
             if (latest != DateTime.MinValue)

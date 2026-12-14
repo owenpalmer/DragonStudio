@@ -17,6 +17,14 @@ internal enum StudioMode
     Play,
 }
 
+/// <summary>Texture mode's tabs: the body's colours and maps, a part's own colours, the decals.</summary>
+internal enum TextureTab
+{
+    Body,
+    Parts,
+    Decals,
+}
+
 /// <summary>
 /// The studio's UI: a bar along the top (title, the modes Shape / Texture / Animations, Show bones, help, Back to game;
 /// laid out by SodUi),
@@ -92,7 +100,8 @@ internal sealed class StudioUi
     public float ViewLeft => Built ? Width * Unit : 0;
 
     /// <summary>...left of the right panel (when it's shown: Shape mode)...</summary>
-    public float ViewRight => Built && Mode == StudioMode.Shape ? Screen.width - RightWidth * Unit : Screen.width;
+    public float ViewRight => Built && (Mode == StudioMode.Shape || Mode == StudioMode.Paint && TexTab == TextureTab.Decals)
+        ? Screen.width - RightWidth * Unit : Screen.width;
 
     /// <summary>...and below the top bar (from the screen's bottom).</summary>
     public float ViewTop => Built ? Screen.height - BarHeight * Unit : Screen.height;
@@ -162,6 +171,7 @@ internal sealed class StudioUi
         BuildTopBar(modes);
         BuildLeft();
         BuildRight();
+        BuildDecalsPanel();
         BuildHint();
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
@@ -542,7 +552,7 @@ internal sealed class StudioUi
         // On a widget of ours, or anywhere over the panels and the bar (a panel's empty spots too: the wheel there
         // scrolls the panel, not the view).
         bool over = hovered != null && (hovered.transform.IsChildOf(root.transform) || On(hovered, BarName) || On(hovered, LeftName) ||
-                                        On(hovered, RightName) || On(hovered, ControlMakerName)) ||
+                                        On(hovered, RightName) || On(hovered, ControlMakerName) || On(hovered, DecalsName)) ||
                     Covers(Input.mousePosition) || Ui.DevToolsHaveMouse; // SodUi's F12 panel: not NGUI, so not hovered
         bool down = Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2);
         bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
@@ -1253,6 +1263,9 @@ internal sealed class StudioUi
         public UILabel Path;
         public KAButton Original;
         public string Note;
+        /// <summary>Shown only while this says so (Texture's tabs); null: always.</summary>
+        public Func<bool> When;
+        public bool WasShown = true;
     }
 
     /// <summary>A page's scrolling panel and its sections: X is its middle, W its width (the scrollbar right of it).</summary>
@@ -1267,14 +1280,205 @@ internal sealed class StudioUi
 
     private Panel paintPanel;
 
+    /// <summary>Texture's tab: Body (the dragon's colours and maps), Parts (a part's own colours), Decals.</summary>
+    public TextureTab TexTab { get; private set; }
+    private readonly KAToggleButton[] textureTabs = new KAToggleButton[3];
+
     private void BuildPaint(Transform page)
     {
-        Panel panel = paintPanel = BuildPanel(page);
-        AddSection(panel, "Colours", 208, BuildColours);
+        Transform tabs = Child(page, "Tabs").transform;
+        for (int i = 0; i < 3; i++)
+        {
+            TextureTab t = (TextureTab)i;
+            textureTabs[i] = TabButton(tabs, "Tab" + t, ScrollX + (i - 1) * 92, InsetTop - 26, 82, 40, t.ToString(), 18, down: false, () => SetTextureTab(t));
+        }
+        Panel panel = paintPanel = BuildPanel(page, top: ClipTop - 50);
+        AddSection(panel, "Colours", 208, BuildColours).When = ColoursShown;
+        AddSection(panel, "Part", 116, BuildPartPaint).When = () => TexTab == TextureTab.Parts;
+        AddSection(panel, "Decal", 278, BuildDecal).When = () => TexTab == TextureTab.Decals;
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(panel, m.ToString(), 154, s => BuildMap(s, m));
-        LayoutSections(panel);
+            AddSection(panel, m.ToString(), 154, s => BuildMap(s, m)).When = () => TexTab == TextureTab.Body;
+        SetTextureTab(TextureTab.Body);
         panel.Scroll.ResetPosition();
+    }
+
+    private void SetTextureTab(TextureTab t)
+    {
+        TexTab = t;
+        textureTabs[(int)t]?.SetChecked(true);
+        colourTarget = null; // the marker goes to the new target's colour
+        LayoutSections(paintPanel);
+    }
+
+    /// <summary>The palette shows on Body, and on Parts and Decals once one is picked that it can colour.</summary>
+    private bool ColoursShown() => TexTab switch
+    {
+        TextureTab.Parts => DevScene.Parts is { SelectedPaintable: true },
+        TextureTab.Decals => DevScene.Painter?.Decals?.Selected != null,
+        _ => true,
+    };
+
+    // ------------------------------------------------------------------ Texture > Parts
+
+    private UILabel partPaintLabel;
+    private KAButton likeBody;
+    private string partPaintShown;
+
+    private void BuildPartPaint(Section s)
+    {
+        partPaintLabel = Label(s.Body, "Which", 0, -22, ScrollWidth - 16, 40, 16, "", Faint, lines: 2);
+        likeBody = Button(s.Body, "LikeBody", 0, -76, 220, 40, "Same as the body", 18, () => DevScene.Parts?.SelectedLikeBody(), scale: 0.72f);
+    }
+
+    private void TickPartPaint()
+    {
+        Parts parts = DevScene.Parts;
+        string text = parts is not { HasSelection: true } ? "Click a part on the dragon to give it its own colours"
+            : !parts.SelectedPaintable ? parts.SelectedName + ": a clay part, it has no paint"
+            : parts.SelectedColors == null ? parts.SelectedName + ": the body's colours" : parts.SelectedName + ": its own colours";
+        if (text != partPaintShown)
+        {
+            partPaintShown = text;
+            Show(partPaintLabel, text);
+        }
+        bool can = parts is { SelectedPaintable: true } && parts.SelectedColors != null;
+        if ((likeBody.GetState() == KAUIState.DISABLED) == can)
+            likeBody.SetDisabled(!can);
+    }
+
+    // ------------------------------------------------------------------ Texture > Decals
+
+    public const string DecalsName = "dragon-studio-decals";
+    private UILabel decalLabel;
+    private UISlider decalSize, decalTurn, decalOpacity;
+    private KAButton decalRemove, decalImage;
+    private string decalShown;
+    private const float MinDecal = Decals.MinSize, MaxDecal = Decals.MaxSize;
+    private static readonly List<string> decalFiles = new(); // images chosen for decals (tiles after the shapes)
+    private static int decalFilesVersion;
+
+    private void BuildDecal(Section s)
+    {
+        Transform b = s.Body;
+        decalLabel = Label(b, "Which", 0, -20, ScrollWidth - 16, 36, 16, "", Faint, lines: 2);
+        Label(b, "SizeLabel", -96, -62, 70, 30, 16, "Size", Faint);
+        decalSize = Slider(b, "Size", 30, -62, 170, v => EditDecal(d => d.Size = MinDecal * Mathf.Pow(MaxDecal / MinDecal, v)));
+        Label(b, "TurnLabel", -96, -104, 70, 30, 16, "Turn", Faint);
+        decalTurn = Slider(b, "Turn", 30, -104, 170, v => EditDecal(d => d.Angle = Mathf.Round(v * 360)));
+        Label(b, "OpacityLabel", -96, -146, 70, 30, 16, "Opacity", Faint);
+        decalOpacity = Slider(b, "Opacity", 30, -146, 170, v => EditDecal(d => d.Opacity = Mathf.Round(v * 100) / 100));
+        decalImage = Button(b, "Image", 0, -194, 220, 40, "Change image…", 18, ChooseDecalImage, scale: 0.72f);
+        decalRemove = Button(b, "Remove", 0, -242, 220, 40, "Remove", 18, () =>
+        {
+            Decals d = DevScene.Painter?.Decals;
+            d?.Remove(d.Selected);
+        }, scale: 0.72f);
+    }
+
+    private void EditDecal(Action<Decal> edit)
+    {
+        Decals decals = DevScene.Painter?.Decals;
+        if (decals?.Selected is not { } d)
+            return;
+        edit(d);
+        decals.Changed(d, save: false);
+        saveOnRelease = () => decals.Save();
+    }
+
+    private void TickDecal()
+    {
+        Decals decals = DevScene.Painter?.Decals;
+        Decal d = decals?.Selected;
+        string text = decals == null ? "No body to paint on" : d == null
+            ? (decals.All.Count == 0 ? "Drag a decal from the right onto the dragon" : "Click a decal on the dragon, or drag a new one on")
+            : Decals.Title(d.Image) + "   (drag it, the wheel sizes it, Delete removes it)";
+        if (text != decalShown)
+        {
+            decalShown = text;
+            Show(decalLabel, text);
+        }
+        foreach (KAButton button in new[] { decalRemove, decalImage })
+            if ((button.GetState() == KAUIState.DISABLED) == (d != null))
+                button.SetDisabled(d == null);
+        if (d != null && !Input.GetMouseButton(0))
+        {
+            syncingSliders = true;
+            decalSize.value = Mathf.Log(d.Size / MinDecal) / Mathf.Log(MaxDecal / MinDecal);
+            decalTurn.value = Mathf.Repeat(d.Angle, 360) / 360;
+            decalOpacity.value = Mathf.Clamp01(d.Opacity);
+            syncingSliders = false;
+        }
+    }
+
+    /// <summary>An image for the selected decal (or, none selected, a new tile to drag on), from the Textures folder
+    /// or anywhere: PNG with transparency, white parts take the decal's colour.</summary>
+    private void ChooseDecalImage()
+    {
+        FileDialog.Choose("Decal: choose an image", Painter.TexturesDir, folder: false, file =>
+        {
+            if (string.IsNullOrEmpty(file))
+                return; // cancelled
+            string stored = string.Equals(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(file)),
+                System.IO.Path.GetFullPath(Painter.TexturesDir), StringComparison.OrdinalIgnoreCase) ? System.IO.Path.GetFileName(file) : file;
+            if (!decalFiles.Contains(stored))
+            {
+                decalFiles.Add(stored);
+                decalFilesVersion++;
+            }
+            Decals decals = DevScene.Painter?.Decals;
+            if (decals?.Selected is { } d)
+            {
+                d.Image = stored;
+                decals.Changed(d, save: true);
+            }
+        });
+    }
+
+    /// <summary>On the right in Texture > Decals: the shapes and your images, to drag onto the dragon.</summary>
+    private void BuildDecalsPanel()
+    {
+        Node tiles = Ui.Section("Decals", Ui.Stack(
+                Ui.Each(() => (decalFilesVersion, DevScene.Painter?.Decals), DecalTiles).Columns(3, 12).Gap(10),
+                Ui.Label("Drag a decal onto the dragon", 16, Faint),
+                Ui.Label("Your own: a PNG, its white\ntakes the decal's colour", 14, Faint).Centered())
+            .Centered().Gap(10));
+        Ui.Show(DecalsName, Ui.Panel(Ui.Scroll(tiles), RightWidth, Height).If(() => Mode == StudioMode.Paint && TexTab == TextureTab.Decals),
+            Edge.Right, depth: 10, layer: layer);
+    }
+
+    private static readonly Dictionary<string, Texture2D> decalIcons = new();
+
+    private IEnumerable<Node> DecalTiles()
+    {
+        foreach (string shape in Decals.Shapes)
+        {
+            string image = shape;
+            yield return Ui.Tile(Decals.Icon(shape), Decals.Title(shape)).OnPress(() => DevScene.Painter?.Decals?.BeginPlacing(image));
+        }
+        foreach (string file in decalFiles)
+        {
+            string image = file;
+            yield return Ui.Tile(FileIcon(file), Decals.Title(file)).OnPress(() => DevScene.Painter?.Decals?.BeginPlacing(image));
+        }
+        yield return Ui.Tile(null, "Your image").Symbol("+", new Color(0.98f, 0.73f, 0.21f)).OnClick(ChooseDecalImage);
+    }
+
+    private static Texture2D FileIcon(string image)
+    {
+        if (decalIcons.TryGetValue(image, out Texture2D had) && had != null)
+            return had;
+        string file = System.IO.Path.Combine(Painter.TexturesDir, image);
+        Texture2D t = new(2, 2, TextureFormat.RGBA32, false);
+        try
+        {
+            if (System.IO.File.Exists(file))
+                t.LoadImage(System.IO.File.ReadAllBytes(file));
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogError($"decals: couldn't read {file}: {e.Message}");
+        }
+        return decalIcons[image] = t;
     }
 
     /// <summary>A clipped panel above the sidebar's, moved by a scroll view (wheel and scrollbar; no dragging: the
@@ -1376,6 +1580,14 @@ internal sealed class StudioUi
         float y = panel.Top - 4;
         foreach (Section s in panel.Sections)
         {
+            bool shown = s.When?.Invoke() ?? true;
+            s.WasShown = shown;
+            s.Header.gameObject.SetActive(shown);
+            if (!shown)
+            {
+                s.Body.gameObject.SetActive(false);
+                continue;
+            }
             s.Header.localPosition = new Vector3(panel.X, y - HeaderHeight / 2f, 0);
             s.Arrow.localRotation = Quaternion.Euler(0, 0, s.Open ? 0 : 90); // down when open, right when closed
             if (s.Header.GetComponent<KAToggleButton>() is { } toggle && toggle.IsChecked() == s.Open)
@@ -1403,6 +1615,45 @@ internal sealed class StudioUi
     private readonly UIWidget[] swatches = new UIWidget[3];
     private int slot;
     private bool picking, picked, markerPlaced;
+    private Color lastPicked;
+    private object colourTarget; // what the palette colours: the painter (the body), a part, a decal
+
+    private object ColourTarget() => TexTab switch
+    {
+        TextureTab.Parts when DevScene.Parts is { SelectedPaintable: true } parts => parts.SelectedKey,
+        TextureTab.Decals when DevScene.Painter?.Decals?.Selected is { } d => d,
+        _ => DevScene.Painter,
+    };
+
+    /// <summary>A slot's colour on what the palette colours now (a part without its own: the body's).</summary>
+    private Color TargetColor(int i)
+    {
+        Painter painter = DevScene.Painter;
+        if (painter == null)
+            return Color.white;
+        if (TexTab == TextureTab.Parts && DevScene.Parts is { SelectedPaintable: true } parts)
+            return parts.SelectedColors?[i] ?? painter.GetColor(i);
+        if (TexTab == TextureTab.Decals && painter.Decals?.Selected is { } d)
+            return d.Color;
+        return painter.GetColor(i);
+    }
+
+    private void SetTargetColor(Color c, bool save)
+    {
+        Painter painter = DevScene.Painter;
+        if (painter == null)
+            return;
+        c.a = 1;
+        if (TexTab == TextureTab.Parts && DevScene.Parts is { SelectedPaintable: true } parts)
+            parts.SetSelectedColor(slot, c, new[] { painter.GetColor(0), painter.GetColor(1), painter.GetColor(2) }, save);
+        else if (TexTab == TextureTab.Decals && painter.Decals?.Selected is { } d)
+        {
+            d.Color = c;
+            painter.Decals.Changed(d, save);
+        }
+        else if (TexTab == TextureTab.Body)
+            painter.SetColor(slot, c, save);
+    }
     private Color32[] palettePixels;
 
     private void BuildColours(Section section)
@@ -1546,9 +1797,31 @@ internal sealed class StudioUi
         if (HasMouse && wheel != 0 && !picking)
             paintPanel.Scroll.Scroll(wheel * 0.1f); // as NGUI's own wheel delta: a tenth per notch
 
+        TickPartPaint();
+        TickDecal();
+        foreach (Section sec in paintPanel.Sections) // a tab's sections that come and go (the palette with a selection)
+            if (sec.When != null && sec.When() != sec.WasShown)
+            {
+                LayoutSections(paintPanel);
+                break;
+            }
+        object target = ColourTarget();
+        if (!ReferenceEquals(target, colourTarget))
+        {
+            colourTarget = target;
+            bool one = target is Decal; // a decal has one colour
+            if (one)
+                SelectSlot(0);
+            for (int i = 1; i < 3; i++)
+                slotButtons[i].gameObject.SetActive(!one);
+            slotButtons[0].transform.localPosition = new Vector3(one ? 0 : -84, slotButtons[0].transform.localPosition.y, 0);
+            if (slotButtons[0].GetComponentInChildren<UILabel>(true) is { } first)
+                Show(first, one ? "Colour" : Painter.Slots[0]);
+            markerPlaced = false;
+        }
         for (int i = 0; i < 3; i++)
-            if (swatches[i].color != painter.GetColor(i))
-                swatches[i].color = painter.GetColor(i);
+            if (swatches[i].color != TargetColor(i))
+                swatches[i].color = TargetColor(i);
         foreach (Section s in paintPanel.Sections)
         {
             if (s.Map is not { } m)
@@ -1571,7 +1844,8 @@ internal sealed class StudioUi
             PlaceMarker();
         if (picking && Input.GetMouseButton(0))
         {
-            painter.SetColor(slot, Pick(), save: false);
+            lastPicked = Pick();
+            SetTargetColor(lastPicked, save: false);
             picked = true;
         }
         else
@@ -1580,7 +1854,7 @@ internal sealed class StudioUi
             if (picked) // released: save once
             {
                 picked = false;
-                painter.Save();
+                SetTargetColor(lastPicked, save: true);
             }
         }
     }
@@ -1604,7 +1878,7 @@ internal sealed class StudioUi
         if (painter == null || palette?.mainTexture is not Texture2D tex)
             return;
         palettePixels ??= tex.GetPixels32();
-        Color32 want = painter.GetColor(slot);
+        Color32 want = TargetColor(slot);
         int best = 0, bestD = int.MaxValue;
         for (int i = 0; i < palettePixels.Length; i++)
         {

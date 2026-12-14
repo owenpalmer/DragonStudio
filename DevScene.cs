@@ -157,6 +157,7 @@ internal static class DevScene
             Lighten(); // the dev boot only: the game's own session needs its physics and frame rate
         Hooks.Set(Tick, null, OnPostRender); // labels and help: the sidebar (NGUI)
         Host.StartCoroutine(LoadDragon(root.transform));
+        Host.StartCoroutine(Backdrop.Build(ground)); // grass and the game's paved circle (taken once, then kept)
         Ui = new StudioUi();
         Host.StartCoroutine(Ui.Load()); // its objects are a root of this scene too
         return "dev scene built";
@@ -195,6 +196,7 @@ internal static class DevScene
         SoDMods.SodUi.Ui.Hide(StudioUi.BarName); // their roots were in the scene too
         SoDMods.SodUi.Ui.Hide(StudioUi.LeftName);
         SoDMods.SodUi.Ui.Hide(StudioUi.RightName);
+        SoDMods.SodUi.Ui.Hide(StudioUi.DecalsName);
         DragonBrowser.Close();
         DesignBrowser.Close();
         Pet = null;
@@ -251,9 +253,11 @@ internal static class DevScene
             bool making = Maker?.Busy ?? false;
             // Shape mode: bones, controls and parts on the dragon at once, one of them selected. What's under the mouse:
             // a drag in progress, then the selection's handles, then a part, then a bone or control.
+            bool texture = Ui != null && Ui.Mode == StudioMode.Paint;
             if (Parts != null)
             {
                 Parts.Active = shape && !making;
+                Parts.Painting = texture && Ui.TexTab == TextureTab.Parts; // a click picks a part to colour
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
                 Parts.KeysBlocked = typing;
             }
@@ -261,6 +265,7 @@ internal static class DevScene
             {
                 Editor.Active = shape && !(Maker?.Fitting ?? false);
                 Editor.ShowBones = Ui != null && Ui.ShowBones;
+                Editor.HoldStill = texture; // Shape and Texture: still; Animations: playing
                 Editor.Quiet = making;
                 Editor.MouseBlocked = uiHasMouse || making || (Parts?.OwnsLeftButton ?? false);
                 Editor.ObjectsBlocked = Parts?.HasMouse ?? false; // last frame's: parts are picked after the editor poses
@@ -277,6 +282,7 @@ internal static class DevScene
             }
             Parts?.Tick(camera); // on the dragon as the editor posed it
             Maker?.Tick(camera, Parts);
+            Painter?.Decals?.Tick(camera, active: texture && Ui.TexTab == TextureTab.Decals, mouseBlocked: uiHasMouse, keysBlocked: typing);
             Painter?.Tick();
             PlayOnce();
             if (ground != null) // the feet stay on the ground: it moves to meet them
@@ -303,7 +309,8 @@ internal static class DevScene
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
             UpdateCamera(mouse: !uiHasMouse,
-                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false),
+                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false) &&
+                            !(texture && (Painter?.Decals?.OwnsWheel ?? false)),
                 keys: keys && !making);
         }
         catch (Exception e)

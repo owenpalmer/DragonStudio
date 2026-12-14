@@ -82,6 +82,9 @@ internal sealed class Parts
         /// moving, sizing and removing one does the same to the other. Off: edited on its own (a twin it has stays,
         /// edited apart). On for parts dragged in from the shapes, off for the dragon's own spikes.</summary>
         public bool Mirroring;
+        /// <summary>Its own Skin, Pattern and Details colours (Texture > Parts); null: the body's. Only parts drawn with
+        /// the dragon's materials have them (<see cref="PartShape.OwnLook"/>).</summary>
+        public Color[] Colors;
         public Transform T => Go.transform;
     }
 
@@ -158,6 +161,10 @@ internal sealed class Parts
 
     /// <summary>Shape mode (and not making a part): parts can be picked, moved, sized and removed.</summary>
     public bool Active { get; set; }
+
+    /// <summary>Texture mode's Parts tab: parts light up under the mouse and a click selects one (to colour it); no
+    /// handles, nothing moves.</summary>
+    public bool Painting { get; set; }
 
     /// <summary>The mouse is on the UI, or on the bone editor's handles: no new presses or hovering (a drag carries on).</summary>
     public bool MouseBlocked { get; set; }
@@ -525,6 +532,11 @@ internal sealed class Parts
     public void Tick(Camera camera)
     {
         Animate(); // bone parts take this frame's pose before anything is picked or placed on them
+        if (!Active && Painting && drag == null)
+        {
+            TickPainting(camera);
+            return;
+        }
         if (!Active)
         {
             if (drag != null)
@@ -1078,6 +1090,100 @@ internal sealed class Parts
             p.Material.color = c;
     }
 
+    // ------------------------------------------------------------------ colours (Texture > Parts)
+
+    private static readonly int[] ColorIds =
+        { Shader.PropertyToID("_PrimaryColor"), Shader.PropertyToID("_SecondaryColor"), Shader.PropertyToID("_TertiaryColor") };
+    private MaterialPropertyBlock block;
+    private bool paintPress;
+
+    /// <summary>The selected part can have colours of its own (it's drawn with the dragon's materials, not clay).</summary>
+    public bool SelectedPaintable => selected is { Kind.OwnLook: true };
+
+    /// <summary>The selected part's own colours (null: the body's).</summary>
+    public Color[] SelectedColors => selected?.Colors;
+
+    /// <summary>A slot's colour on the selected part (and its twin, if mirrored); its other slots start from the body's.</summary>
+    public void SetSelectedColor(int slot, Color color, Color[] body, bool save)
+    {
+        if (!SelectedPaintable)
+            return;
+        foreach (Part p in SelectedPair())
+        {
+            p.Colors ??= (Color[])body.Clone();
+            p.Colors[slot] = color;
+            ApplyColors(p);
+        }
+        if (save)
+            Save();
+    }
+
+    /// <summary>The selected part (and its twin) painted as the body again.</summary>
+    public void SelectedLikeBody()
+    {
+        foreach (Part p in SelectedPair())
+        {
+            p.Colors = null;
+            ApplyColors(p);
+        }
+        Save();
+    }
+
+    private IEnumerable<Part> SelectedPair()
+    {
+        if (selected == null)
+            yield break;
+        yield return selected;
+        if (selected is { Mirroring: true, Twin: { } twin })
+            yield return twin;
+    }
+
+    /// <summary>Its colours over the shared materials, on its renderer only: the body's maps (and the painter's changes
+    /// to them) still show through. None: the materials' own (the body's colours).</summary>
+    private void ApplyColors(Part p)
+    {
+        if (p.Renderer == null || !p.Kind.OwnLook)
+            return;
+        if (p.Colors == null)
+        {
+            p.Renderer.SetPropertyBlock(null);
+            return;
+        }
+        block ??= new MaterialPropertyBlock();
+        block.Clear();
+        for (int i = 0; i < 3; i++)
+            block.SetColor(ColorIds[i], p.Colors[i]);
+        p.Renderer.SetPropertyBlock(block);
+    }
+
+    /// <summary>Texture > Parts: the part under the mouse lights up; a click selects it, a click off the parts lets go.</summary>
+    private void TickPainting(Camera camera)
+    {
+        gizmo.Hide();
+        Vector2 mouse = Input.mousePosition;
+        Ray ray = camera.ScreenPointToRay(mouse);
+        hover = MouseBlocked || OverUi ? null : PickPart(camera, mouse, ray);
+        if (Input.GetMouseButtonDown(0) && !MouseBlocked && !OverUi)
+        {
+            paintPress = true;
+            pressedOn = hover;
+            pressAt = mouse;
+        }
+        if (paintPress && !Input.GetMouseButton(0))
+        {
+            paintPress = false;
+            if ((mouse - pressAt).magnitude < 5 * Screen.height / 600f)
+            {
+                if (pressedOn != null)
+                    Select(pressedOn);
+                else
+                    selected = null;
+            }
+            pressedOn = null;
+        }
+        Tint();
+    }
+
     // ------------------------------------------------------------------ parts
 
     private Part Make(string shape, PartShape kind)
@@ -1108,6 +1214,7 @@ internal sealed class Parts
             p.Material ??= GlowMaterial();
             p.Plain = p.Renderer.sharedMaterials;
             p.Glowing = p.Material != null ? p.Plain.Concat(new[] { p.Material }).ToArray() : p.Plain; // draws the last submesh again
+            ApplyColors(p);
             return;
         }
         go.AddComponent<MeshFilter>().sharedMesh = kind.Mesh;
@@ -1122,6 +1229,7 @@ internal sealed class Parts
             p.Glowing = p.Material != null ? new[] { own, p.Material } : p.Plain;
             r.sharedMaterials = p.Plain;
             p.Renderer = r;
+            ApplyColors(p);
             return;
         }
         Material m = p.Material ?? (shader != null ? new Material(shader) : r.material);
@@ -1964,6 +2072,8 @@ internal sealed class Parts
                     sb.Append(", \"inPlace\": true");
                 if (p.Mirroring != (p.Kind.Island == null))
                     sb.Append(", \"mirroring\": ").Append(p.Mirroring ? "true" : "false"); // where the skin had it: placed from the skin again when loaded
+                if (p.Colors != null) // its own colours: Skin, Pattern, Details as r g b
+                    sb.Append(", \"colors\": ").Append(Numbers(p.Colors.SelectMany(c => new[] { c.r, c.g, c.b }).ToArray()));
                 if (p.On is { } a) // where it sits on the skin: triangle, point in it, offset, turn (in the triangle's frame)
                     sb.Append(", \"onSkin\": ").Append("[" + string.Join(", ", new[] { a.A, a.B, a.C }.Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray()) + ", " +
                                                       string.Join(", ", new[] { a.U, a.V, a.Offset.x, a.Offset.y, a.Offset.z, a.Turn.x, a.Turn.y, a.Turn.z, a.Turn.w }.Select(N).ToArray()) + "]");
@@ -2023,6 +2133,13 @@ internal sealed class Parts
                 Part p = Make(shape, kind);
                 // Without it: pointing along the skin (parts saved before there was a choice were placed that way).
                 p.KeepsAngle = Regex.IsMatch(o, "\"keepsAngle\"\\s*:\\s*true");
+                if (Floats(o, "colors") is { Length: 9 } cs)
+                {
+                    p.Colors = new Color[3];
+                    for (int c = 0; c < 3; c++)
+                        p.Colors[c] = new Color(cs[3 * c], cs[3 * c + 1], cs[3 * c + 2]);
+                    ApplyColors(p);
+                }
                 SetOtherSide(p, Regex.IsMatch(o, "\"otherSide\"\\s*:\\s*true"));
                 Match mirroring = Regex.Match(o, "\"mirroring\"\\s*:\\s*(true|false)");
                 if (mirroring.Success)

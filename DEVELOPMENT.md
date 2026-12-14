@@ -658,6 +658,42 @@ pet has loaded (`SanctuaryPet.mPetLoadDone`: the animation set's clips are added
 and PhotoPose, are there before, which is too early with a cold cache), the pet's own behaviours (AI, following the avatar, meters) are switched off and the Animation
 component plays on its own.
 
+## Texture tabs, part colours, decals (`StudioUi.cs`, `Parts.cs`, `Decals.cs`)
+
+- **Tabs** (`StudioUi.TexTab`): sections have a `When`; `LayoutSections` hides the others. The Colours section paints
+  whatever `ColourTarget()` says: the body, the selected part, or the selected decal (one slot, "Colour").
+- **Part colours**: `Part.Colors` (null = the body's), set per renderer with a `MaterialPropertyBlock`
+  (`_PrimaryColor`, `_SecondaryColor`, `_TertiaryColor`) so the shared materials stay; saved as `"colors"` (9
+  floats) in `parts.json`. The twin gets them too when mirroring. Picking is `Parts.Painting` (the Parts tab).
+- **Decals** (`decals.json`, per design): image (a built-in shape's name, a file in Textures, or a full path),
+  colour, size (a share of the body mesh's bounds, 0.03 new), angle, opacity, and where: a body triangle's three
+  vertex indices and barycentric U,V, so it stays put through shaping. Painted on the CPU into copies of the Detail
+  and Mask maps (`Painter.PaintDecals`, at most every 0.12 s while something changes): detail = image × colour and
+  mask = red ("the detail's own colour"), blended by the image's alpha × opacity. Projection is in rest-pose mesh
+  space: the triangles inside the decal's square, facing it (normal · decal normal > 0.3), are rasterised in UV space.
+- **UV overlap**: the Nadder's teeth share the jaw's texels. Triangles are grouped into connected pieces
+  (union-find over shared, position-welded vertices); a decal skips every texel that another piece's triangles also
+  cover (`Pieces`, `Cover`, the `skip` set), or a jaw decal shows on the teeth.
+- **Holding still**: `BoneEditor.HoldStill` keeps the pose blend at the default pose in Texture, as Shape does.
+
+## Backdrop (`Backdrop.cs`)
+
+The floor: New Berk's plaza fountain slab ("FountainBase") on drawn grass. That mesh is also the Bewilderbeast stable's
+"Stable03" (64 MB level against New Berk's 180), so the first studio loads that level additively, after the dragon:
+its roots are switched off in `sceneLoaded`, the piece's range of the statically batched (unreadable) mesh is read
+back with `Mesh.GetVertexBuffer`/`GetIndexBuffer`, kept in `config/DragonStudio/backdrop/platform.mesh`, and the
+level unloaded and its bundle released. The stone (New Berk's plain grey, tiled 4×4; the stable's is scorched rock)
+and the grass are drawn in code.
+
+What a borrowed level does when it wakes (objects get Awake and OnEnable before `sceneLoaded`; never Start):
+- **CoCommonLevel.Awake** (every level's manager) re-initialises the profile, inventory, money and MMO client; in the
+  dev boot those requests fail and the game shows "There was an internal server error" (2 launches of 2). Skipped
+  while `Backdrop.Taking` (a Harmony prefix).
+- **Singletons** (`UiChatHistory`, `UserNotifyDragonTicket` set `mInstance = this`): the game's components' static
+  Unity-object fields are snapshotted before and put back where the level's objects took them over.
+- **Persistent sound channels** (`SnChannel._Persistent` calls `DontDestroyOnLoad` in Awake) escape the unload: new
+  roots of the don't-destroy-on-load scene with an `SnChannel` are destroyed.
+
 ## Layout
 
 - `Plugin.cs`: the plugin, the Mods tab switch hooks, `Patches.Install` (idempotent; in the dev scene it rebuilds the
@@ -675,7 +711,9 @@ component plays on its own.
   the hint line and the help window still by hand), copies of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
 - `PartGizmo.cs`: the selected part's handles (arrows and ball: their meshes, placing and picking them).
-- `Painter.cs`: colours, texture maps, the paint file.
+- `Painter.cs`: colours, texture maps, the paint file; paints the decals into copies of the maps.
+- `Decals.cs`: decals (placing, picking, sizing, the frame, painting into UV space, `decals.json`).
+- `Backdrop.cs`: the floor (the slab taken from the game, the stone and grass drawn).
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
 - **Releasing**: the version in `DragonStudio.csproj` and `Plugin.cs`, a `## <version>` section in `CHANGELOG.md`
   (its release notes), then `git tag v<version> && git push origin v<version>`: the Build workflow
