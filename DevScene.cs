@@ -147,6 +147,9 @@ internal static class DevScene
         GameObject root = new(RootName);
         root.transform.position = Origin;
         pivot = Origin + new Vector3(0, 1.5f, 0);
+        floorLow = false;
+        floorAlpha = floorAlphaShown = 1;
+        floorLooks.Clear();
         camera = BuildStage(root.transform);
         // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
         // lives in the startup and game scenes, not here, so show the system cursor.
@@ -285,8 +288,7 @@ internal static class DevScene
             Painter?.Decals?.Tick(camera, active: texture && Ui.TexTab == TextureTab.Decals, mouseBlocked: uiHasMouse, keysBlocked: typing);
             Painter?.Tick();
             PlayOnce();
-            if (ground != null) // the feet stay on the ground: it moves to meet them
-                ground.localPosition = new Vector3(0, Editor?.GroundShift ?? 0, 0);
+            PlaceGround();
             bool keys = !typing;
             if (keys && shape && !making && Input.GetKeyDown(KeyCode.M)) // the selected part's mirroring, or the bones'
             {
@@ -344,6 +346,60 @@ internal static class DevScene
         Plugin.Log.LogError("dev scene: " + text);
     }
 
+    // ------------------------------------------------------------------ the floor, and the floor in flight
+
+    private const float FlyDrop = 4;         // metres the floor goes down while the dragon flies
+    private const float FloorFadeSeconds = 0.35f;
+    private static bool floorLow;            // where the floor is: down, for flight
+    private static float floorAlpha = 1, floorAlphaShown = 1;
+    private static readonly Dictionary<Material, (Shader Shader, int Queue)> floorLooks = new();
+
+    /// <summary>The feet stay on the ground: it moves to meet them. In a flight animation (Preview) the floor fades out,
+    /// goes <see cref="FlyDrop"/> down and fades back in, so the dragon flies over it (the user, 2026-12-14); back on
+    /// the ground, the same the other way.</summary>
+    private static void PlaceGround()
+    {
+        if (ground == null)
+            return;
+        bool flying = Ui != null && Ui.Mode == StudioMode.Play && StudioUi.Category(Clip) == "Flight";
+        float step = Time.unscaledDeltaTime / FloorFadeSeconds;
+        if (flying != floorLow)
+        {
+            floorAlpha = Mathf.Max(0, floorAlpha - step);
+            if (floorAlpha == 0)
+                floorLow = flying;
+        }
+        else
+            floorAlpha = Mathf.Min(1, floorAlpha + step);
+        float y = floorLow ? (Editor?.RestShift ?? 0) - FlyDrop : Editor?.GroundShift ?? 0; // in the air: no footsteps
+        ground.localPosition = new Vector3(0, y, 0);
+        FadeFloor(floorAlpha);
+    }
+
+    /// <summary>The floor's materials at <paramref name="alpha"/>: see-through (the game's transparent diffuse, the
+    /// slab drawn after the grass) while fading, their own shaders again when whole.</summary>
+    private static void FadeFloor(float alpha)
+    {
+        if (alpha == floorAlphaShown)
+            return;
+        floorAlphaShown = alpha;
+        bool whole = alpha >= 1;
+        Shader see = whole ? null : FindShader("Legacy Shaders/Transparent/Diffuse", "Unlit/Transparent");
+        foreach (Renderer r in ground.GetComponentsInChildren<Renderer>(true))
+        {
+            Material m = r.sharedMaterial;
+            if (m == null)
+                continue;
+            if (!floorLooks.TryGetValue(m, out var look))
+                floorLooks[m] = look = (m.shader, m.renderQueue);
+            m.shader = whole || see == null ? look.Shader : see;
+            m.renderQueue = whole ? look.Queue : 3000 + (r.name == "Backdrop platform" ? 1 : 0);
+            Color c = m.color;
+            c.a = alpha;
+            m.color = c;
+        }
+    }
+
     // ------------------------------------------------------------------ stage
 
     private static Camera BuildStage(Transform root)
@@ -352,7 +408,12 @@ internal static class DevScene
         RenderSettings.ambientSkyColor = new Color(0.55f, 0.6f, 0.7f);
         RenderSettings.ambientEquatorColor = new Color(0.45f, 0.45f, 0.45f);
         RenderSettings.ambientGroundColor = new Color(0.25f, 0.23f, 0.2f);
-        RenderSettings.fog = false;
+        // Distance fog in the sky's horizon colour: the grass fades into the sky, no edge. Squared exponential: the build
+        // has no linear fog variants (the game's levels don't use it). 0.006: 0.5% at 12 m, 7% at 45, 96% at 300.
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.ExponentialSquared;
+        RenderSettings.fogDensity = 0.006f;
+        RenderSettings.fogColor = Sky.Horizon;
 
         // Cheap on a slow machine (shadows and HDR halved the frame rate, 57 → 28 fps): no shadows, one per-pixel light
         // (the key); fill and rim per vertex.
@@ -392,6 +453,7 @@ internal static class DevScene
             cameraObject.AddComponent<AudioListener>();
         lastMouse = Input.mousePosition;
         PlaceCamera(cam);
+        Host.StartCoroutine(Sky.Put(cam, -(Quaternion.Euler(50, -35, 0) * Vector3.forward))); // its sun: the key light's
         return cam;
     }
 

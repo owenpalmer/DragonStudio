@@ -228,6 +228,9 @@ internal sealed class BoneEditor : IDisposable
     /// longer legs lower the ground instead of lifting the dragon, so the camera keeps its framing.</summary>
     public float GroundShift { get; private set; }
 
+    /// <summary>The design's part of <see cref="GroundShift"/> alone (the default pose's: no footsteps).</summary>
+    public float RestShift => restShift;
+
     // GroundShift = the design's part (the default pose's shift: no animation, changes only with the design, applied
     // at once) + the animation's part (what each frame adds to it: it bobs with every step, so it's smoothed twice).
     private float restShift, bob1, bob2;

@@ -703,6 +703,20 @@ What a borrowed level does when it wakes (objects get Awake and OnEnable before 
 - **Persistent sound channels** (`SnChannel._Persistent` calls `DontDestroyOnLoad` in Awake) escape the unload: new
   roots of the don't-destroy-on-load scene with an `SnChannel` are destroyed.
 
+## Sky, fog and the floor in flight (`Sky.cs`, `DevScene.PlaceGround`)
+
+- **Sky**: drawn here into the six faces of `Skybox/6 Sided` (the build has no procedural or panoramic sky shader),
+  512² each, on a background thread (a `Thread`: the game has a global class named `Task` that hides .NET's), then
+  put on the camera with a `Skybox` component (not `RenderSettings.skybox`). Face directions, as seen from inside:
+  Front +Z, Back -Z, Left +X, Right -X, Up +Y (its bottom edge meets Front), Down -Y. A gradient by elevation,
+  fbm clouds on a plane above (2D value noise of direction / height, so the faces meet), a glow at the key light's
+  sun. The plain background colour stays until it's ready.
+- **Fog**: squared exponential, density 0.006, the sky's horizon colour; the grass is 600 m across, so its edge is in
+  the fog. **Linear fog doesn't render**: the build strips the variants (the game's levels don't use it).
+- **Flight**: in Preview with a clip of the Flight category, the floor fades out (0.35 s), moves to the design's
+  rest shift minus 4 m (no footstep bob in the air) and fades back in; leaving flight, the reverse. Fading swaps the
+  floor's materials to `Legacy Shaders/Transparent/Diffuse` (queue 3000, the slab 3001) and back when whole.
+
 ## Layout
 
 - `Plugin.cs`: the plugin, the Mods tab switch hooks, `Patches.Install` (idempotent; in the dev scene it rebuilds the
@@ -716,13 +730,14 @@ What a borrowed level does when it wakes (objects get Awake and OnEnable before 
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the
   design and controls files.
 - `controls/<Species>.json`: each species' default controls (embedded in the DLL).
-- `StudioUi.cs`: the UI (the top bar and side panels through SodUi; the Texture and Animations pages, the part maker,
+- `StudioUi.cs` (mode `Play` is the Preview button): the UI (the top bar and side panels through SodUi; the Texture and Animations pages, the part maker,
   the hint line and the help window still by hand), copies of the game's widgets.
 - `Parts.cs`: parts added onto the dragon (placing on the skin, moving, sizing, lengthening), the parts file.
 - `PartGizmo.cs`: the selected part's handles (arrows and ball: their meshes, placing and picking them).
 - `Painter.cs`: colours, texture maps, the paint file; paints the decals into copies of the maps.
 - `Decals.cs`: decals (placing, picking, sizing, the frame, painting into UV space, `decals.json`).
 - `Backdrop.cs`: the floor (the slab taken from the game, the stone and grass drawn).
+- `Sky.cs`: the sky (drawn here) on the camera.
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
 - **Releasing**: the version in `DragonStudio.csproj` and `Plugin.cs`, a `## <version>` section in `CHANGELOG.md`
   (its release notes), then `git tag v<version> && git push origin v<version>`: the Build workflow

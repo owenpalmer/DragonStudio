@@ -253,7 +253,7 @@ internal sealed class StudioUi
             ("", "It reloads when you save the file"),
             ("Use default", "The game's own map again"),
         }),
-        ("Animations", new[]
+        ("Preview", new[]
         {
             ("Click an animation", "Play it"),
             ("Space / Backspace", "Next / previous"),
@@ -338,7 +338,7 @@ internal sealed class StudioUi
     private static string Title(StudioMode mode) => mode switch
     {
         StudioMode.Paint => "Texture",
-        StudioMode.Play => "Animations",
+        StudioMode.Play => "Preview",
         _ => mode.ToString(),
     };
 

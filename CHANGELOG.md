@@ -11,7 +11,9 @@ Each version's section is its release notes on the Releases page.
 - **Decals**: shapes or your own PNGs dragged onto the dragon and painted on its skin; moved, sized, turned, faded,
   coloured.
 - The dragon holds still in Texture, as in Shape.
-- **The floor**: New Berk's round stone slab on grass, in place of the grey squares.
+- **The scene**: New Berk's round stone slab on grass, under a sky, in place of the grey squares.
+- **Animations** is now **Preview**; in a flight animation the floor drops a few metres, so the dragon flies over it.
+- Decals follow the mouse smoothly (painted on the graphics card); the wheel zooms over them too.
 
 ## 0.1.0
 

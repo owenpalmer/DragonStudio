@@ -87,10 +87,10 @@ internal static class Backdrop
         Object.Destroy(lawn.GetComponent<Collider>());
         lawn.layer = ground.gameObject.layer;
         lawn.transform.SetParent(ground, false);
-        lawn.transform.localScale = Vector3.Scale(inverse, new Vector3(12, 1, 12)); // 120 m across
+        lawn.transform.localScale = Vector3.Scale(inverse, new Vector3(60, 1, 60)); // 600 m across: its edge is in the fog
         lawn.transform.localPosition = new Vector3(0, -height + 0.02f, 0);
         Material g = new(DevScene.FindShader("Legacy Shaders/Diffuse", "Mobile/Diffuse", "Standard", "Unlit/Texture")) { name = "Backdrop grass", mainTexture = grass };
-        g.mainTextureScale = new Vector2(120 / GrassMetres, 120 / GrassMetres);
+        g.mainTextureScale = new Vector2(600 / GrassMetres, 600 / GrassMetres);
         if (g.HasProperty("_Glossiness"))
             g.SetFloat("_Glossiness", 0);
         Renderer lr = lawn.GetComponent<Renderer>();

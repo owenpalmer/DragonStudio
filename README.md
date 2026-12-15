@@ -70,10 +70,11 @@ computer**: other players see your dragon as it always was, and nothing is sent 
   painted on the skin, where it lands. Drag it to move it; **Size** sizes it; **Turn** turns
   it; **Opacity** fades it; it takes the colour you pick (a PNG's white takes it; its transparency is kept).
   **Delete** or **Remove** takes it off.
-- **The floor**: the round stone slab from under New Berk's plaza fountain, on grass. Its shape is read from the
-  game's files the first time the studio opens (a few seconds, once).
+- **The scene**: the round stone slab from under New Berk's plaza fountain, on grass, under a sky. The slab's shape
+  is read from the game's files the first time the studio opens (a few seconds, once).
 
-- **Animations**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once.
+- **Preview**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once. In a
+  flight animation the floor fades away and comes back a few metres lower, so the dragon flies over it.
 
 - **Help**: the **?** button in the top bar lists every mouse move and key.
 - **In the game**: your dragons wear the design their model wears (**Wear in game**) wherever the game shows them: beside you, in the
@@ -109,7 +110,7 @@ in `BepInEx/config/DragonStudio/`.
    pick it.
 2. Click **Studio** (left of Stats). The studio opens with your dragon.
 
-3. Pick a mode in the top bar: **Shape**, **Texture** or **Animations**. The **?** (top right) explains the mouse and
+3. Pick a mode in the top bar: **Shape**, **Texture** or **Preview**. The **?** (top right) explains the mouse and
    keys. **Advanced** (folded, at the bottom of the right panel) has the controls list and **Show bones**, which draws
    the bones that aren't controls.
 4. **Designs** (top bar) lists your designs: open another, start a new one for any dragon, or choose which one your
