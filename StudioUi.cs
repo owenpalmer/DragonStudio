@@ -1391,7 +1391,7 @@ internal sealed class StudioUi
         Decal d = decals?.Selected;
         string text = decals == null ? "No body to paint on" : d == null
             ? (decals.All.Count == 0 ? "Drag a decal from the right onto the dragon" : "Click a decal on the dragon, or drag a new one on")
-            : Decals.Title(d.Image) + "   (drag it, the wheel sizes it, Delete removes it)";
+            : Decals.Title(d.Image) + "   (drag it to move it, Delete removes it)";
         if (text != decalShown)
         {
             decalShown = text;

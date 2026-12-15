@@ -309,8 +309,7 @@ internal static class DevScene
             if (keys && Input.GetKeyDown(KeyCode.Backspace))
                 Play(Pet, ClipIndex - 1);
             UpdateCamera(mouse: !uiHasMouse,
-                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false) &&
-                            !(texture && (Painter?.Decals?.OwnsWheel ?? false)),
+                wheelZooms: (Editor == null || !Editor.Active || !Editor.OwnsWheel) && !(Parts?.OwnsWheel ?? false),
                 keys: keys && !making);
         }
         catch (Exception e)

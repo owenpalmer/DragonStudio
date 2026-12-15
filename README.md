@@ -67,7 +67,7 @@ computer**: other players see your dragon as it always was, and nothing is sent 
   Three tabs: **Body** (all that), **Parts** (click a part on the dragon to give it its own colours, or the body's
   again with **Same as the body**) and **Decals** (below). The dragon holds still here, as in Shape.
 - **Decals**: drag a shape (spot, ring, stripes, star, scales, claws) or your own PNG onto the dragon and it's
-  painted on the skin, where it lands. Drag it to move it; the wheel over it, or **Size**, sizes it; **Turn** turns
+  painted on the skin, where it lands. Drag it to move it; **Size** sizes it; **Turn** turns
   it; **Opacity** fades it; it takes the colour you pick (a PNG's white takes it; its transparency is kept).
   **Delete** or **Remove** takes it off.
 - **The floor**: the round stone slab from under New Berk's plaza fountain, on grass. Its shape is read from the

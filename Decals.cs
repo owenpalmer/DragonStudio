@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace SoDMods.DragonStudio;
@@ -29,7 +30,7 @@ internal sealed class Decal
 /// the dragon as it stands at rest, so they stay put as it moves and is reshaped). Where a decal is, the mask says
 /// "the detail's own colour" (red), so it shows in its own colour over the Skin, Pattern and Details tints. The
 /// <see cref="Painter"/> owns this and puts the painted maps on the body; in Texture > Decals the mouse places, moves
-/// (drag), sizes (wheel over it) and removes (Delete) them.
+/// (drag) and removes (Delete) them; the wheel stays the camera's zoom (the user, 2026-12-14), the Size slider sizes.
 /// </summary>
 internal sealed class Decals
 {
@@ -52,7 +53,7 @@ internal sealed class Decals
     public Decal Selected, Hovered;
     /// <summary>Changes when a decal is added, removed or selected (the panel follows).</summary>
     public int Version { get; private set; }
-    /// <summary>The maps need painting again (the painter does it, a few times a second at most while dragging).</summary>
+    /// <summary>The maps need painting again (the painter does it, the same frame).</summary>
     public bool Dirty { get; private set; }
 
     private Decal placing, moving, pressed;
@@ -76,6 +77,12 @@ internal sealed class Decals
     public void Dispose()
     {
         Object.Destroy(baked);
+        foreach (var m in meshes.Values)
+            Object.Destroy(m.Mesh);
+        meshes.Clear();
+        foreach (var t in textures.Values)
+            Object.Destroy(t.Tex);
+        textures.Clear();
         if (frame != null)
             Object.Destroy(frame.gameObject);
     }
@@ -84,7 +91,6 @@ internal sealed class Decals
 
     // ------------------------------------------------------------------ editing
 
-    public bool OwnsWheel => Selected != null && Hovered == Selected;
 
     /// <summary>A shape pressed in the panel: it follows the mouse over the dragon until the button is let go (on the
     /// dragon: it stays and is selected; off it: it's dropped).</summary>
@@ -99,6 +105,11 @@ internal sealed class Decals
         if (d == null)
             return;
         All.Remove(d);
+        if (meshes.TryGetValue(d, out var mesh))
+        {
+            Object.Destroy(mesh.Mesh);
+            meshes.Remove(d);
+        }
         if (Selected == d)
             Selected = null;
         Hovered = null;
@@ -186,13 +197,6 @@ internal sealed class Decals
                 Selected = null;
                 Version++;
             }
-        }
-        float wheel = Input.mouseScrollDelta.y;
-        if (wheel != 0 && OwnsWheel && !mouseBlocked)
-        {
-            Selected.Size = Mathf.Clamp(Selected.Size * Mathf.Pow(1.1f, wheel), MinSize, MaxSize);
-            Dirty = true;
-            saveSoon = true;
         }
         if (!keysBlocked && Selected != null && Input.GetKeyDown(KeyCode.Delete))
             Remove(Selected);
@@ -353,71 +357,240 @@ internal sealed class Decals
         frame.enabled = true;
     }
 
-    // ------------------------------------------------------------------ painting the maps
+    // ------------------------------------------------------------------ painting the maps (on the graphics card)
 
-    /// <summary>Paints every decal into a map's pixels (<paramref name="mask"/>: the colour mask, else the detail map).</summary>
-    public void Paint(Color32[] px, int w, int h, bool mask)
+    // Painted every frame something changes (the user, 2026-12-14: dragging was laggy; the CPU took 60-90 ms a
+    // repaint for 5 decals on 1024² maps, a few times a second). Each decal is a mesh in the map's UV space: the
+    // body's triangles it covers, placed at their UVs, carrying where they are in the decal's image (exact: a triangle's
+    // rest-pose points are affine in its UVs, and the projection is linear). UI/Default draws them: texture × colour,
+    // alpha-blended, and its colour mask set to RGB so the maps' alpha stays.
+
+    private static Material brush;
+    private static Mesh quad;
+    private readonly Dictionary<Decal, (string Key, Mesh Mesh)> meshes = new();
+    private readonly Dictionary<string, (Texture2D Tex, DateTime Time)> textures = new();
+    private readonly Dictionary<(int, int), bool[]> sharedTexels = new();
+    private int[] tris;
+    private const int Pad = 2;        // transparent pixels round each image: outside the decal's square is clear
+    private const float Skirt = 1.5f; // texels past a UV seam, or the seam shows a line of the map under it
+
+    private int[] Triangles => tris ??= skin.sharedMesh.GetTriangles(submesh);
+
+    private static Material Brush
+    {
+        get
+        {
+            if (brush != null)
+                return brush;
+            Shader shader = Shader.Find("UI/Default") ?? Shader.Find("Sprites/Default");
+            brush = new Material(shader) { name = "Decal brush", hideFlags = HideFlags.HideAndDontSave };
+            brush.SetFloat("_ColorMask", 14); // R, G and B
+            return brush;
+        }
+    }
+
+    private static Mesh Quad => quad != null ? quad : quad = new Mesh
+    {
+        name = "Decal restore quad",
+        vertices = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0) },
+        uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) },
+        colors32 = new[] { new Color32(255, 255, 255, 255), new Color32(255, 255, 255, 255), new Color32(255, 255, 255, 255), new Color32(255, 255, 255, 255) },
+        triangles = new[] { 0, 1, 2, 0, 2, 3 },
+        hideFlags = HideFlags.HideAndDontSave,
+    };
+
+    /// <summary>Draws every decal into <paramref name="map"/>, which already holds the map under them
+    /// (<paramref name="mask"/>: the colour mask, painted red, "the detail's own colour"; else the detail map, painted
+    /// image × colour). <paramref name="restore"/>: the map under them where only those texels are opaque, drawn last
+    /// (<see cref="Shared"/>).</summary>
+    public void Draw(RenderTexture map, bool mask, Texture restore)
     {
         if (All.Count == 0 || uvs.Length != verts.Length)
             return;
-        int[] tri = skin.sharedMesh.GetTriangles(submesh);
-        int[] piece = Pieces(tri);
-        var on = new List<(int I, Vector2 D0, Vector2 D1, Vector2 D2)>();
-        var shared = new HashSet<int>();
+        Material m = Brush;
+        RenderTexture was = RenderTexture.active;
+        RenderTexture.active = map;
+        GL.PushMatrix();
+        GL.LoadOrtho();
         foreach (Decal d in All)
         {
-            if (Pixels(d.Image) is not { } img)
-                continue;
-            Frame(d, out Vector3 centre, out Vector3 n, out Vector3 right, out Vector3 up);
-            float size = d.Size * meshSize, reach = size * 0.6f;
-            Color32 tint = d.Color;
             float opacity = Mathf.Clamp01(d.Opacity);
-            if (opacity <= 0)
+            if (opacity <= 0 || ImageTexture(d.Image) is not { } tex || MeshFor(d, tex, map.width, map.height) is not { } mesh)
                 continue;
-            on.Clear();
-            for (int i = 0; i + 2 < tri.Length; i += 3)
-            {
-                int i0 = tri[i], i1 = tri[i + 1], i2 = tri[i + 2];
-                Vector3 o0 = verts[i0] - centre, o1 = verts[i1] - centre, o2 = verts[i2] - centre;
-                float s0 = Vector3.Dot(o0, right) / size + 0.5f, s1 = Vector3.Dot(o1, right) / size + 0.5f, s2 = Vector3.Dot(o2, right) / size + 0.5f;
-                if (s0 < 0 && s1 < 0 && s2 < 0 || s0 > 1 && s1 > 1 && s2 > 1)
-                    continue;
-                float t0 = Vector3.Dot(o0, up) / size + 0.5f, t1 = Vector3.Dot(o1, up) / size + 0.5f, t2 = Vector3.Dot(o2, up) / size + 0.5f;
-                if (t0 < 0 && t1 < 0 && t2 < 0 || t0 > 1 && t1 > 1 && t2 > 1)
-                    continue;
-                if (Mathf.Abs(Vector3.Dot(o0, n)) > reach && Mathf.Abs(Vector3.Dot(o1, n)) > reach && Mathf.Abs(Vector3.Dot(o2, n)) > reach)
-                    continue;
-                if (norms.Length == verts.Length && Vector3.Dot(norms[i0] + norms[i1] + norms[i2], n) < 0.3f)
-                    continue; // facing away: the other side of a wing, the far side of the neck
-                on.Add((i, new Vector2(s0, t0), new Vector2(s1, t1), new Vector2(s2, t2)));
-            }
-            if (on.Count == 0)
-                continue;
-            // The texture under the decal can be another loose piece's too (the Nadder's teeth share the jaw's): those
-            // pixels are left as they are, or the decal would show on that piece wherever it is.
-            Vector2 lo = new(float.MaxValue, float.MaxValue), hi = new(float.MinValue, float.MinValue);
-            foreach (var t in on)
-                for (int k = 0; k < 3; k++)
-                {
-                    Vector2 uv = uvs[tri[t.I + k]];
-                    lo = Vector2.Min(lo, uv);
-                    hi = Vector2.Max(hi, uv);
-                }
-            int own = piece[tri[on[0].I]];
-            shared.Clear();
-            for (int i = 0; i + 2 < tri.Length; i += 3)
-            {
-                if (piece[tri[i]] == own)
-                    continue;
-                Vector2 a = uvs[tri[i]], b = uvs[tri[i + 1]], c = uvs[tri[i + 2]];
-                if (Mathf.Max(a.x, Mathf.Max(b.x, c.x)) < lo.x || Mathf.Min(a.x, Mathf.Min(b.x, c.x)) > hi.x ||
-                    Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < lo.y || Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > hi.y)
-                    continue;
-                Cover(shared, w, h, a, b, c);
-            }
-            foreach (var t in on)
-                Raster(px, w, h, mask, img, tint, opacity, uvs[tri[t.I]], uvs[tri[t.I + 1]], uvs[tri[t.I + 2]], t.D0, t.D1, t.D2, shared);
+            m.mainTexture = tex;
+            m.SetVector("_TextureSampleAdd", mask ? new Vector4(1, 1, 1, 0) : Vector4.zero); // red: 1 + r, clamped
+            Color tint = d.Color;
+            m.color = mask ? new Color(1, 0, 0, opacity) : new Color(tint.r, tint.g, tint.b, opacity);
+            m.SetPass(0);
+            Graphics.DrawMeshNow(mesh, Matrix4x4.identity);
         }
+        if (restore != null)
+        {
+            m.mainTexture = restore;
+            m.SetVector("_TextureSampleAdd", Vector4.zero);
+            m.color = Color.white;
+            m.SetPass(0);
+            Graphics.DrawMeshNow(Quad, Matrix4x4.identity);
+        }
+        GL.PopMatrix();
+        RenderTexture.active = was;
+    }
+
+    /// <summary>The decal's mesh in the map's UV space, made again only when the decal or its image changed.</summary>
+    private Mesh MeshFor(Decal d, Texture2D tex, int w, int h)
+    {
+        string key = $"{d.A} {d.B} {d.C} {d.U} {d.V} {d.Size} {d.Angle} {tex.GetInstanceID()} {w} {h}";
+        if (meshes.TryGetValue(d, out var had) && had.Key == key)
+            return had.Mesh;
+        Mesh mesh = had.Mesh != null ? had.Mesh : new Mesh { name = "Decal", hideFlags = HideFlags.HideAndDontSave };
+        Build(d, mesh, tex.width - 2 * Pad, tex.height - 2 * Pad, w, h);
+        meshes[d] = (key, mesh);
+        return mesh;
+    }
+
+    private readonly List<Vector3> meshVerts = new();
+    private readonly List<Vector2> meshUvs = new();
+    private readonly List<int> meshTris = new();
+    private readonly List<Color32> meshColors = new();
+    private readonly Dictionary<long, int> edges = new();
+
+    private void Build(Decal d, Mesh mesh, int imgW, int imgH, int w, int h)
+    {
+        meshVerts.Clear();
+        meshUvs.Clear();
+        meshTris.Clear();
+        meshColors.Clear();
+        edges.Clear();
+        int[] tri = Triangles;
+        Frame(d, out Vector3 centre, out Vector3 n, out Vector3 right, out Vector3 up);
+        float size = d.Size * meshSize, reach = size * 0.6f;
+        Vector2 texels = new(w, h);
+        // The image's padded texture: a point of the decal (0-1 across it) to the texture's coordinates.
+        Vector2 Image(Vector2 st) => new((st.x * imgW + Pad) / (imgW + 2 * Pad), (st.y * imgH + Pad) / (imgH + 2 * Pad));
+        var on = new List<(int I, Vector2 D0, Vector2 D1, Vector2 D2)>();
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+        {
+            int i0 = tri[i], i1 = tri[i + 1], i2 = tri[i + 2];
+            Vector3 o0 = verts[i0] - centre, o1 = verts[i1] - centre, o2 = verts[i2] - centre;
+            float s0 = Vector3.Dot(o0, right) / size + 0.5f, s1 = Vector3.Dot(o1, right) / size + 0.5f, s2 = Vector3.Dot(o2, right) / size + 0.5f;
+            if (s0 < 0 && s1 < 0 && s2 < 0 || s0 > 1 && s1 > 1 && s2 > 1)
+                continue;
+            float t0 = Vector3.Dot(o0, up) / size + 0.5f, t1 = Vector3.Dot(o1, up) / size + 0.5f, t2 = Vector3.Dot(o2, up) / size + 0.5f;
+            if (t0 < 0 && t1 < 0 && t2 < 0 || t0 > 1 && t1 > 1 && t2 > 1)
+                continue;
+            if (Mathf.Abs(Vector3.Dot(o0, n)) > reach && Mathf.Abs(Vector3.Dot(o1, n)) > reach && Mathf.Abs(Vector3.Dot(o2, n)) > reach)
+                continue;
+            if (norms.Length == verts.Length && Vector3.Dot(norms[i0] + norms[i1] + norms[i2], n) < 0.3f)
+                continue; // facing away: the other side of a wing, the far side of the neck
+            on.Add((i, new Vector2(s0, t0), new Vector2(s1, t1), new Vector2(s2, t2)));
+            for (int k = 0; k < 3; k++)
+            {
+                long e = Edge(tri[i + k], tri[i + (k + 1) % 3]);
+                edges[e] = edges.TryGetValue(e, out int c) ? c + 1 : 1;
+            }
+        }
+        Color32 white = new(255, 255, 255, 255);
+        void Vertex(Vector2 texel, Vector2 st)
+        {
+            meshVerts.Add(new Vector3(texel.x / w, texel.y / h, 0));
+            meshUvs.Add(Image(st));
+            meshColors.Add(white);
+            meshTris.Add(meshVerts.Count - 1);
+        }
+        foreach (var t in on)
+        {
+            Vector2 uv0 = uvs[tri[t.I]];
+            Vector2 tile = new(Mathf.Floor(uv0.x), Mathf.Floor(uv0.y)); // UVs past 1 repeat: back to the first tile
+            Vector2 p0 = Vector2.Scale(uv0 - tile, texels), p1 = Vector2.Scale(uvs[tri[t.I + 1]] - tile, texels), p2 = Vector2.Scale(uvs[tri[t.I + 2]] - tile, texels);
+            float area = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
+            if (Mathf.Abs(area) < 1e-6f)
+                continue;
+            Vertex(p0, t.D0);
+            Vertex(p1, t.D1);
+            Vertex(p2, t.D2);
+            // Where the decal at a point in the triangle's plane (beyond its edges too).
+            Vector2 At(Vector2 p)
+            {
+                float b1 = ((p.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p.y - p0.y)) / area;
+                float b2 = ((p1.x - p0.x) * (p.y - p0.y) - (p.x - p0.x) * (p1.y - p0.y)) / area;
+                return t.D0 * (1 - b1 - b2) + t.D1 * b1 + t.D2 * b2;
+            }
+            Vector2[] p = { p0, p1, p2 };
+            for (int k = 0; k < 3; k++)
+            {
+                if (edges[Edge(tri[t.I + k], tri[t.I + (k + 1) % 3])] > 1)
+                    continue; // inside the UV island: the next triangle covers it
+                Vector2 a = p[k], b = p[(k + 1) % 3], c = p[(k + 2) % 3];
+                Vector2 e = b - a, outward = new Vector2(-e.y, e.x).normalized;
+                if (Vector2.Dot(outward, c - a) > 0)
+                    outward = -outward;
+                Vector2 a2 = a + outward * Skirt, b2 = b + outward * Skirt;
+                Vertex(a, At(a));
+                Vertex(b, At(b));
+                Vertex(b2, At(b2));
+                Vertex(a, At(a));
+                Vertex(b2, At(b2));
+                Vertex(a2, At(a2));
+            }
+        }
+        mesh.Clear();
+        mesh.indexFormat = meshVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+        mesh.SetVertices(meshVerts);
+        mesh.SetUVs(0, meshUvs);
+        mesh.SetColors(meshColors);
+        mesh.SetTriangles(meshTris, 0);
+    }
+
+    private static float Frac(float v) => v - Mathf.Floor(v);
+
+    private static long Edge(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+
+    /// <summary>The image as a texture for the brush, with <see cref="Pad"/> clear pixels round it (clamped: nothing past
+    /// the decal's square); made again when its file changes.</summary>
+    private Texture2D ImageTexture(string image)
+    {
+        if (Pixels(image) is not { } img)
+            return null;
+        if (textures.TryGetValue(image, out var had) && had.Tex != null && had.Time == img.Time)
+            return had.Tex;
+        if (had.Tex != null)
+            Object.Destroy(had.Tex);
+        int w = img.W + 2 * Pad, h = img.H + 2 * Pad;
+        var px = new Color32[w * h];
+        for (int y = 0; y < img.H; y++)
+            Array.Copy(img.Pixels, y * img.W, px, (y + Pad) * w + Pad, img.W);
+        Texture2D t = new(w, h, TextureFormat.RGBA32, false) { name = "Decal " + Title(image), wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+        t.SetPixels32(px);
+        t.Apply(false, true);
+        textures[image] = (t, img.Time);
+        return t;
+    }
+
+    /// <summary>The texels of a w × h map that more than one loose piece of the mesh covers: the Nadder's teeth share the
+    /// jaw's. Decals leave them as they are (the painter draws the map back over them), or a decal on the jaw shows on
+    /// the teeth. Null: there are none. Worked out once per size.</summary>
+    public bool[] Shared(int w, int h)
+    {
+        if (sharedTexels.TryGetValue((w, h), out bool[] had))
+            return had;
+        int[] tri = Triangles;
+        int[] piece = Pieces(tri);
+        var owner = new int[w * h]; // the piece + 1 that covers it first; 0: none
+        var shared = new bool[w * h];
+        bool any = false;
+        for (int i = 0; i + 2 < tri.Length; i += 3)
+        {
+            int p = piece[tri[i]] + 1;
+            Cover(w, h, uvs[tri[i]], uvs[tri[i + 1]], uvs[tri[i + 2]], texel =>
+            {
+                if (owner[texel] == 0)
+                    owner[texel] = p;
+                else if (owner[texel] != p)
+                    any = shared[texel] = true;
+            });
+        }
+        sharedTexels[(w, h)] = any ? shared : null;
+        return any ? shared : null;
     }
 
     private int[] pieces;
@@ -461,8 +634,8 @@ internal sealed class Decals
         return pieces;
     }
 
-    /// <summary>The texture's pixels a triangle covers (strictly inside: a neighbour's edge pixels aren't taken).</summary>
-    private static void Cover(HashSet<int> into, int w, int h, Vector2 uv0, Vector2 uv1, Vector2 uv2)
+    /// <summary>The texels a triangle covers (strictly inside: a neighbour's edge texels aren't taken).</summary>
+    private static void Cover(int w, int h, Vector2 uv0, Vector2 uv1, Vector2 uv2, Action<int> texel)
     {
         Vector2 tile = new(Mathf.Floor(uv0.x), Mathf.Floor(uv0.y)), size = new(w, h);
         Vector2 p0 = Vector2.Scale(uv0 - tile, size), p1 = Vector2.Scale(uv1 - tile, size), p2 = Vector2.Scale(uv2 - tile, size);
@@ -478,59 +651,8 @@ internal sealed class Decals
                 float b1 = ((px0 - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (py0 - p0.y)) / area;
                 float b2 = ((p1.x - p0.x) * (py0 - p0.y) - (px0 - p0.x) * (p1.y - p0.y)) / area;
                 if (b1 >= 0 && b2 >= 0 && b1 + b2 <= 1)
-                    into.Add(y * w + x);
+                    texel(y * w + x);
             }
-    }
-
-    private static void Raster(Color32[] px, int w, int h, bool mask, (Color32[] Pixels, int W, int H, DateTime Time) img, Color32 tint, float opacity,
-                               Vector2 uv0, Vector2 uv1, Vector2 uv2, Vector2 d0, Vector2 d1, Vector2 d2, HashSet<int> skip)
-    {
-        // In the texture's pixels, the triangle's tile (UVs past 1 repeat) brought back to the first.
-        Vector2 tile = new(Mathf.Floor(uv0.x), Mathf.Floor(uv0.y)), size = new(w, h);
-        Vector2 p0 = Vector2.Scale(uv0 - tile, size), p1 = Vector2.Scale(uv1 - tile, size), p2 = Vector2.Scale(uv2 - tile, size);
-        float area = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
-        if (Mathf.Abs(area) < 1e-6f)
-            return;
-        int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(p0.x, Mathf.Min(p1.x, p2.x))) - 1), x1 = Mathf.Min(w - 1, Mathf.CeilToInt(Mathf.Max(p0.x, Mathf.Max(p1.x, p2.x))) + 1);
-        int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(p0.y, Mathf.Min(p1.y, p2.y))) - 1), y1 = Mathf.Min(h - 1, Mathf.CeilToInt(Mathf.Max(p0.y, Mathf.Max(p1.y, p2.y))) + 1);
-        float edge = 0.7f / Mathf.Sqrt(Mathf.Abs(area)); // about a pixel past each edge: no gaps along the seams
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                float px0 = x + 0.5f, py0 = y + 0.5f;
-                float b1 = ((px0 - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (py0 - p0.y)) / area;
-                float b2 = ((p1.x - p0.x) * (py0 - p0.y) - (px0 - p0.x) * (p1.y - p0.y)) / area;
-                float b0 = 1 - b1 - b2;
-                if (b0 < -edge || b1 < -edge || b2 < -edge)
-                    continue;
-                float s = d0.x * b0 + d1.x * b1 + d2.x * b2, t = d0.y * b0 + d1.y * b1 + d2.y * b2;
-                if (s < 0 || s > 1 || t < 0 || t > 1)
-                    continue;
-                Color32 c = Sample(img, s, t);
-                if (c.a == 0)
-                    continue;
-                float a = c.a / 255f * opacity;
-                int i = y * w + x;
-                if (skip.Count > 0 && skip.Contains(i))
-                    continue;
-                Color32 was = px[i];
-                if (mask) // red: the detail's own colour, no tint
-                    px[i] = new Color32((byte)Mathf.Lerp(was.r, 255, a), (byte)Mathf.Lerp(was.g, 0, a), (byte)Mathf.Lerp(was.b, 0, a), was.a);
-                else
-                    px[i] = new Color32((byte)Mathf.Lerp(was.r, c.r * tint.r / 255f, a), (byte)Mathf.Lerp(was.g, c.g * tint.g / 255f, a),
-                                        (byte)Mathf.Lerp(was.b, c.b * tint.b / 255f, a), was.a);
-            }
-    }
-
-    private static float Frac(float v) => v - Mathf.Floor(v);
-
-    private static Color32 Sample((Color32[] Pixels, int W, int H, DateTime Time) img, float s, float t)
-    {
-        float x = s * (img.W - 1), y = t * (img.H - 1);
-        int x0 = (int)x, y0 = (int)y, x1 = Mathf.Min(x0 + 1, img.W - 1), y1 = Mathf.Min(y0 + 1, img.H - 1);
-        float fx = x - x0, fy = y - y0;
-        Color32 a = img.Pixels[y0 * img.W + x0], b = img.Pixels[y0 * img.W + x1], c = img.Pixels[y1 * img.W + x0], d = img.Pixels[y1 * img.W + x1];
-        return Color32.Lerp(Color32.Lerp(a, b, fx), Color32.Lerp(c, d, fx), fy);
     }
 
     // ------------------------------------------------------------------ images

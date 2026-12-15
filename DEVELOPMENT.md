@@ -667,13 +667,22 @@ component plays on its own.
   floats) in `parts.json`. The twin gets them too when mirroring. Picking is `Parts.Painting` (the Parts tab).
 - **Decals** (`decals.json`, per design): image (a built-in shape's name, a file in Textures, or a full path),
   colour, size (a share of the body mesh's bounds, 0.03 new), angle, opacity, and where: a body triangle's three
-  vertex indices and barycentric U,V, so it stays put through shaping. Painted on the CPU into copies of the Detail
-  and Mask maps (`Painter.PaintDecals`, at most every 0.12 s while something changes): detail = image × colour and
-  mask = red ("the detail's own colour"), blended by the image's alpha × opacity. Projection is in rest-pose mesh
-  space: the triangles inside the decal's square, facing it (normal · decal normal > 0.3), are rasterised in UV space.
+  vertex indices and barycentric U,V, so it stays put through shaping. The wheel isn't theirs (it zooms); Size does.
+- **Painted on the graphics card, every frame one changes** (`Decals.Draw`, `Painter.PaintDecals`): the CPU version
+  took 60-90 ms a repaint (5 decals, 1024² maps) and ran a few times a second, so dragging stuttered; this takes
+  0.1-0.3 ms. Each map is blitted into a `RenderTexture` (mipmapped), then each decal is drawn as a mesh in UV space
+  (`GL.LoadOrtho`, `Graphics.DrawMeshNow`): the body triangles inside the decal's square and facing it
+  (normal · decal normal > 0.3), placed at their UVs, with the decal-image coordinate of each corner as its UV
+  (exact: rest-pose points are affine in a triangle's UVs, the projection linear). The mesh is rebuilt only when that
+  decal changes. The brush is the game's `UI/Default` (texture × `_Color`, alpha-blended) with `_ColorMask` 14, so
+  the maps' alpha stays; detail: colour = tint, alpha = opacity; mask: `_TextureSampleAdd` (1,1,1,0) and colour
+  (1,0,0,opacity), which makes it red. Images get 2 clear pixels round them, clamped, so nothing shows past the
+  square. Triangle edges on a UV seam get a 1.5-texel skirt (attributes extrapolated), or the seam shows a line of
+  the map under it. The colour space is Gamma, so blending matches the old byte maths.
 - **UV overlap**: the Nadder's teeth share the jaw's texels. Triangles are grouped into connected pieces
-  (union-find over shared, position-welded vertices); a decal skips every texel that another piece's triangles also
-  cover (`Pieces`, `Cover`, the `skip` set), or a jaw decal shows on the teeth.
+  (union-find over shared, position-welded vertices); texels that two pieces cover (`Decals.Shared`, worked out once
+  per map size) get the map drawn back over them after the decals (`Painter.Restore`: the map, opaque only there),
+  or a jaw decal shows on the teeth.
 - **Holding still**: `BoneEditor.HoldStill` keeps the pose blend at the default pose in Texture, as Shape does.
 
 ## Backdrop (`Backdrop.cs`)

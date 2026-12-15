@@ -54,11 +54,9 @@ internal sealed class Painter
 
     /// <summary>The design's decals, painted into the Detail and Mask maps (null: no body to paint on).</summary>
     public Decals Decals { get; }
-    private readonly Texture[] paintedFrom = new Texture[2];   // the Detail and Mask the decals were last painted over
-    private readonly Color32[][] under = new Color32[2][];      // their pixels
-    private readonly int[] underW = new int[2], underH = new int[2];
-    private readonly Texture2D[] painted = new Texture2D[2];    // with the decals on
-    private float nextPaint;
+    private readonly Texture[] paintedFrom = new Texture[2];       // the Detail and Mask the decals were last painted over
+    private readonly Texture2D[] restore = new Texture2D[2];       // those, clear but where pieces share texels
+    private readonly RenderTexture[] painted = new RenderTexture[2]; // with the decals on (drawn on the graphics card)
 
     public static string TexturesDir => Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), "Textures");
 
@@ -105,7 +103,7 @@ internal sealed class Painter
             if (originals[(int)Map.Normal] != null)
                 body.SetTexture("_BumpMap", originals[(int)Map.Normal]);
         }
-        foreach (Texture2D t in replaced.Concat(new[] { normalPreview }).Concat(painted))
+        foreach (Texture t in replaced.Concat(new[] { normalPreview }).Concat(restore).Cast<Texture>().Concat(painted))
             if (t != null)
                 Object.Destroy(t);
         Decals?.Dispose();
@@ -114,10 +112,9 @@ internal sealed class Painter
     /// <summary>Per frame: replaced files that changed are read again.</summary>
     public void Tick()
     {
-        if (Decals is { Dirty: true } && Time.unscaledTime >= nextPaint)
+        if (Decals is { Dirty: true } || Decals is { All.Count: > 0 } && painted[0] != null && !painted[0].IsCreated())
         {
-            nextPaint = Time.unscaledTime + 0.12f; // a few times a second while one is dragged
-            PaintDecals();
+            PaintDecals(); // every frame one changes: the graphics card does it in well under a millisecond
             ApplyMaps();
         }
         if (Time.unscaledTime >= nextPoll)
@@ -269,7 +266,8 @@ internal sealed class Painter
             PaintDecals();
     }
 
-    /// <summary>The Detail and Mask maps with the decals painted on (the maps under them read once).</summary>
+    /// <summary>The Detail and Mask maps with the decals painted on: each map copied into a render texture and the
+    /// decals drawn over it (<see cref="Decals.Draw"/>).</summary>
     private void PaintDecals()
     {
         Decals.Painted();
@@ -281,27 +279,43 @@ internal sealed class Painter
             Texture from = Current(m);
             if (from == null)
                 continue;
-            if (paintedFrom[k] != from || under[k] == null)
-            {
-                under[k] = Pixels(from, out underW[k], out underH[k]);
-                paintedFrom[k] = from;
-            }
-            int w = underW[k], h = underH[k];
-            Color32[] px = (Color32[])under[k].Clone();
-            Decals.Paint(px, w, h, mask: m == Map.Mask);
+            int w = from.width, h = from.height;
             if (painted[k] == null || painted[k].width != w || painted[k].height != h)
             {
                 if (painted[k] != null)
                     Object.Destroy(painted[k]);
-                painted[k] = new Texture2D(w, h, TextureFormat.RGBA32, true) { name = $"{from.name} + decals" };
+                painted[k] = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32)
+                {
+                    name = $"{from.name} + decals", useMipMap = true, autoGenerateMips = true,
+                    wrapMode = from.wrapMode, filterMode = FilterMode.Trilinear, anisoLevel = from.anisoLevel,
+                };
+                painted[k].Create();
+                paintedFrom[k] = null;
             }
-            Texture2D t = painted[k];
-            t.wrapMode = from.wrapMode;
-            t.filterMode = FilterMode.Trilinear;
-            t.anisoLevel = from.anisoLevel;
-            t.SetPixels32(px);
-            t.Apply(true);
+            if (paintedFrom[k] != from)
+            {
+                paintedFrom[k] = from;
+                if (restore[k] != null)
+                    Object.Destroy(restore[k]);
+                restore[k] = Restore(from, Decals.Shared(w, h));
+            }
+            Graphics.Blit(from, painted[k]);
+            Decals.Draw(painted[k], mask: m == Map.Mask, restore[k]);
         }
+    }
+
+    /// <summary>The map, opaque only where loose pieces share texels (drawn back over the decals there), or null.</summary>
+    private static Texture2D Restore(Texture from, bool[] shared)
+    {
+        if (shared == null)
+            return null;
+        Color32[] px = Pixels(from, out int w, out int h);
+        for (int i = 0; i < px.Length; i++)
+            px[i].a = shared[i] ? (byte)255 : (byte)0;
+        Texture2D t = new(w, h, TextureFormat.RGBA32, false) { name = $"{from.name} (shared texels)", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        t.SetPixels32(px);
+        t.Apply(false, true);
+        return t;
     }
 
     /// <summary>A texture's pixels at its own size: read directly if it can be, else drawn into a readable copy.</summary>
