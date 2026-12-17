@@ -717,6 +717,36 @@ What a borrowed level does when it wakes (objects get Awake and OnEnable before 
   rest shift minus 4 m (no footstep bob in the air) and fades back in; leaving flight, the reverse. Fading swaps the
   floor's materials to `Legacy Shaders/Transparent/Diffuse` (queue 3000, the slab 3001) and back when whole.
 
+## Record GIF and Share (`GifRecorder.cs`, `GifEncoder.cs`, `ShareWindow.cs`)
+
+- **Frames**: one whole loop of the current clip (every clip loops; `length / speed`), from its first frame
+  (`Animation.Play`, `PlayMode.StopAll`, no blend), after one unrecorded loop so what lags the animation (the floor's
+  smoothed footsteps) is in step and the GIF's end meets its start. `n = round(seconds × 20)` frames, at most 200
+  (memory: ~0.5 MB each in a 32-bit game), `step = seconds / n` exactly through `Time.captureDeltaTime` (smooth
+  however slow the frame rate), the GIF's delay that step rounded to centiseconds. While it records, clip changes
+  (`DevScene.Play`) are ignored. Each frame at the end of the frame the studio camera is rendered again into a render
+  texture (no UI: that's other cameras), at 2× and halved on the CPU, cropped to the open view (`ViewLeft`..
+  `ViewRight`, up to `ViewTop`; the camera's projection is already offset to centre it there): 480 wide.
+- **Encoding** (a `Thread`; no GIF library in the game): one palette for all frames (255 colours from a 5-bit
+  histogram: the box with the most squared error, weighted 2/4/3 for red/green/blue, is cut where it leaves the least.
+  A median cut by pixel count went wrong when a sky or grass colour held most of a box: it gave up its rare colours
+  one at a time, the palette filled with a dragon's odd oranges and its body took a grass colour, green), a 4×4 Bayer dither that's the same every frame, and each frame after the first only where
+  its indices changed (the rest index 255, transparent; the frame cut to the changed rectangle; "leave in place"):
+  the background is written once. LZW as the classic `LZWEncoder.java`. Over 9.5 MB (Discord's limit for free
+  accounts is 10 MB) it's encoded again smaller (the size goes about with the area), up to 6 times.
+- **Clipboard**: the file as Explorer's Copy puts it (`CF_HDROP` with a `DROPFILES` header and wide names, plus
+  "Preferred DropEffect" = copy), owned by the game's window (`GetActiveWindow`: with no owner `SetClipboardData`
+  fails). Under Wine it reaches the desktop as `text/uri-list` (every character %-escaped). Also the GIF's bytes under
+  a registered format named `image/gif`: Wine offers formats named like MIME types to Linux under that name.
+  Only Share's **Copy image to clipboard** does this: recording copies nothing.
+- **Share** (`ShareWindow.cs`, the window from `StudioUi.OpenShare`): opens when a GIF is made. Built as the help
+  window is, from the Settings window's base, frame, inset and the hotkeys popup's X; the Credits button's widgets are
+  drawn at -2..1, so they're raised over the frame, and the button sits midway between the inset and the frame's
+  bottom rim. The GIF is decoded from the file on a thread (global palette, every frame whole) and played
+  into a `Texture2D` at the file's own delays: each frame's time counts from when it was due, frames the frame rate
+  can't show are skipped (counted from when each was shown, it ran slow). Esc or the X closes it.
+- Status on Preview's hint line while recording and for 10 s after.
+
 ## Layout
 
 - `Plugin.cs`: the plugin, the Mods tab switch hooks, `Patches.Install` (idempotent; in the dev scene it rebuilds the
@@ -738,6 +768,8 @@ What a borrowed level does when it wakes (objects get Awake and OnEnable before 
 - `Decals.cs`: decals (placing, picking, sizing, the frame, painting into UV space, `decals.json`).
 - `Backdrop.cs`: the floor (the slab taken from the game, the stone and grass drawn).
 - `Sky.cs`: the sky (drawn here) on the camera.
+- `GifRecorder.cs`, `GifEncoder.cs`: Record GIF (frames, the GIF file, the clipboard).
+- `ShareWindow.cs`: Share (the GIF decoded and playing, Copy image to clipboard); its window is `StudioUi.OpenShare`.
 - `FileDialog.cs`: the system's file chooser (Windows' Open dialog, or GNOME's under Wine).
 - **Releasing**: the version in `DragonStudio.csproj` and `Plugin.cs`, a `## <version>` section in `CHANGELOG.md`
   (its release notes), then `git tag v<version> && git push origin v<version>`: the Build workflow

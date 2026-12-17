@@ -13,6 +13,9 @@ Each version's section is its release notes on the Releases page.
 - The dragon holds still in Texture, as in Shape.
 - **The scene**: New Berk's round stone slab on grass, under a sky, in place of the grey squares.
 - **Animations** is now **Preview**; in a flight animation the floor drops a few metres, so the dragon flies over it.
+- **Record GIF** (Preview): one loop of the animation as a seamless GIF under Discord's 10 MB, then a **Share** window
+  (the Settings window's look) playing it, with **Copy image to clipboard** to paste it in Discord.
+- Animations always loop (the Loop switch is gone).
 - Decals follow the mouse smoothly (painted on the graphics card); the wheel zooms over them too.
 
 ## 0.1.0

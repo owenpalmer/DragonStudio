@@ -322,6 +322,82 @@ internal sealed class StudioUi
         return l;
     }
 
+    // ------------------------------------------------------------------ Share: a window in the Settings window's look
+
+    private const int Bottom = 124; // under the inset: the buttons' row and the rim
+    private GameObject shareWindow;
+    private UITexture sharePicture;
+    private UILabel shareNote;
+
+    /// <summary>The Share window is open (<see cref="ShareWindow"/> fills it).</summary>
+    public bool ShareOpen => shareWindow != null && shareWindow.activeSelf;
+
+    /// <summary>The Share window round a picture <paramref name="pw"/> x <paramref name="ph"/>, as the help window and
+    /// the game's Settings window are (the user, 2026-12-16: like the window the Mods tab is in): the base, frame and
+    /// title, the red X, the picture in the inset with its name and a line about it under it, and what shares it along
+    /// the bottom, where Settings has its buttons. Under the top bar, over everything else.</summary>
+    public void OpenShare(int pw, int ph, string name, string note, Action copy, Action close)
+    {
+        CloseShare();
+        int insetW = Mathf.Max(pw + 40, 460), insetH = ph + 94;
+        int w = insetW + 60, h = 84 + insetH + Bottom;
+        shareWindow = Anchored("ShareWindow", UIAnchor.Side.Center);
+        GameObject window = Child(shareWindow.transform, "Window");
+        window.transform.localPosition = new Vector3(0, -BarHeight / 2, 0);
+        window.AddComponent<UIPanel>().depth = 45; // over the panels and the help
+        Transform t = window.transform;
+        UISprite back = Sprite(options, BasePath, t, "Base", 0, 0, w, h, 0);
+        Sprite(options, FramePath, t, "Frame", 0, 8, w - 24, h - 18, 1);
+        float insetTop = h / 2f - 84;
+        Sprite(options, InsetPath, t, "Inset", 0, insetTop - insetH / 2f, insetW, insetH, 2);
+        back.gameObject.AddComponent<BoxCollider>().size = new Vector3(w, h, 1); // clicks on it stay off the dragon
+        Label(t, "Title", 0, h / 2f - 44, 400, 40, 28, "Share").depth = 5;
+        GameObject x = Copy(options, CloseButtonPath, t, "Close", w / 2f - 46, h / 2f - 46, g =>
+        {
+            foreach (UIWidget widget in g.GetComponentsInChildren<UIWidget>(true))
+                widget.enabled = true;
+        });
+        OnClick(x, close);
+
+        GameObject picture = Child(t, "Picture");
+        picture.transform.localPosition = new Vector3(0, insetTop - 20 - ph / 2f, 0);
+        sharePicture = picture.AddComponent<UITexture>();
+        sharePicture.shader = Shader.Find("Unlit/Transparent Colored");
+        sharePicture.width = pw;
+        sharePicture.height = ph;
+        sharePicture.depth = 4;
+        float below = insetTop - 20 - ph;
+        Label(t, "Name", 0, below - 22, insetW - 40, 26, 19, name, Color.white, lines: 1);
+        shareNote = Label(t, "Note", 0, below - 50, insetW - 40, 24, 16, note, Faint, lines: 1);
+        // Midway between the inset and the frame's bottom rim (17 up from the base's edge, about 14 thick).
+        KAButton copyButton = Button(t, "Copy", 0, -h / 2f + (Bottom + 31) / 2f, 360, 54, "Copy image to clipboard", 22, copy, scale: 0.9f);
+        foreach (UIWidget widget in copyButton.GetComponentsInChildren<UIWidget>(true))
+            widget.depth += 10; // the button's widgets are at -2..1: over the base, frame and inset (0..2)
+    }
+
+    public void CloseShare()
+    {
+        if (shareWindow != null)
+            Object.Destroy(shareWindow);
+        shareWindow = null;
+        sharePicture = null;
+        shareNote = null;
+    }
+
+    public void SetSharePicture(Texture texture)
+    {
+        if (sharePicture != null && sharePicture.mainTexture != texture)
+            sharePicture.mainTexture = texture;
+    }
+
+    public void SetShareNote(string text, bool lit)
+    {
+        if (shareNote == null)
+            return;
+        shareNote.color = lit ? Gold : Faint;
+        SetText(shareNote, text);
+    }
+
     private void SetHelp(bool open)
     {
         if (helpWindow != null && helpWindow.activeSelf != open)
@@ -463,7 +539,7 @@ internal sealed class StudioUi
     private Transform hintAt;
     private UISprite hintBase;
     private UILabel hint;
-    private (StudioMode, Selection, int, bool) hintShown;
+    private (StudioMode, Selection, int, bool, string) hintShown;
     private bool hintMade;
     private float hintLeft = -1, hintRight = -1;
 
@@ -493,7 +569,7 @@ internal sealed class StudioUi
         int making = maker is { Busy: true } && Mode == StudioMode.Shape ? maker.Picking ? 1 : 2 : 0;
         if (making == 0 && Mode == StudioMode.Shape && DevScene.Editor is { Making: true } shaper)
             making = 2 + shaper.MakerStep; // the control maker: 3 the driver, 4 its bones
-        var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null);
+        var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null, Mode == StudioMode.Play ? GifRecorder.Status : null);
         if (hintMade && hintShown.Equals(now))
             return;
         hintMade = true;
@@ -502,7 +578,8 @@ internal sealed class StudioUi
         SetText(hint, Mode switch
         {
             StudioMode.Paint => "Pick a slot, then its colour on the palette\nChange…: your own image for a map",
-            StudioMode.Play => "Click an animation to play it\nSpace / Backspace: next / previous",
+            StudioMode.Play when now.Item5 != null => now.Item5,
+            StudioMode.Play => "Click an animation to play it\nSpace / Backspace: next / previous\nRecord GIF: one loop of it, to share",
             _ when making == 1 => "Point at the dragon: what a bone moves lights up\nClick: take it" + gap + "Esc: cancel",
             _ when making == 2 => "Name it, then Save part\nSpace / Backspace: its animations" + gap + "Esc: cancel",
             _ when making == 3 => "Point at the dragon: click the bone the control starts at\nthen Next: its bones" + gap + "Esc: cancel",
@@ -548,6 +625,8 @@ internal sealed class StudioUi
     {
         if (root == null)
             return;
+        if (Mode == StudioMode.Play)
+            TickGifButtons();
         GameObject hovered = UICamera.hoveredObject;
         // On a widget of ours, or anywhere over the panels and the bar (a panel's empty spots too: the wheel there
         // scrolls the panel, not the view).
@@ -1905,7 +1984,14 @@ internal sealed class StudioUi
     private Transform playPage;
     private int builtClips; // how many clips the lists were made for
     private string category = "Idle", shownClip;
-    private KAToggleButton loopToggle;
+    private KAButton recordGif;
+
+    /// <summary>Record GIF waits for the one being made.</summary>
+    private void TickGifButtons()
+    {
+        if (recordGif != null && (recordGif.GetState() == KAUIState.DISABLED) != GifRecorder.Busy)
+            recordGif.SetDisabled(GifRecorder.Busy);
+    }
 
     private void BuildPlay(Transform page)
     {
@@ -1916,7 +2002,7 @@ internal sealed class StudioUi
             string c = Categories[i];
             categoryTabs[c] = TabButton(column, "Cat" + c, -112, InsetTop - 36 - i * 54, 84, 46, c, 18, down: false, () => ShowCategory(c));
         }
-        loopToggle = Toggle(page, "Loop", 0, InsetBottom + 46, Width - 64, 50, "Loop", DevScene.Loop, on => DevScene.SetLoop(on));
+        recordGif = Button(page, "RecordGif", 0, InsetBottom + 46, Width - 64, 44, "Record GIF", 18, GifRecorder.Start, scale: 0.72f);
         BuildClipLists();
         ShowCategory(category);
     }
@@ -1960,8 +2046,6 @@ internal sealed class StudioUi
     private void RefreshPlay()
     {
         BuildClipLists();
-        if (loopToggle != null && loopToggle.IsChecked() != DevScene.Loop)
-            loopToggle.SetChecked(DevScene.Loop);
         string clip = DevScene.Clip;
         if (clip == shownClip)
             return;
@@ -1987,7 +2071,7 @@ internal sealed class StudioUi
     }
 
     /// <summary>"FlyForwardBoostFlap" → "Fly forward boost flap", "Attack01" → "Attack 1".</summary>
-    private static string Pretty(string clip)
+    internal static string Pretty(string clip)
     {
         string s = Regex.Replace(clip, "(?<=[a-z])(?=[A-Z0-9])|(?<=[0-9])(?=[A-Z])", " ");
         s = Regex.Replace(s, " 0*([0-9]+)", " $1");

@@ -49,6 +49,7 @@ internal static class DevScene
     internal static PartMaker Maker { get; private set; }
     private static Transform prefab; // the dragon's, at rest (bone parts are cut from it)
     private static Camera camera;
+    internal static Camera StudioCamera => camera;
     private static Transform ground;
     private static bool closeRequested;
 
@@ -202,6 +203,7 @@ internal static class DevScene
         SoDMods.SodUi.Ui.Hide(StudioUi.DecalsName);
         DragonBrowser.Close();
         DesignBrowser.Close();
+        ShareWindow.Close();
         Pet = null;
         Editor?.Dispose();
         Editor = null;
@@ -238,11 +240,12 @@ internal static class DevScene
             }
             bool helpWasOpen = Ui?.HelpOpen ?? false; // Esc that closes it does nothing else
             bool choosing = DragonBrowser.IsOpen;     // so does the dragon browser's, and My Designs'
-            bool browsing = choosing || DesignBrowser.IsOpen;
+            bool browsing = choosing || DesignBrowser.IsOpen || ShareWindow.IsOpen;
             Ui?.Tick();
             DragonBrowser.Tick();
             DesignBrowser.Tick(escape: !choosing);
-            browsing |= DragonBrowser.IsOpen || DesignBrowser.IsOpen;
+            ShareWindow.Tick();
+            browsing |= DragonBrowser.IsOpen || DesignBrowser.IsOpen || ShareWindow.IsOpen;
             bool uiHasMouse = Ui != null && Ui.HasMouse || browsing;
             bool shape = Ui == null || Ui.Mode == StudioMode.Shape;
             bool typing = UICamera.inputHasFocus || helpWasOpen || (Ui?.HelpOpen ?? false) || browsing; // a control's name, the help, the browser
@@ -287,8 +290,8 @@ internal static class DevScene
             Maker?.Tick(camera, Parts);
             Painter?.Decals?.Tick(camera, active: texture && Ui.TexTab == TextureTab.Decals, mouseBlocked: uiHasMouse, keysBlocked: typing);
             Painter?.Tick();
-            PlayOnce();
             PlaceGround();
+            GifRecorder.Tick();
             bool keys = !typing;
             if (keys && shape && !making && Input.GetKeyDown(KeyCode.M)) // the selected part's mirroring, or the bones'
             {
@@ -594,34 +597,15 @@ internal static class DevScene
     public static string Clip => ClipIndex < Clips.Count ? Clips[ClipIndex] : "";
     private static int idleIndex;
 
-    /// <summary>Off: a clip plays once, then the dragon goes back to its idle.</summary>
-    public static bool Loop { get; private set; } = true;
-
-    public static void SetLoop(bool loop)
-    {
-        Loop = loop;
-        if (Pet != null && Clips.Count > 0)
-            Pet.animation[Clip].wrapMode = WrapFor(ClipIndex);
-    }
-
-    private static WrapMode WrapFor(int index) => Loop || index == idleIndex ? UnityEngine.WrapMode.Loop : UnityEngine.WrapMode.ClampForever;
-
-    private static void PlayOnce()
-    {
-        if (Loop || Pet == null || Clips.Count == 0 || ClipIndex == idleIndex)
-            return;
-        AnimationState state = Pet.animation[Clip];
-        if (state != null && state.normalizedTime >= 1)
-            Play(Pet, idleIndex);
-    }
+    // Every clip loops (the user, 2026-12-14: no Loop switch; a GIF is one loop of it).
 
     public static void Play(SanctuaryPet pet, int index)
     {
-        if (pet == null || Clips.Count == 0)
+        if (pet == null || Clips.Count == 0 || GifRecorder.Busy && pet == Pet) // not halfway through a GIF
             return;
         ClipIndex = (index % Clips.Count + Clips.Count) % Clips.Count;
         AnimationState state = pet.animation[Clip];
-        state.wrapMode = WrapFor(ClipIndex);
+        state.wrapMode = WrapMode.Loop;
         state.time = 0; // from the start, also when it's already playing
         // StopAll: SanctuaryPet.ApplyAnimation puts the flight clips on layer 1, which a plain cross-fade leaves playing.
         pet.animation.CrossFade(Clip, 0.2f, PlayMode.StopAll);

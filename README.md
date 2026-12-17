@@ -73,8 +73,11 @@ computer**: other players see your dragon as it always was, and nothing is sent 
 - **The scene**: the round stone slab from under New Berk's plaza fountain, on grass, under a sky. The slab's shape
   is read from the game's files the first time the studio opens (a few seconds, once).
 
-- **Preview**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looped or once. In a
+- **Preview**: every animation of the dragon by category (Idle, Ground, Flight, Actions, Moods), looping. In a
   flight animation the floor fades away and comes back a few metres lower, so the dragon flies over it.
+  **Record GIF** makes a GIF of one whole loop of the animation that loops seamlessly (what's between the panels,
+  without them), small enough for Discord (under 10 MB), keeps it in `GIFs/` and opens **Share**: the GIF playing and
+  **Copy image to clipboard** (then Ctrl+V in Discord shares it). Nothing is copied unless that's clicked.
 
 - **Help**: the **?** button in the top bar lists every mouse move and key.
 - **In the game**: your dragons wear the design their model wears (**Wear in game**) wherever the game shows them: beside you, in the
@@ -132,6 +135,7 @@ Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
   `DeadlyNadder-Baby...`, `DeadlyNadder-Titan...`.
 - `deleted/`: designs you deleted (not used; delete the folder to free the space).
 - `portraits/`: the dragon browser's pictures (delete them to have them drawn again).
+- `GIFs/`: the GIFs you recorded.
 - `backdrop/platform.mesh`: the floor's slab, read from the game (delete it to have it read again).
 - `Textures/`: your images, and copies of the dragon's original Detail, Mask and Normal maps to paint over.
 
