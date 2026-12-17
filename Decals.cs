@@ -125,7 +125,7 @@ internal sealed class Decals
             Save();
     }
 
-    /// <summary>Per frame, in Texture > Decals (<paramref name="active"/>); otherwise only the frame is hidden.</summary>
+    /// <summary>Per frame, in Texture (<paramref name="active"/>); otherwise only the frame is hidden.</summary>
     public void Tick(Camera camera, bool active, bool mouseBlocked, bool keysBlocked)
     {
         if (saveSoon && !Input.GetMouseButton(0))
@@ -223,6 +223,19 @@ internal sealed class Decals
             return;
         (d.A, d.B, d.C, d.U, d.V) = (a, b, c, u, v);
         Dirty = true;
+    }
+
+    /// <summary>The mouse's ray meets the body's skin (Texture: a click there selects the body).</summary>
+    public bool OnBody(Ray ray) => Hit(ray, out _, out _, out _, out _, out _, out _);
+
+    /// <summary>No decal selected (something else is: a part, the body, nothing).</summary>
+    public void Deselect()
+    {
+        if (Selected == null)
+            return;
+        Selected = null;
+        pressed = moving = null;
+        Version++;
     }
 
     /// <summary>The topmost decal whose square has this point (at rest, in the mesh's space).</summary>

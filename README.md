@@ -64,8 +64,9 @@ computer**: other players see your dragon as it always was, and nothing is sent 
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
   dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
-  Three tabs: **Body** (all that), **Parts** (click a part on the dragon to give it its own colours, or the body's
-  again with **Same as the body**) and **Decals** (below). The dragon holds still here, as in Shape.
+  The panel shows what you click: the **body** (all that), a **part** (its own colours, or the body's again with
+  **Same as the body**) or a **decal** (below); off the dragon, nothing. The decals to drag on are on the right. The
+  dragon holds still here, as in Shape.
 - **Decals**: drag a shape (spot, ring, stripes, star, scales, claws) or your own PNG onto the dragon and it's
   painted on the skin, where it lands. Drag it to move it; **Size** sizes it; **Turn** turns
   it; **Opacity** fades it; it takes the colour you pick (a PNG's white takes it; its transparency is kept).
@@ -122,6 +123,8 @@ in `BepInEx/config/DragonStudio/`.
 
 The camera: right drag orbits, Shift + right drag (or middle drag) and W A S D pan, the wheel zooms, F focuses on the
 selection (nothing selected: the whole dragon). It centres on the space between the panels, not the whole screen.
+The arrow in the middle of a panel's inner edge folds the panel away (and brings it back from the screen's edge);
+**Tab** hides or shows both. Each mode keeps its own: panels hidden in Texture are still there in Shape.
 
 ## Your files
 

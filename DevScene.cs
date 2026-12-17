@@ -151,6 +151,8 @@ internal static class DevScene
         floorLow = false;
         floorAlpha = floorAlphaShown = 1;
         floorLooks.Clear();
+        texturePress = false;
+        pressedDecal = lastDecal = null;
         camera = BuildStage(root.transform);
         // The game draws its own cursor (UICursorManager, a UI widget) and hides the system one; its cursor manager
         // lives in the startup and game scenes, not here, so show the system cursor.
@@ -263,7 +265,7 @@ internal static class DevScene
             if (Parts != null)
             {
                 Parts.Active = shape && !making;
-                Parts.Painting = texture && Ui.TexTab == TextureTab.Parts; // a click picks a part to colour
+                Parts.Painting = texture; // a click picks a part to colour
                 Parts.OverUi = Ui != null && Ui.Covers(Input.mousePosition);
                 Parts.KeysBlocked = typing;
             }
@@ -288,7 +290,10 @@ internal static class DevScene
             }
             Parts?.Tick(camera); // on the dragon as the editor posed it
             Maker?.Tick(camera, Parts);
-            Painter?.Decals?.Tick(camera, active: texture && Ui.TexTab == TextureTab.Decals, mouseBlocked: uiHasMouse, keysBlocked: typing);
+            // A part under the mouse is in front of the skin: it, not a decal under it.
+            Painter?.Decals?.Tick(camera, active: texture, mouseBlocked: uiHasMouse || (Parts?.HasMouse ?? false), keysBlocked: typing);
+            if (texture)
+                PickForTexture(uiHasMouse);
             Painter?.Tick();
             PlaceGround();
             GifRecorder.Tick();
@@ -598,6 +603,56 @@ internal static class DevScene
     private static int idleIndex;
 
     // Every clip loops (the user, 2026-12-14: no Loop switch; a GIF is one loop of it).
+
+    // ------------------------------------------------------------------ Texture: what's selected
+
+    private static bool texturePress;
+    private static Vector2 texturePressAt;
+    private static Decal pressedDecal, lastDecal;
+
+    /// <summary>Texture: what's selected decides what the left panel shows (the user, 2026-12-16: no Body / Parts /
+    /// Decals tabs). A click picks a part (in front of the skin), else a decal, else the body; off the dragon, nothing.
+    /// A decal is picked as soon as it's pressed (to drag it) or dropped on from the right. Parts pick on their own
+    /// (<see cref="Parts.Painting"/>) and decals too (<see cref="Decals.Tick"/>); this keeps one of them at a time.</summary>
+    private static void PickForTexture(bool mouseBlocked)
+    {
+        Decals decals = Painter?.Decals;
+        Decal now = decals?.Selected;
+        if (now != null && now != lastDecal)
+            PickTexture(TexturePick.Decal);
+        lastDecal = decals?.Selected;
+        Vector2 mouse = Input.mousePosition;
+        if (Input.GetMouseButtonDown(0) && !mouseBlocked)
+        {
+            texturePress = true;
+            texturePressAt = mouse;
+            pressedDecal = decals?.Hovered;
+        }
+        if (texturePress && !Input.GetMouseButton(0))
+        {
+            texturePress = false;
+            if ((mouse - texturePressAt).magnitude < 5 * Screen.height / 600f) // a click, not a drag
+                PickTexture(Parts is { HasSelection: true } ? TexturePick.Part
+                    : pressedDecal != null && decals?.Selected == pressedDecal ? TexturePick.Decal
+                    : decals != null && camera != null && decals.OnBody(camera.ScreenPointToRay(mouse)) ? TexturePick.Body
+                    : TexturePick.None);
+            pressedDecal = null;
+        }
+        // Gone from under it: a decal removed, a part deleted.
+        if (Ui.TexPick == TexturePick.Decal && decals?.Selected == null || Ui.TexPick == TexturePick.Part && Parts is not { HasSelection: true })
+            PickTexture(TexturePick.None);
+    }
+
+    private static void PickTexture(TexturePick pick)
+    {
+        if (pick != TexturePick.Part && Parts is { HasSelection: true })
+            Parts.Deselect();
+        Decals decals = Painter?.Decals;
+        if (pick != TexturePick.Decal)
+            decals?.Deselect();
+        lastDecal = decals?.Selected;
+        Ui?.PickTexture(pick);
+    }
 
     public static void Play(SanctuaryPet pet, int index)
     {

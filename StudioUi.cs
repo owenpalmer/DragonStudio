@@ -17,12 +17,14 @@ internal enum StudioMode
     Play,
 }
 
-/// <summary>Texture mode's tabs: the body's colours and maps, a part's own colours, the decals.</summary>
-internal enum TextureTab
+/// <summary>What's selected in Texture mode, which decides what its panel shows: the body's colours and maps, a part's
+/// own colours, a decal's; nothing (a click off the dragon).</summary>
+internal enum TexturePick
 {
+    None,
     Body,
-    Parts,
-    Decals,
+    Part,
+    Decal,
 }
 
 /// <summary>
@@ -97,10 +99,10 @@ internal sealed class StudioUi
     private static float Unit => Screen.height / 768f; // pixels per UI unit
 
     /// <summary>The view of the dragon is what the UI leaves free, in pixels: right of the left panel...</summary>
-    public float ViewLeft => Built ? Width * Unit : 0;
+    public float ViewLeft => Built && !leftHidden ? Width * Unit : 0;
 
-    /// <summary>...left of the right panel (when it's shown: Shape mode)...</summary>
-    public float ViewRight => Built && (Mode == StudioMode.Shape || Mode == StudioMode.Paint && TexTab == TextureTab.Decals)
+    /// <summary>...left of the right panel (when it's shown: Shape and Texture)...</summary>
+    public float ViewRight => Built && HasRightPanel && !rightHidden
         ? Screen.width - RightWidth * Unit : Screen.width;
 
     /// <summary>...and below the top bar (from the screen's bottom).</summary>
@@ -160,6 +162,7 @@ internal sealed class StudioUi
         a.side = UIAnchor.Side.Left;
         a.runOnlyOnce = false;
         Transform side = Child(anchor.transform, "Sidebar").transform;
+        sidebar = side.gameObject;
         side.localPosition = new Vector3(Width / 2f, 0, 0);
 
         // The panel itself (the Settings window's backdrop) is SodUi's (BuildLeft); the pages not moved to SodUi yet are
@@ -176,7 +179,85 @@ internal sealed class StudioUi
         BuildShape(pages[StudioMode.Shape].transform);
         BuildPaint(pages[StudioMode.Paint].transform);
         BuildPlay(pages[StudioMode.Play].transform);
+        BuildPanelTabs();
         SetMode(Mode);
+    }
+
+    // ------------------------------------------------------------------ hiding the side panels
+
+    // Kept across rebuilds (another design, a hot reload).
+    // Per mode (the user, 2026-12-16: hiding a panel in Texture leaves Shape's as they are).
+    private static readonly bool[] leftHiddenIn = new bool[3], rightHiddenIn = new bool[3];
+    private bool leftHidden => leftHiddenIn[(int)Mode];
+    private bool rightHidden => rightHiddenIn[(int)Mode];
+    private GameObject sidebar; // the pages drawn over the left panel
+    private UISprite leftArrow, rightArrow;
+
+    private bool HasRightPanel => Mode == StudioMode.Shape || Mode == StudioMode.Paint;
+    private const float ArrowY = Top - Height / 2f, ArrowOut = 14; // the panels' middle; out from their edge
+
+    /// <summary>The side panels fold away when they're in the way (the user, 2026-12-16): an arrow (just the arrow) in
+    /// the middle of each panel's inner edge hides it, and from the screen's edge brings it back; Tab hides or shows
+    /// both. The view of the dragon (and a GIF) takes the room.</summary>
+    private void BuildPanelTabs()
+    {
+        leftArrow = PanelArrow(Anchored("Anchor-Left-Tab", UIAnchor.Side.Left).transform, "HideLeft", () => SetPanels(!leftHidden, rightHidden));
+        rightArrow = PanelArrow(Anchored("Anchor-Right-Tab", UIAnchor.Side.Right).transform, "HideRight", () => SetPanels(leftHidden, !rightHidden));
+        SetPanels(leftHidden, rightHidden);
+    }
+
+    /// <summary>The dropdown's arrow, larger, clickable on a strip taller than it.</summary>
+    private UISprite PanelArrow(Transform parent, string name, Action click)
+    {
+        UISprite arrow = Sprite(options, ArrowPath, parent, name, 0, ArrowY, 36, 30, 10);
+        foreach (Collider c in arrow.GetComponents<Collider>())
+            Object.DestroyImmediate(c);
+        // Turned ±90° with the arrow: 84 along its own x is 84 high on screen.
+        arrow.gameObject.AddComponent<BoxCollider>().size = new Vector3(84, 40, 1);
+        OnClick(arrow.gameObject, click);
+        return arrow;
+    }
+
+    /// <summary>The current mode's panels hidden or shown (the other modes keep theirs).</summary>
+    private void SetPanels(bool hideLeft, bool hideRight)
+    {
+        leftHiddenIn[(int)Mode] = hideLeft;
+        rightHiddenIn[(int)Mode] = hideRight;
+        if (sidebar != null)
+            sidebar.SetActive(!leftHidden);
+        PlaceTabs();
+    }
+
+    /// <summary>Each arrow beside its panel's edge, or at the screen's edge when it's hidden, pointing where the panel
+    /// goes (the arrow sprite points down: +90° turns it right).</summary>
+    private void PlaceTabs()
+    {
+        if (leftArrow == null)
+            return;
+        leftArrow.transform.localPosition = new Vector3(leftHidden ? ArrowOut : Width + ArrowOut, ArrowY, 0);
+        leftArrow.transform.localRotation = Quaternion.Euler(0, 0, leftHidden ? 90 : -90);
+        rightArrow.gameObject.SetActive(HasRightPanel);
+        rightArrow.transform.localPosition = new Vector3(rightHidden ? -ArrowOut : -(RightWidth + ArrowOut), ArrowY, 0);
+        rightArrow.transform.localRotation = Quaternion.Euler(0, 0, rightHidden ? -90 : 90);
+    }
+
+    private void TickPanelTabs()
+    {
+        if (Input.GetKeyDown(KeyCode.Tab) && !UICamera.inputHasFocus && !HelpOpen && !ShareOpen)
+        {
+            bool hide = !leftHidden || HasRightPanel && !rightHidden;
+            SetPanels(hide, hide);
+        }
+        if (rightArrow != null && rightArrow.gameObject.activeSelf != HasRightPanel)
+            PlaceTabs();
+        GameObject hovered = UICamera.hoveredObject;
+        foreach (UISprite arrow in new[] { leftArrow, rightArrow })
+            if (arrow != null)
+            {
+                Color want = hovered == arrow.gameObject ? Gold : Color.white;
+                if (arrow.color != want)
+                    arrow.color = want;
+            }
     }
 
     /// <summary>A child of the UI's root kept at one side or corner of the screen.</summary>
@@ -209,6 +290,7 @@ internal sealed class StudioUi
             ("W A S D", "Pan"),
             ("Wheel", "Zoom"),
             ("F", "Focus on the selection"),
+            ("Tab, or a panel's arrow", "Hide / show the side panels"),
         }),
         ("Shape: selecting", new[]
         {
@@ -248,6 +330,8 @@ internal sealed class StudioUi
         }),
         ("Texture", new[]
         {
+            ("Click body, part or decal", "Select it: its colours show"),
+            ("Drag a decal from the right", "Onto the dragon"),
             ("Slot, then palette", "Skin, Pattern, Details colours"),
             ("Change…", "Your own PNG for a map"),
             ("", "It reloads when you save the file"),
@@ -480,7 +564,7 @@ internal sealed class StudioUi
                 Ui.Button("Add new control", () => DevScene.Editor?.BeginNewControl()).Scale(ButtonScale)
                   .Disabled(() => DevScene.Editor is not { Making: false })).Gap(8))
             .Closed().Summary(() => controlsSummary);
-        Ui.Show(RightName, Ui.Panel(Ui.Scroll(Ui.Stack(shapes, controls).Gap(12)), RightWidth, Height).If(() => Mode == StudioMode.Shape),
+        Ui.Show(RightName, Ui.Panel(Ui.Scroll(Ui.Stack(shapes, controls).Gap(12)), RightWidth, Height).If(() => Mode == StudioMode.Shape && !rightHidden),
             Edge.Right, depth: 10, layer: layer);
     }
 
@@ -569,7 +653,8 @@ internal sealed class StudioUi
         int making = maker is { Busy: true } && Mode == StudioMode.Shape ? maker.Picking ? 1 : 2 : 0;
         if (making == 0 && Mode == StudioMode.Shape && DevScene.Editor is { Making: true } shaper)
             making = 2 + shaper.MakerStep; // the control maker: 3 the driver, 4 its bones
-        var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null, Mode == StudioMode.Play ? GifRecorder.Status : null);
+        var now = (Mode, shownKind, making, DevScene.Editor?.InsideName != null,
+                   Mode == StudioMode.Play ? GifRecorder.Status : Mode == StudioMode.Paint ? TexPick.ToString() : null);
         if (hintMade && hintShown.Equals(now))
             return;
         hintMade = true;
@@ -577,7 +662,13 @@ internal sealed class StudioUi
         const string gap = "      ";
         SetText(hint, Mode switch
         {
-            StudioMode.Paint => "Pick a slot, then its colour on the palette\nChange…: your own image for a map",
+            StudioMode.Paint => TexPick switch
+            {
+                TexturePick.Body => "Pick a slot, then its colour on the palette\nChange…: your own image for a map",
+                TexturePick.Part => "Pick a slot, then its colour on the palette\nSame as the body: the body's colours again",
+                TexturePick.Decal => "Drag it to move it" + gap + "Delete: remove it\nIts colour on the palette",
+                _ => "Click the dragon's body, a part or a decal to paint it\nDrag a decal from the right onto the dragon",
+            },
             StudioMode.Play when now.Item5 != null => now.Item5,
             StudioMode.Play => "Click an animation to play it\nSpace / Backspace: next / previous\nRecord GIF: one loop of it, to share",
             _ when making == 1 => "Point at the dragon: what a bone moves lights up\nClick: take it" + gap + "Esc: cancel",
@@ -597,9 +688,14 @@ internal sealed class StudioUi
 
     private void SetMode(StudioMode mode)
     {
+        bool entering = mode == StudioMode.Paint && Mode != StudioMode.Paint;
         Mode = mode;
         foreach (var page in pages)
             page.Value.SetActive(page.Key == mode);
+        SetPanels(leftHidden, rightHidden); // this mode's: hidden here, maybe not there
+        if (entering) // Texture opens on what's selected: a part picked in Shape, a decal, else the body
+            PickTexture(DevScene.Parts is { HasSelection: true } ? TexturePick.Part
+                : DevScene.Painter?.Decals?.Selected != null ? TexturePick.Decal : TexturePick.Body);
     }
 
     // A button's sprites' own colours, for Highlight.
@@ -671,6 +767,7 @@ internal sealed class StudioUi
         RefreshPlay();
         RefreshTicks();
         TickHelp();
+        TickPanelTabs();
     }
 
     // ------------------------------------------------------------------ Shape: the left panel, what's selected
@@ -769,7 +866,7 @@ internal sealed class StudioUi
                     .Gap(8).If(() => Is(Selection.Part)))
             .Gap(12).If(() => Mode == StudioMode.Shape && !makerBusy && !(E()?.Making ?? false));
 
-        Ui.Show(LeftName, Ui.Panel(selection, Width, Height), Edge.Left, depth: 10, layer: layer);
+        Ui.Show(LeftName, Ui.Panel(selection, Width, Height).If(() => !leftHidden), Edge.Left, depth: 10, layer: layer);
         BuildControlMaker();
     }
 
@@ -802,7 +899,7 @@ internal sealed class StudioUi
                         Ui.Row(SmallButton("Cancel", () => E()?.CancelMaker()), SmallButton("Done", () => E()?.MakerDone())).Gap(16))
                     .Gap(10).If(() => E() is { MakerStep: 2 }))
             .Gap(12);
-        Ui.Show(ControlMakerName, Ui.Panel(Ui.Scroll(maker), Width, Height).If(() => Mode == StudioMode.Shape && E() is { Making: true }),
+        Ui.Show(ControlMakerName, Ui.Panel(Ui.Scroll(maker), Width, Height).If(() => Mode == StudioMode.Shape && E() is { Making: true } && !leftHidden),
             Edge.Left, depth: 11, layer: layer);
     }
 
@@ -1359,42 +1456,61 @@ internal sealed class StudioUi
 
     private Panel paintPanel;
 
-    /// <summary>Texture's tab: Body (the dragon's colours and maps), Parts (a part's own colours), Decals.</summary>
-    public TextureTab TexTab { get; private set; }
-    private readonly KAToggleButton[] textureTabs = new KAToggleButton[3];
+    /// <summary>What's selected in Texture (<see cref="DevScene"/> picks it on a click): the panel shows its sections,
+    /// under a title saying what it is (the user, 2026-12-16: in place of Body / Parts / Decals tabs).</summary>
+    public TexturePick TexPick { get; private set; } = TexturePick.Body;
+    private UILabel pickTitle, pickSub;
 
     private void BuildPaint(Transform page)
     {
-        Transform tabs = Child(page, "Tabs").transform;
-        for (int i = 0; i < 3; i++)
-        {
-            TextureTab t = (TextureTab)i;
-            textureTabs[i] = TabButton(tabs, "Tab" + t, ScrollX + (i - 1) * 92, InsetTop - 26, 82, 40, t.ToString(), 18, down: false, () => SetTextureTab(t));
-        }
+        pickTitle = Label(page, "PickTitle", ScrollX, InsetTop - 18, ScrollWidth, 30, 22, "Body", Color.white, lines: 1);
+        pickSub = Label(page, "PickSub", ScrollX, InsetTop - 42, ScrollWidth, 22, 15, "", Faint, lines: 1);
         Panel panel = paintPanel = BuildPanel(page, top: ClipTop - 50);
         AddSection(panel, "Colours", 208, BuildColours).When = ColoursShown;
-        AddSection(panel, "Part", 116, BuildPartPaint).When = () => TexTab == TextureTab.Parts;
-        AddSection(panel, "Decal", 278, BuildDecal).When = () => TexTab == TextureTab.Decals;
+        AddSection(panel, "Part", 116, BuildPartPaint).When = () => TexPick == TexturePick.Part;
+        AddSection(panel, "Decal", 278, BuildDecal).When = () => TexPick == TexturePick.Decal;
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
-            AddSection(panel, m.ToString(), 154, s => BuildMap(s, m)).When = () => TexTab == TextureTab.Body;
-        SetTextureTab(TextureTab.Body);
+            AddSection(panel, m.ToString(), 154, s => BuildMap(s, m)).When = () => TexPick == TexturePick.Body;
+        PickTexture(TexturePick.Body);
         panel.Scroll.ResetPosition();
     }
 
-    private void SetTextureTab(TextureTab t)
+    public void PickTexture(TexturePick pick)
     {
-        TexTab = t;
-        textureTabs[(int)t]?.SetChecked(true);
+        if (pick == TexPick && colourTarget != null)
+            return;
+        TexPick = pick;
         colourTarget = null; // the marker goes to the new target's colour
-        LayoutSections(paintPanel);
+        if (paintPanel != null)
+        {
+            LayoutSections(paintPanel);
+            paintPanel.Scroll.ResetPosition();
+        }
     }
 
-    /// <summary>The palette shows on Body, and on Parts and Decals once one is picked that it can colour.</summary>
-    private bool ColoursShown() => TexTab switch
+    /// <summary>The title over Texture's panel: what's selected.</summary>
+    private void TickPickTitle()
     {
-        TextureTab.Parts => DevScene.Parts is { SelectedPaintable: true },
-        TextureTab.Decals => DevScene.Painter?.Decals?.Selected != null,
-        _ => true,
+        Parts parts = DevScene.Parts;
+        Decal d = DevScene.Painter?.Decals?.Selected;
+        (string title, string sub) = TexPick switch
+        {
+            TexturePick.Body => ("Body", "the dragon's colours and images"),
+            TexturePick.Part when parts is { HasSelection: true } => (parts.SelectedName, "a part"),
+            TexturePick.Decal when d != null => (Decals.Title(d.Image), "a decal"),
+            _ => ("Nothing selected", "Click the dragon, a part or a decal"),
+        };
+        Show(pickTitle, title);
+        Show(pickSub, sub);
+    }
+
+    /// <summary>The palette shows for the body, and for a part or a decal that it can colour.</summary>
+    private bool ColoursShown() => TexPick switch
+    {
+        TexturePick.Body => true,
+        TexturePick.Part => DevScene.Parts is { SelectedPaintable: true },
+        TexturePick.Decal => DevScene.Painter?.Decals?.Selected != null,
+        _ => false,
     };
 
     // ------------------------------------------------------------------ Texture > Parts
@@ -1513,7 +1629,7 @@ internal sealed class StudioUi
         });
     }
 
-    /// <summary>On the right in Texture > Decals: the shapes and your images, to drag onto the dragon.</summary>
+    /// <summary>On the right in Texture: the shapes and your images, to drag onto the dragon.</summary>
     private void BuildDecalsPanel()
     {
         Node tiles = Ui.Section("Decals", Ui.Stack(
@@ -1521,7 +1637,7 @@ internal sealed class StudioUi
                 Ui.Label("Drag a decal onto the dragon", 16, Faint),
                 Ui.Label("Your own: a PNG, its white\ntakes the decal's colour", 14, Faint).Centered())
             .Centered().Gap(10));
-        Ui.Show(DecalsName, Ui.Panel(Ui.Scroll(tiles), RightWidth, Height).If(() => Mode == StudioMode.Paint && TexTab == TextureTab.Decals),
+        Ui.Show(DecalsName, Ui.Panel(Ui.Scroll(tiles), RightWidth, Height).If(() => Mode == StudioMode.Paint && !rightHidden),
             Edge.Right, depth: 10, layer: layer);
     }
 
@@ -1602,13 +1718,11 @@ internal sealed class StudioUi
         scroll.verticalScrollBar = bar.GetComponent<UIScrollBar>();
     }
 
-    /// <summary>A section: a header row (arrow, title, a summary on the right) that opens and closes its body.</summary>
-    private Section AddSection(Panel panel, string title, float bodyHeight, Action<Section> build)
+    /// <summary>A section's header row (Settings: a toggle row, with the Graphics dropdown's arrow and a summary on the
+    /// right), <paramref name="w"/> wide.</summary>
+    private (GameObject, Transform, UILabel) HeaderRow(Transform parent, string name, float x, int w, string title)
     {
-        Transform content = panel.Content;
-        Section s = new() { BodyHeight = bodyHeight };
-        int w = panel.W - 4;
-        GameObject header = Copy(options, TogglePath, content, "Header" + title, panel.X, 0, g =>
+        GameObject header = Copy(options, TogglePath, parent, name, x, 0, g =>
         {
             g.transform.Find("IcoPlayerName")?.gameObject.SetActive(false);
             g.transform.Find("IcoCheckmark")?.gameObject.SetActive(false);
@@ -1634,12 +1748,22 @@ internal sealed class StudioUi
         UISprite arrow = Sprite(options, ArrowPath, header.transform, "Arrow", -w / 2f + 18, 0, 20, 17, bgDepth + 2);
         foreach (Collider c in arrow.GetComponents<Collider>())
             Object.DestroyImmediate(c);
-        s.Arrow = arrow.transform;
-        s.Summary = Label(header.transform, "Summary", w / 2f - 64, 0, 112, 30, 15, "", Faint);
-        s.Summary.pivot = UIWidget.Pivot.Right;
-        s.Summary.alignment = NGUIText.Alignment.Right;
-        s.Summary.transform.localPosition = new Vector3(w / 2f - 10, 0, 0);
-        s.Summary.depth = bgDepth + 2;
+        UILabel summary = Label(header.transform, "Summary", w / 2f - 64, 0, 112, 30, 15, "", Faint);
+        summary.pivot = UIWidget.Pivot.Right;
+        summary.alignment = NGUIText.Alignment.Right;
+        summary.transform.localPosition = new Vector3(w / 2f - 10, 0, 0);
+        summary.depth = bgDepth + 2;
+        return (header, arrow.transform, summary);
+    }
+
+    /// <summary>A section: a header row (arrow, title, a summary on the right) that opens and closes its body.</summary>
+    private Section AddSection(Panel panel, string title, float bodyHeight, Action<Section> build)
+    {
+        Transform content = panel.Content;
+        Section s = new() { BodyHeight = bodyHeight };
+        (GameObject header, Transform arrow, UILabel summary) = HeaderRow(content, "Header" + title, panel.X, panel.W - 4, title);
+        s.Arrow = arrow;
+        s.Summary = summary;
         s.Header = header.transform;
         OnClick(header, () =>
         {
@@ -1697,10 +1821,10 @@ internal sealed class StudioUi
     private Color lastPicked;
     private object colourTarget; // what the palette colours: the painter (the body), a part, a decal
 
-    private object ColourTarget() => TexTab switch
+    private object ColourTarget() => TexPick switch
     {
-        TextureTab.Parts when DevScene.Parts is { SelectedPaintable: true } parts => parts.SelectedKey,
-        TextureTab.Decals when DevScene.Painter?.Decals?.Selected is { } d => d,
+        TexturePick.Part when DevScene.Parts is { SelectedPaintable: true } parts => parts.SelectedKey,
+        TexturePick.Decal when DevScene.Painter?.Decals?.Selected is { } d => d,
         _ => DevScene.Painter,
     };
 
@@ -1710,9 +1834,9 @@ internal sealed class StudioUi
         Painter painter = DevScene.Painter;
         if (painter == null)
             return Color.white;
-        if (TexTab == TextureTab.Parts && DevScene.Parts is { SelectedPaintable: true } parts)
+        if (TexPick == TexturePick.Part && DevScene.Parts is { SelectedPaintable: true } parts)
             return parts.SelectedColors?[i] ?? painter.GetColor(i);
-        if (TexTab == TextureTab.Decals && painter.Decals?.Selected is { } d)
+        if (TexPick == TexturePick.Decal && painter.Decals?.Selected is { } d)
             return d.Color;
         return painter.GetColor(i);
     }
@@ -1723,14 +1847,14 @@ internal sealed class StudioUi
         if (painter == null)
             return;
         c.a = 1;
-        if (TexTab == TextureTab.Parts && DevScene.Parts is { SelectedPaintable: true } parts)
+        if (TexPick == TexturePick.Part && DevScene.Parts is { SelectedPaintable: true } parts)
             parts.SetSelectedColor(slot, c, new[] { painter.GetColor(0), painter.GetColor(1), painter.GetColor(2) }, save);
-        else if (TexTab == TextureTab.Decals && painter.Decals?.Selected is { } d)
+        else if (TexPick == TexturePick.Decal && painter.Decals?.Selected is { } d)
         {
             d.Color = c;
             painter.Decals.Changed(d, save);
         }
-        else if (TexTab == TextureTab.Body)
+        else if (TexPick == TexturePick.Body)
             painter.SetColor(slot, c, save);
     }
     private Color32[] palettePixels;
@@ -1876,9 +2000,10 @@ internal sealed class StudioUi
         if (HasMouse && wheel != 0 && !picking)
             paintPanel.Scroll.Scroll(wheel * 0.1f); // as NGUI's own wheel delta: a tenth per notch
 
+        TickPickTitle();
         TickPartPaint();
         TickDecal();
-        foreach (Section sec in paintPanel.Sections) // a tab's sections that come and go (the palette with a selection)
+        foreach (Section sec in paintPanel.Sections) // sections that come and go with what's selected
             if (sec.When != null && sec.When() != sec.WasShown)
             {
                 LayoutSections(paintPanel);

@@ -658,13 +658,19 @@ pet has loaded (`SanctuaryPet.mPetLoadDone`: the animation set's clips are added
 and PhotoPose, are there before, which is too early with a cold cache), the pet's own behaviours (AI, following the avatar, meters) are switched off and the Animation
 component plays on its own.
 
-## Texture tabs, part colours, decals (`StudioUi.cs`, `Parts.cs`, `Decals.cs`)
+## Texture: what's selected, part colours, decals (`StudioUi.cs`, `DevScene.cs`, `Parts.cs`, `Decals.cs`)
 
-- **Tabs** (`StudioUi.TexTab`): sections have a `When`; `LayoutSections` hides the others. The Colours section paints
-  whatever `ColourTarget()` says: the body, the selected part, or the selected decal (one slot, "Colour").
+- **What's selected** (`StudioUi.TexPick`: None, Body, Part, Decal; the Body / Parts / Decals tabs until
+  2026-12-16): sections have a `When`; `LayoutSections` hides the others, and a title over the panel says what it is.
+  `DevScene.PickForTexture` decides on a click (under 5 px of movement): a part (parts are in front of the skin, so
+  decals don't see the mouse while one's under it), else the decal pressed, else the body (`Decals.OnBody`, the
+  skin's ray test), else nothing; a decal is picked as soon as it's pressed or dropped on. One at a time: picking
+  one deselects the others. Texture opens on a part selected in Shape, else a selected decal, else the body. The
+  Colours section paints whatever `ColourTarget()` says: the body, the selected part, or the selected decal (one
+  slot, "Colour").
 - **Part colours**: `Part.Colors` (null = the body's), set per renderer with a `MaterialPropertyBlock`
   (`_PrimaryColor`, `_SecondaryColor`, `_TertiaryColor`) so the shared materials stay; saved as `"colors"` (9
-  floats) in `parts.json`. The twin gets them too when mirroring. Picking is `Parts.Painting` (the Parts tab).
+  floats) in `parts.json`. The twin gets them too when mirroring. Picking is `Parts.Painting` (all of Texture).
 - **Decals** (`decals.json`, per design): image (a built-in shape's name, a file in Textures, or a full path),
   colour, size (a share of the body mesh's bounds, 0.03 new), angle, opacity, and where: a body triangle's three
   vertex indices and barycentric U,V, so it stays put through shaping. The wheel isn't theirs (it zooms); Size does.
@@ -716,6 +722,17 @@ What a borrowed level does when it wakes (objects get Awake and OnEnable before 
 - **Flight**: in Preview with a clip of the Flight category, the floor fades out (0.35 s), moves to the design's
   rest shift minus 4 m (no footstep bob in the air) and fades back in; leaving flight, the reverse. Fading swaps the
   floor's materials to `Legacy Shaders/Transparent/Diffuse` (queue 3000, the slab 3001) and back when whole.
+
+## Folding the side panels (`StudioUi.cs`)
+
+An arrow (the dropdown's, larger, gold under the mouse; clickable on a strip 84 high) in the middle of each panel's
+inner edge, on anchors of their own (`Anchor-Left-Tab`, `Anchor-Right-Tab`), so they stay when the panels go; **Tab**
+hides or shows both. Hidden: the SodUi panels' `If` is false and the old pages' `Sidebar` is inactive, and
+`ViewLeft` / `ViewRight` move to the screen's edges, so the camera centres on the whole width (and a GIF takes it).
+The state is per mode (`leftHiddenIn` / `rightHiddenIn`, indexed by `StudioMode`; `SetMode` applies the new
+mode's) and static: it stays across rebuilds (another design; a hot reload starts over). The right arrow only shows in modes
+with a right panel (Shape, Texture). (Tried and dropped, 2026-12-16: a header row inside each panel, then a title on
+the panel's frame that folded it; the user prefers the arrows.)
 
 ## Record GIF and Share (`GifRecorder.cs`, `GifEncoder.cs`, `ShareWindow.cs`)
 

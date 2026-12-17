@@ -7,7 +7,9 @@ Each version's section is its release notes on the Releases page.
 - **My Designs** (top bar: Designs): every design you made, for any dragon, with its picture; rename, edit, wear in
   game (one per dragon model), duplicate, delete. **New design** picks the dragon in the dragon browser.
 - Your old files became a design each, worn, the first time.
-- **Texture** has three tabs: **Body**, **Parts** (a part's own colours: click it on the dragon) and **Decals**.
+- **Texture** shows what you click: the body, a part (its own colours) or a decal; the decals to drag on stay on the
+  right.
+- The side panels fold away (the arrow on their inner edge, or Tab) when they're in the way, mode by mode.
 - **Decals**: shapes or your own PNGs dragged onto the dragon and painted on its skin; moved, sized, turned, faded,
   coloured.
 - The dragon holds still in Texture, as in Shape.
