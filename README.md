@@ -170,16 +170,18 @@ Copy the folder to keep a backup or to move your designs to another computer. Th
 
 ## Building from source
 
-With the .NET SDK (6 or later), against your own game folder:
+With the .NET SDK (6 or later), against your own game folder, and [SodUi](https://github.com/owenpalmer/SodUi) beside
+this repository:
 
 ```bash
+git clone https://github.com/owenpalmer/SodUi ../SodUi
 dotnet build -c Release -p:GameDir="C:/Games/School of Dragons" -p:BepInExDir="C:/Games/School of Dragons/BepInEx"
 ```
 
-The DLL is `bin/Release/DragonStudio.dll`. GitHub builds it the same way on every push (the **Build** workflow,
-`.github/workflows/build.yml`, against the SoDOff client and BepInEx downloaded from where players get them), and a
-version tag puts it on the Releases page. `DEVELOPMENT.md` explains how each piece works, `PLAN.md` the plan and
-what's known about the game's dragons.
+The DLLs are `bin/Release/DragonStudio.dll` and `../SodUi/bin/Release/SodUi.dll`. GitHub builds them the same way on
+every push (the **Build** workflow, `.github/workflows/build.yml`, against the SoDOff client and BepInEx downloaded from
+where players get them), and a version tag puts them on the Releases page. `DEVELOPMENT.md` explains how each piece
+works, `PLAN.md` the plan and what's known about the game's dragons.
 
 ## License
 

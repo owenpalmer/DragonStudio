@@ -1,5 +1,6 @@
-# Builds DragonStudio.dll on every push and pull request (download it from the run's artifacts), and for a version
-# tag (v0.1.0, ...) puts it on the Releases page, with that version's notes from CHANGELOG.md.
+# Builds DragonStudio.dll, and the SodUi.dll it needs, on every push and pull request (download them from the run's
+# artifacts), and for a version tag (v0.1.0, ...) puts them on the Releases page, with that version's notes from
+# CHANGELOG.md.
 #
 # The game's and BepInEx's assemblies it compiles against aren't in the repository: they're downloaded from where
 # players get them (the SoDOff client and BepInEx's own release), and cached.
@@ -16,6 +17,8 @@ permissions:
   contents: write # to make the release
 
 env:
+  # The SodUi it's built with (a commit of github.com/owenpalmer/SodUi): move it when Dragon Studio uses something newer.
+  SODUI_REF: 9e7d7aa78d43420c4c1d31255166e641801e513d
   CLIENT_URL: https://media.sodoff-project.com/clients/sod_windows.zip
   BEPINEX_URL: https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x86_5.4.23.6.zip
 
@@ -28,6 +31,11 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+
+      - name: Get SodUi, beside this repository (DragonStudio.csproj looks for it there)
+        run: |
+          git clone -q https://github.com/owenpalmer/SodUi.git ../SodUi
+          git -C ../SodUi checkout -q "$SODUI_REF"
 
       - name: Cache the game's and BepInEx's assemblies
         id: refs
@@ -51,6 +59,7 @@ jobs:
           dotnet build -c Release
           -p:GameDir="$PWD/refs/game/School of Dragons"
           -p:BepInExDir="$PWD/refs/bepinex/BepInEx"
+          && cp ../SodUi/bin/Release/SodUi.dll bin/Release/
 
       - name: Check the tag matches the mod's version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -63,7 +72,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: DragonStudio
-          path: bin/Release/DragonStudio.dll
+          path: |
+            bin/Release/DragonStudio.dll
+            bin/Release/SodUi.dll
 
       - name: Put it on the Releases page
         if: startsWith(github.ref, 'refs/tags/v')
@@ -74,7 +85,7 @@ jobs:
           version="${tag#v}"
           awk -v v="$version" 'index($0, "## " v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" bin/Release/DragonStudio.dll --clobber
+            gh release upload "$tag" bin/Release/DragonStudio.dll bin/Release/SodUi.dll --clobber
           else
-            gh release create "$tag" bin/Release/DragonStudio.dll --verify-tag --title "Dragon Studio $version" --notes-file notes.md
+            gh release create "$tag" bin/Release/DragonStudio.dll bin/Release/SodUi.dll --verify-tag --title "Dragon Studio $version" --notes-file notes.md
           fi
