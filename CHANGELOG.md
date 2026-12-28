@@ -2,6 +2,14 @@
 
 Each version's section is its release notes on the Releases page.
 
+## Unreleased
+
+- **Designs tab** on your dragon's page in the journal, under Saddles, Skins and Glow: New design, Original and your
+  designs for that dragon; click one and the dragon wears it. **Each dragon wears its own**: two Nadders can look
+  different. **Edit in Studio** and **New design** open the studio; **Back to game** comes back to the tab. It replaces
+  the journal's Studio button, and picking what's worn in **My Designs**.
+- A design worn by a whole model before is still worn by each of those dragons.
+
 ## 0.2.0
 
 - **My Designs** (top bar: Designs): every design you made, for any dragon, with its picture; rename, edit, wear in

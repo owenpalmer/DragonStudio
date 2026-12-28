@@ -148,10 +148,9 @@ internal static class DesignBrowser
                 Ui.Label("Edited " + d.EditedText, 14, Faint).Centered(),
                 Ui.Picture(() => Picture(d), PictureSize, PictureSize),
                 Ui.StoreButton("Edit", () => Edit(d)),
-                Ui.Row(Ui.StoreTab(worn ? "Worn in game" : "Wear in game", () => Designs.SetWorn(d, !worn)).Lit(() => worn).FontSize(18)),
                 Ui.Row(Ui.StoreTab("Duplicate", () => Duplicate(d)).FontSize(18),
                        Ui.StoreTab(armed == d.Id ? "Click again" : "Delete", () => Delete(d)).Lit(() => armed == d.Id).FontSize(18)).SameWidth().Gap(8),
-                Ui.Label(worn ? "Your dragons of this model wear it." : "Double-click a design to edit it.", 14, Faint).Centered())
+                Ui.Label(worn ? "A dragon of yours wears it." : "Wear it from your dragon's Designs tab\n(the journal's dragon page).", 14, Faint).Centered())
             .Centered(true).Gap(8);
     }
 

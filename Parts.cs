@@ -35,7 +35,6 @@ internal sealed class Parts
         public Mesh Mesh;
         public float BaseY, TopY, Sink, NewSize;
         public float BaseRadius; // how far its base reaches out from its axis, of its size (0: from the mesh's bounds)
-        public bool Ours; // built here (destroyed with the editor), not Unity's own
         public Vector3[] Vertices; // the mesh's, for picking (read once)
         public int[] Triangles;
         public BoneShape Bone;   // cut from the dragon at a bone: skinned, and animated with the dragon
@@ -365,8 +364,13 @@ internal sealed class Parts
         dragonMaterials = body.sharedMaterials;
         shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         // From the mesh as shipped (the design's copy has the tail spikes taken out), at the dragon's size.
-        if (SpikeFromSkin(BoneShape.SkinOf(prefab) ?? body, body.transform.lossyScale.x) is { } spike)
-            shapes["spike"] = spike;
+        // The shapes are the model's, made once (LookCache): parts only reference their meshes.
+        if (LookCache.Spike(BoneShape.SkinOf(prefab) ?? body, SpikeFromSkin) is { } spike)
+            shapes["spike"] = new PartShape
+            {
+                Mesh = spike.Mesh, BaseY = 0, TopY = spike.Mesh.bounds.max.y, Sink = 0.08f,
+                NewSize = spike.Height * body.transform.lossyScale.x, Submesh = spike.Submesh,
+            };
         AddMushroom(body);
         AddIslandShapes();
         foreach (PartDefinition d in PartDefinitions.Load(species))
@@ -401,13 +405,7 @@ internal sealed class Parts
                 Object.Destroy(k.Material);
         Object.Destroy(baked);
         Object.Destroy(bakedPart);
-        foreach (PartShape shape in shapes.Values)
-        {
-            if (shape.Ours)
-                Object.Destroy(shape.Mesh);
-            if (shape.Mirror is { Ours: true } mirror && !shapes.ContainsValue(mirror)) // an island's twin is a shape of its own
-                Object.Destroy(mirror.Mesh);
-        }
+        // The shapes' meshes are LookCache's: every design and dragon of the model shares them.
     }
 
     /// <summary>Made by DragonStudio (a part, its skeleton, the bone picker's overlay): not the dragon's own.</summary>
@@ -461,12 +459,12 @@ internal sealed class Parts
 
     private PartShape FromBone(PartDefinition d, string bone)
     {
-        if (BoneShape.CutFrom(prefab, bone, d.Cut) is not { } cut)
+        if (LookCache.Cut(prefab, bone, d.Cut) is not { } cut)
             return null;
         return new PartShape
         {
             Title = d.Name, Mesh = cut.Mesh, Bone = cut, BaseY = 0, TopY = cut.TopY, Sink = d.Sink * cut.RingRadius,
-            NewSize = pet.lossyScale.x, BaseRadius = cut.RingRadius, Ours = true, User = true,
+            NewSize = pet.lossyScale.x, BaseRadius = cut.RingRadius, User = true,
             Vertices = cut.Vertices, Triangles = cut.Triangles, RestFrame = cut.Frame, Side = cut.Side,
         };
     }
@@ -1504,7 +1502,7 @@ internal sealed class Parts
     private List<Island> islands = new();
 
     /// <summary>The bones whose loose pieces of skin become parts: the tail's spikes.</summary>
-    private static bool TakenFrom(string bone) => bone.StartsWith("Tail");
+    internal static bool TakenFrom(string bone) => bone.StartsWith("Tail");
 
     /// <summary>The tail's spikes, found in the prefab's skin and taken out of the drawn one (the design's copy: never
     /// the game's own mesh, which every dragon of the species shares). Again when the parts are made again: the
@@ -1515,7 +1513,7 @@ internal sealed class Parts
         Mesh mesh = body.sharedMesh;
         if (shipped == null || mesh == shipped.sharedMesh || !mesh.isReadable || mesh.vertexCount != shipped.sharedMesh.vertexCount)
             return; // no copy of the skin to take them out of (the bone editor couldn't make one)
-        islands = Island.Find(prefab, TakenFrom);
+        islands = LookCache.Islands(prefab, TakenFrom);
         HashSet<int> gone = new(islands.SelectMany(i => i.Skin));
         for (int s = 0; s < mesh.subMeshCount; s++)
         {
@@ -1536,7 +1534,7 @@ internal sealed class Parts
             shapes[i.Key] = new PartShape
             {
                 Title = "Tail spike", Mesh = i.Mesh, BaseY = 0, TopY = i.Mesh.bounds.max.y, Sink = 0.08f,
-                NewSize = i.Height * pet.lossyScale.x, Ours = true, Vertices = i.Vertices, Triangles = i.Triangles,
+                NewSize = i.Height * pet.lossyScale.x, Vertices = i.Vertices, Triangles = i.Triangles,
                 Island = i, Submesh = i.Submesh, RestFrame = i.Frame, Side = i.Side,
             };
         foreach (Island i in islands)
@@ -1807,7 +1805,7 @@ internal sealed class Parts
     /// Nadder's tail has 54), three triangles round a tip with no base (it sits in the skin), weighted mostly to a tail
     /// joint. Stood up in its own space: base centre at the origin, tip straight up at y = 1 (the original's lean along
     /// the tail is left out), so its size is its height; a new one is as tall as the original. Null if there's none.</summary>
-    private static PartShape SpikeFromSkin(SkinnedMeshRenderer skin, float scale)
+    internal static (Mesh, float, int)? SpikeFromSkin(SkinnedMeshRenderer skin)
     {
         Mesh mesh = skin.sharedMesh;
         Vector3[] v = mesh.vertices, n = mesh.normals;
@@ -1916,8 +1914,8 @@ internal sealed class Parts
         made.SetUVs(0, uvs);
         made.SetTriangles(own.Select(i => index[i]).ToList(), 0);
         made.RecalculateBounds();
-        Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height * scale:0.00} tall");
-        return new PartShape { Mesh = made, BaseY = 0, TopY = made.bounds.max.y, Sink = 0.08f, NewSize = height * scale, Ours = true, Submesh = submesh };
+        Plugin.Log.LogInfo($"parts: a spike from the {bones[w[spike[0]].boneIndex0].name} spikes, {height:0.00} tall (the model's units)");
+        return (made, height, submesh);
     }
 
     // ------------------------------------------------------------------ the skin under the mouse

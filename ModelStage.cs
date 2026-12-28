@@ -44,6 +44,28 @@ internal static class ModelStage
     private static readonly List<string> queue = new();                       // species to photograph, first first
     private static int runnerFrame = -100;
 
+    /// <summary>The portrait if one was drawn before (kept, or its file), without drawing one (the game's Designs tab:
+    /// no stage to draw on there).</summary>
+    public static Texture SavedPortrait(DragonModel model)
+    {
+        string prefab = model.Prefab;
+        if (prefab == null)
+            return null;
+        string name = AssetName(prefab);
+        if (portraits.TryGetValue(name, out Texture2D tex))
+            return tex;
+        string file = Path.Combine(PortraitDir, name + ".png");
+        if (!File.Exists(file))
+            return null;
+        Texture2D loaded = new(2, 2, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+        if (!loaded.LoadImage(File.ReadAllBytes(file)))
+        {
+            Object.Destroy(loaded);
+            return null;
+        }
+        return portraits[name] = loaded;
+    }
+
     /// <summary>The model's portrait; null until it's made (asking queues it).</summary>
     public static Texture Portrait(DragonModel model)
     {

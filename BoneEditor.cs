@@ -456,7 +456,8 @@ internal sealed class BoneEditor : IDisposable
     public BoneEditor(SanctuaryPet pet, Transform prefab, string species, string designFile)
     {
         this.species = species;
-        skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null).ToArray();
+        // Not parts' skins (an earlier look's, going at the end of this frame: a new look is made the frame the old goes).
+        skins = pet.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh != null && !Parts.IsOurs(s.transform)).ToArray();
         body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
         HashSet<Transform> weighted = WeightedBones(body);
         // Main_Root carries the growth stage's scale (4.68 for an adult): it stays the game's.

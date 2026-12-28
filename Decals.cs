@@ -46,7 +46,7 @@ internal sealed class Decals
     private readonly string path;
     private readonly Mesh baked = new();
     private readonly List<Vector3> posed = new();
-    private readonly Dictionary<string, (Color32[] Pixels, int W, int H, DateTime Time)> images = new();
+    private static readonly Dictionary<string, (Color32[] Pixels, int W, int H, DateTime Time)> images = new(); // every Decals': drawing a shape is a few ms
     private static readonly Dictionary<string, Texture2D> icons = new();
 
     public readonly List<Decal> All = new();
@@ -61,10 +61,13 @@ internal sealed class Decals
     private bool saveSoon;
     private LineRenderer frame;
 
-    public Decals(SkinnedMeshRenderer skin, int submesh, string file)
+    /// <param name="share">On a dragon in the game (never edited): its decals' meshes are kept for every dragon showing
+    /// the design (each is a walk over every triangle of the body, ~8 ms).</param>
+    public Decals(SkinnedMeshRenderer skin, int submesh, string file, bool share = false)
     {
         this.skin = skin;
         this.submesh = submesh;
+        this.share = share;
         Mesh m = skin.sharedMesh;
         verts = m.vertices;
         norms = m.normals;
@@ -78,11 +81,9 @@ internal sealed class Decals
     {
         Object.Destroy(baked);
         foreach (var m in meshes.Values)
-            Object.Destroy(m.Mesh);
-        meshes.Clear();
-        foreach (var t in textures.Values)
-            Object.Destroy(t.Tex);
-        textures.Clear();
+            if (!m.Shared)
+                Object.Destroy(m.Mesh);
+        meshes.Clear(); // the images' textures are every Decals' (textures)
         if (frame != null)
             Object.Destroy(frame.gameObject);
     }
@@ -107,7 +108,8 @@ internal sealed class Decals
         All.Remove(d);
         if (meshes.TryGetValue(d, out var mesh))
         {
-            Object.Destroy(mesh.Mesh);
+            if (!mesh.Shared)
+                Object.Destroy(mesh.Mesh);
             meshes.Remove(d);
         }
         if (Selected == d)
@@ -380,9 +382,14 @@ internal sealed class Decals
 
     private static Material brush;
     private static Mesh quad;
-    private readonly Dictionary<Decal, (string Key, Mesh Mesh)> meshes = new();
-    private readonly Dictionary<string, (Texture2D Tex, DateTime Time)> textures = new();
-    private readonly Dictionary<(int, int), bool[]> sharedTexels = new();
+    private readonly Dictionary<Decal, (string Key, Mesh Mesh, bool Shared)> meshes = new();
+    private readonly bool share;
+    // Kept for every Decals: each image's padded texture (by name, as its file is), and the game's dragons' decal meshes
+    // (by body mesh and placement: the same for every dragon of a model wearing the design).
+    private static readonly Dictionary<string, (Texture2D Tex, DateTime Time)> textures = new();
+    private static readonly Dictionary<string, Mesh> sharedMeshes = new();
+    // Per mesh, submesh and map size: the same for every dragon of a model (230 ms on a 2048² map, per dragon).
+    private static readonly Dictionary<(string, int, int, int), bool[]> sharedTexels = new();
     private int[] tris;
     private const int Pad = 2;        // transparent pixels round each image: outside the decal's square is clear
     private const float Skirt = 1.5f; // texels past a UV seam, or the seam shows a line of the map under it
@@ -452,14 +459,28 @@ internal sealed class Decals
     /// <summary>The decal's mesh in the map's UV space, made again only when the decal or its image changed.</summary>
     private Mesh MeshFor(Decal d, Texture2D tex, int w, int h)
     {
-        string key = $"{d.A} {d.B} {d.C} {d.U} {d.V} {d.Size} {d.Angle} {tex.GetInstanceID()} {w} {h}";
-        if (meshes.TryGetValue(d, out var had) && had.Key == key)
+        string key = PlaceKey(d, tex, w, h);
+        if (meshes.TryGetValue(d, out var had) && had.Key == key && had.Mesh != null)
             return had.Mesh;
-        Mesh mesh = had.Mesh != null ? had.Mesh : new Mesh { name = "Decal", hideFlags = HideFlags.HideAndDontSave };
+        string shared = share ? SharedKey(d, tex, w, h) : null;
+        if (shared != null && sharedMeshes.TryGetValue(shared, out Mesh kept) && kept != null)
+        {
+            meshes[d] = (key, kept, true);
+            return kept;
+        }
+        // A mesh of our own is made again in place (a decal dragged in the studio); a shared one is never changed.
+        Mesh mesh = had.Mesh != null && !had.Shared ? had.Mesh : new Mesh { name = "Decal", hideFlags = HideFlags.HideAndDontSave };
         Build(d, mesh, tex.width - 2 * Pad, tex.height - 2 * Pad, w, h);
-        meshes[d] = (key, mesh);
+        if (shared != null)
+            sharedMeshes[shared] = mesh;
+        meshes[d] = (key, mesh, shared != null);
         return mesh;
     }
+
+    private static string PlaceKey(Decal d, Texture2D tex, int w, int h) =>
+        $"{d.A} {d.B} {d.C} {d.U} {d.V} {d.Size} {d.Angle} {tex.GetInstanceID()} {w} {h}";
+
+    private string SharedKey(Decal d, Texture2D tex, int w, int h) => $"{MeshKey(skin.sharedMesh)}|{submesh}|{PlaceKey(d, tex, w, h)}";
 
     private readonly List<Vector3> meshVerts = new();
     private readonly List<Vector2> meshUvs = new();
@@ -581,13 +602,71 @@ internal sealed class Decals
 
     /// <summary>The texels of a w × h map that more than one loose piece of the mesh covers: the Nadder's teeth share the
     /// jaw's. Decals leave them as they are (the painter draws the map back over them), or a decal on the jaw shows on
-    /// the teeth. Null: there are none. Worked out once per size.</summary>
+    /// the teeth. Null: there are none. Worked out once per mesh and size, for every dragon of a model (on a worker
+    /// thread when a look is got ready: <see cref="PrepareShared"/>).</summary>
     public bool[] Shared(int w, int h)
     {
-        if (sharedTexels.TryGetValue((w, h), out bool[] had))
-            return had;
         int[] tri = Triangles;
-        int[] piece = Pieces(tri);
+        var key = (MeshKey(skin.sharedMesh) + "|" + tri.Length, submesh, w, h);
+        lock (sharedTexels)
+            if (sharedTexels.TryGetValue(key, out bool[] had))
+                return had;
+        bool[] shared = ComputeShared(tri, verts, uvs, w, h);
+        lock (sharedTexels)
+            sharedTexels[key] = shared;
+        return shared;
+    }
+
+    private static readonly HashSet<(string, int, int, int)> sharedWorking = new();
+
+    /// <summary><see cref="Shared"/> for a mesh's submesh at a map size, worked out on a worker thread (142 ms on the
+    /// Nadder at 2048²). True once it's there; <see cref="SharedFor"/> then has it.</summary>
+    internal static bool PrepareShared(Mesh mesh, int submesh, int w, int h)
+    {
+        int[] tri = mesh.GetTriangles(submesh);
+        var key = (MeshKey(mesh) + "|" + tri.Length, submesh, w, h);
+        lock (sharedTexels)
+        {
+            if (sharedTexels.ContainsKey(key))
+                return true;
+            if (!sharedWorking.Add(key))
+                return false;
+        }
+        Vector3[] v = mesh.vertices;
+        Vector2[] uv = mesh.uv;
+        System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+        {
+            bool[] shared = null;
+            try
+            {
+                shared = ComputeShared(tri, v, uv, w, h);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("decals: shared texels: " + e.Message);
+            }
+            lock (sharedTexels)
+            {
+                sharedTexels[key] = shared;
+                sharedWorking.Remove(key);
+            }
+        });
+        return false;
+    }
+
+    internal static bool[] SharedFor(Mesh mesh, int submesh, int w, int h)
+    {
+        var key = (MeshKey(mesh) + "|" + mesh.GetIndexCount(submesh), submesh, w, h);
+        lock (sharedTexels)
+            return sharedTexels.TryGetValue(key, out bool[] had) ? had : null;
+    }
+
+    /// <summary>A mesh as a key: the studio's copy of a dragon's skin (" (DragonStudio)") is the game's mesh.</summary>
+    internal static string MeshKey(Mesh m) => m.name.Replace(" (DragonStudio)", "") + "|" + m.vertexCount;
+
+    private static bool[] ComputeShared(int[] tri, Vector3[] verts, Vector2[] uvs, int w, int h)
+    {
+        int[] piece = Pieces(tri, verts);
         var owner = new int[w * h]; // the piece + 1 that covers it first; 0: none
         var shared = new bool[w * h];
         bool any = false;
@@ -602,19 +681,13 @@ internal sealed class Decals
                     any = shared[texel] = true;
             });
         }
-        sharedTexels[(w, h)] = any ? shared : null;
         return any ? shared : null;
     }
 
-    private int[] pieces;
-    private Mesh piecesOf;
-
     /// <summary>Which loose piece of the mesh each vertex is in (vertices at the same place count as joined: the skin is
     /// split along its UV seams). The body is one piece; teeth, claws and spikes modelled apart are others.</summary>
-    private int[] Pieces(int[] tri)
+    private static int[] Pieces(int[] tri, Vector3[] verts)
     {
-        if (pieces != null && piecesOf == skin.sharedMesh)
-            return pieces;
         int[] parent = new int[verts.Length];
         for (int i = 0; i < parent.Length; i++)
             parent[i] = i;
@@ -640,11 +713,29 @@ internal sealed class Decals
             Join(tri[i], tri[i + 1]);
             Join(tri[i], tri[i + 2]);
         }
-        pieces = new int[verts.Length];
+        var pieces = new int[verts.Length];
         for (int i = 0; i < verts.Length; i++)
             pieces[i] = Root(i);
-        piecesOf = skin.sharedMesh;
         return pieces;
+    }
+
+    /// <summary>A step of getting a dragon's look ready (a decals file opened on the prefab's skin, never drawn): the
+    /// next decal's mesh for each map size, one a call (each a walk over the body's triangles, ~8 ms). True when
+    /// they're all made (kept for the look's own decals: <see cref="MeshFor"/>).</summary>
+    internal bool PrepareStep(IEnumerable<(int W, int H)> sizes)
+    {
+        foreach (Decal d in All)
+        {
+            if (Mathf.Clamp01(d.Opacity) <= 0 || ImageTexture(d.Image) is not { } tex)
+                continue;
+            foreach ((int w, int h) in sizes)
+                if (!(sharedMeshes.TryGetValue(SharedKey(d, tex, w, h), out Mesh kept) && kept != null))
+                {
+                    MeshFor(d, tex, w, h);
+                    return false;
+                }
+        }
+        return true;
     }
 
     /// <summary>The texels a triangle covers (strictly inside: a neighbour's edge texels aren't taken).</summary>
@@ -695,23 +786,13 @@ internal sealed class Decals
         DateTime time = File.GetLastWriteTimeUtc(file);
         if (images.TryGetValue(image, out var had) && had.Time == time)
             return had;
-        Texture2D t = new(2, 2, TextureFormat.RGBA32, false);
-        try
+        if (LookCache.Pixels(file) is not { } read) // decoded once for every dragon (LookCache)
         {
-            if (!t.LoadImage(File.ReadAllBytes(file)))
-                return null;
-            images[image] = had = (t.GetPixels32(), t.width, t.height, time);
-            return had;
-        }
-        catch (Exception e)
-        {
-            Plugin.Log.LogError($"decals: couldn't read {file}: {e.Message}");
+            Plugin.Log.LogError($"decals: couldn't read {file}");
             return null;
         }
-        finally
-        {
-            Object.Destroy(t);
-        }
+        images[image] = had = (read.Pixels, read.W, read.H, time);
+        return had;
     }
 
     /// <summary>Files changed since they were painted in (saved from an image editor): paint again.</summary>
@@ -824,6 +905,19 @@ internal sealed class Decals
     }
 
     private static string N(float v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
+
+    /// <summary>The image files a decals file uses (not the shapes drawn here), to read them ahead (<see cref="LookCache"/>).</summary>
+    internal static IEnumerable<string> ImageFiles(string decalsFile)
+    {
+        if (decalsFile == null || !File.Exists(decalsFile))
+            yield break;
+        foreach (Match m in Regex.Matches(File.ReadAllText(decalsFile), "\"image\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)+)\""))
+        {
+            string image = Regex.Unescape(m.Groups[1].Value);
+            if (!IsShape(image))
+                yield return FileOf(image);
+        }
+    }
 
     private void Load()
     {

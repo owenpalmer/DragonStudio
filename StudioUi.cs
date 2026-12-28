@@ -345,7 +345,7 @@ internal sealed class StudioUi
         ("Saving", new[]
         {
             ("Automatic", "Per dragon model, as you go"),
-            ("Back to game", "Your dragons of that model wear it"),
+            ("Back to game", "The dragon you came from wears it"),
             ("", "Only you see it: not online"),
         }),
     };

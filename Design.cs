@@ -60,11 +60,15 @@ internal sealed class Design
         }
     }
 
-    public bool Worn => Designs.WornFor(Model) == this;
+    /// <summary>Some dragon wears it (its own pick, or, from before picks were per dragon, its model's).</summary>
+    public bool Worn => Designs.IsWorn(this);
 }
 
-/// <summary>The designs (<see cref="Design"/>), which one each model wears in the game (<c>worn.txt</c>: one line per
-/// model, "DeadlyNadder ADULT &lt;id&gt;"), and the one opened last (<c>last.txt</c>). The files from before designs
+/// <summary>The designs (<see cref="Design"/>), which one each dragon wears in the game, and the one opened last
+/// (<c>last.txt</c>). <c>worn.txt</c>: a line per dragon picked in its Designs tab, "pet &lt;RaisedPetID&gt; &lt;id&gt;"
+/// ("none": as the game made it); and, from before designs were worn per dragon (the user, 2026-12-16: per dragon, not
+/// per species), a line per model, "DeadlyNadder ADULT &lt;id&gt;", which every dragon of that model without a pick of
+/// its own still wears (so nobody's dragon changed when this came in). The files from before designs
 /// (<c>&lt;Model&gt;.json</c>, <c>.parts.json</c>, <c>.paint.json</c>) become a design each, worn, the first time.</summary>
 internal static class Designs
 {
@@ -75,7 +79,9 @@ internal static class Designs
     private static string DeletedRoot => Path.Combine(Config, "deleted");
 
     private static List<Design> all;
-    private static Dictionary<string, string> worn; // model ("DeadlyNadder ADULT") -> design id
+    private static Dictionary<string, string> worn; // model ("DeadlyNadder ADULT") -> design id: from before picks per dragon
+    private static Dictionary<int, string> petWorn; // RaisedPetID -> design id, or None
+    private const string None = "none";
 
     /// <summary>Changes whenever a design is made, renamed, deleted or worn (what the designs window follows).</summary>
     public static int Version { get; private set; }
@@ -107,25 +113,40 @@ internal static class Designs
 
     public static void Opened(Design d) => Write(LastPath, d.Id);
 
-    /// <summary>The design dragons of this model wear in the game (null: they look as the game made them).</summary>
-    public static Design WornFor(DragonModel model)
+    /// <summary>The design this dragon wears in the game (null: it looks as the game made it): its own pick, else its
+    /// model's from before picks were per dragon. Only one for the model it is now (grown up: as the game made it).</summary>
+    public static Design WornFor(RaisedPetData dragon)
     {
         if (all == null)
             Read();
-        return worn.TryGetValue(model.ToString(), out string id) ? Find(id) : null;
+        if (dragon == null || DragonModel.Of(dragon) is not { } model)
+            return null;
+        Design d = petWorn.TryGetValue(dragon.RaisedPetID, out string id)
+            ? id == None ? null : Find(id)
+            : worn.TryGetValue(model.ToString(), out string old) ? Find(old) : null;
+        return d != null && d.Model.Equals(model) ? d : null;
     }
 
-    public static void SetWorn(Design d, bool on)
+    /// <summary>This dragon wears this design from now on (null: as the game made it).</summary>
+    public static void SetWorn(RaisedPetData dragon, Design d)
     {
         if (all == null)
             Read();
-        if (on)
-            worn[d.Model.ToString()] = d.Id;
-        else if (worn.TryGetValue(d.Model.ToString(), out string id) && id == d.Id)
-            worn.Remove(d.Model.ToString());
-        Write(WornPath, string.Join("\n", worn.Select(kv => kv.Key + " " + kv.Value).ToArray()) + "\n");
+        petWorn[dragon.RaisedPetID] = d?.Id ?? None;
+        WriteWorn();
         Version++;
     }
+
+    public static bool IsWorn(Design d)
+    {
+        if (all == null)
+            Read();
+        return petWorn.ContainsValue(d.Id) || worn.ContainsValue(d.Id);
+    }
+
+    private static void WriteWorn() =>
+        Write(WornPath, string.Join("\n", worn.Select(kv => kv.Key + " " + kv.Value)
+            .Concat(petWorn.Select(kv => "pet " + kv.Key + " " + kv.Value)).ToArray()) + "\n");
 
     /// <summary>A new, empty design for this model ("My Monstrous Nightmare", "My Baby Gronckle 2").</summary>
     public static Design Create(DragonModel model, string name = null)
@@ -169,12 +190,18 @@ internal static class Designs
         Version++;
     }
 
-    /// <summary>Gone from the designs: its folder goes to <c>deleted/</c> (not used, kept in case), and the model it
-    /// was worn on looks as the game made it.</summary>
+    /// <summary>Gone from the designs: its folder goes to <c>deleted/</c> (not used, kept in case), and the dragons that
+    /// wore it look as the game made them.</summary>
     public static void Delete(Design d)
     {
         if (d.Worn)
-            SetWorn(d, false);
+        {
+            foreach (int pet in petWorn.Where(kv => kv.Value == d.Id).Select(kv => kv.Key).ToList())
+                petWorn[pet] = None;
+            foreach (string model in worn.Where(kv => kv.Value == d.Id).Select(kv => kv.Key).ToList())
+                worn.Remove(model);
+            WriteWorn();
+        }
         Directory.CreateDirectory(DeletedRoot);
         string to = Path.Combine(DeletedRoot, d.Id);
         for (int i = 2; Directory.Exists(to); i++)
@@ -198,6 +225,7 @@ internal static class Designs
     {
         all = new List<Design>();
         worn = new Dictionary<string, string>();
+        petWorn = new Dictionary<int, string>();
         try
         {
             if (!Directory.Exists(Root))
@@ -209,7 +237,14 @@ internal static class Designs
                 foreach (string line in File.ReadAllLines(WornPath))
                 {
                     string[] w = line.Trim().Split(' ');
-                    if (w.Length == 3 && all.Any(d => d.Id == w[2]))
+                    if (w.Length != 3)
+                        continue;
+                    if (w[0] == "pet")
+                    {
+                        if (int.TryParse(w[1], out int pet) && (w[2] == None || all.Any(d => d.Id == w[2])))
+                            petWorn[pet] = w[2];
+                    }
+                    else if (all.Any(d => d.Id == w[2]))
                         worn[w[0] + " " + w[1]] = w[2];
                 }
         }

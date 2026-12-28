@@ -60,11 +60,14 @@ internal sealed class Painter
 
     public static string TexturesDir => Path.Combine(Path.Combine(BepInEx.Paths.ConfigPath, "DragonStudio"), "Textures");
 
-    public Painter(SanctuaryPet pet, string species, string paintFile)
+    /// <param name="inGame">On a dragon in the game (never edited): its decals share what they make (<see cref="Decals"/>).</param>
+    public Painter(SanctuaryPet pet, string species, string paintFile, bool inGame = false)
     {
         this.species = species;
         // Renderer.materials: the dragon's own instances (SanctuaryPet made them already).
-        materials = pet.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.materials)
+        // Not parts' (an earlier look's, going at the end of this frame).
+        Renderer[] renderers = pet.GetComponentsInChildren<Renderer>(true).Where(r => !Parts.IsOurs(r.transform)).ToArray();
+        materials = renderers.SelectMany(r => r.materials)
             .Where(m => m != null && m.HasProperty(ColorProps[0])).ToList();
         for (int i = 0; i < 3; i++)
             original[i] = colors[i] = materials.Count > 0 ? materials[0].GetColor(ColorProps[i]) : Color.white;
@@ -80,11 +83,11 @@ internal sealed class Painter
         Load();
         ApplyColors();
         // The body's renderer and the submesh drawn with its maps: the decals go on that.
-        foreach (Renderer r in pet.GetComponentsInChildren<Renderer>(true))
+        foreach (Renderer r in renderers)
             if (body != null && r is SkinnedMeshRenderer skin && skin.sharedMesh != null && Array.IndexOf(r.sharedMaterials, body) is var at && at >= 0)
             {
                 Decals = new Decals(skin, Mathf.Min(at, skin.sharedMesh.subMeshCount - 1),
-                    paintFile != null ? Path.Combine(Path.GetDirectoryName(paintFile), "decals.json") : null);
+                    paintFile != null ? Path.Combine(Path.GetDirectoryName(paintFile), "decals.json") : null, share: inGame);
                 break;
             }
         if (Decals is { Dirty: true })
@@ -103,7 +106,8 @@ internal sealed class Painter
             if (originals[(int)Map.Normal] != null)
                 body.SetTexture("_BumpMap", originals[(int)Map.Normal]);
         }
-        foreach (Texture t in replaced.Concat(new[] { normalPreview }).Concat(restore).Cast<Texture>().Concat(painted))
+        // The replaced maps and the decals' restore maps are LookCache's and Restore's (every dragon of the model shares them).
+        foreach (Texture t in new Texture[] { normalPreview }.Concat(painted))
             if (t != null)
                 Object.Destroy(t);
         Decals?.Dispose();
@@ -192,6 +196,9 @@ internal sealed class Painter
         : originals[(int)map]);
 
 
+    /// <summary>The dragon's own map (before any of the design's).</summary>
+    internal Texture OriginalMap(Map map) => originals[(int)map];
+
     private Texture Current(Map map) => (Texture)replaced[(int)map] ?? originals[(int)map];
 
     private void ApplyMaps()
@@ -211,17 +218,13 @@ internal sealed class Painter
         int i = (int)map;
         try
         {
-            byte[] bytes = File.ReadAllBytes(file);
-            Texture2D tex = replaced[i] != null && replacedFile[i] == file ? replaced[i] : new Texture2D(2, 2, TextureFormat.RGBA32, true);
-            if (!tex.LoadImage(bytes)) // also resizes it to the image
-                throw new Exception("not an image Unity can read (PNG or JPG)");
-            tex.name = Path.GetFileName(file);
+            // The file's texture, read once for every dragon wearing it (LookCache: the same texture again when the
+            // file changes, so they all change); the cache's, not ours to free.
+            Texture2D tex = LookCache.Texture(file) ?? throw new Exception("not an image Unity can read (PNG or JPG)");
             Texture like = originals[i];
             tex.wrapMode = like != null ? like.wrapMode : TextureWrapMode.Repeat;
             tex.filterMode = FilterMode.Trilinear;
             tex.anisoLevel = like != null ? like.anisoLevel : 1;
-            if (replaced[i] != null && replaced[i] != tex)
-                Object.Destroy(replaced[i]);
             replaced[i] = tex;
             replacedFile[i] = file;
             replacedTime[i] = File.GetLastWriteTimeUtc(file);
@@ -243,9 +246,7 @@ internal sealed class Painter
     public void Restore(Map map)
     {
         int i = (int)map;
-        if (replaced[i] != null)
-            Object.Destroy(replaced[i]);
-        replaced[i] = null;
+        replaced[i] = null; // LookCache's
         replacedFile[i] = null;
         Repaint(map);
         ApplyMaps();
@@ -295,9 +296,8 @@ internal sealed class Painter
             if (paintedFrom[k] != from)
             {
                 paintedFrom[k] = from;
-                if (restore[k] != null)
-                    Object.Destroy(restore[k]);
-                restore[k] = Restore(from, Decals.Shared(w, h));
+                bool[] sh = Decals.Shared(w, h);
+                restore[k] = Restore(from, sh);
             }
             Graphics.Blit(from, painted[k]);
             Decals.Draw(painted[k], mask: m == Map.Mask, restore[k]);
@@ -305,11 +305,77 @@ internal sealed class Painter
     }
 
     /// <summary>The map, opaque only where loose pieces share texels (drawn back over the decals there), or null.</summary>
+    // Per map (as it is now) and mesh: the same for every dragon of a model; a GPU read back of the map each time
+    // (got ready without one: PrepareRestore).
+    private static readonly Dictionary<(Texture, uint, bool[]), Texture2D> restores = new();
+    private static readonly HashSet<(Texture, uint, bool[])> restoresWorking = new();
+
+    /// <summary><see cref="Restore(Texture, bool[])"/> got ready without holding the game up: the map read back from the
+    /// graphics card a frame or two later (AsyncGPUReadback; a ReadPixels waits for it, 130 ms for a 2048² map). True
+    /// once it's there.</summary>
+    internal static bool PrepareRestore(Texture from, bool[] shared)
+    {
+        if (from == null || shared == null || !SystemInfo.supportsAsyncGPUReadback)
+            return true;
+        var key = (from, from.updateCount, shared);
+        if (restores.TryGetValue(key, out Texture2D had) && had != null)
+            return true;
+        if (!restoresWorking.Add(key))
+            return false;
+        int w = from.width, h = from.height;
+        RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+        Graphics.Blit(from, rt);
+        UnityEngine.Rendering.AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+        {
+            RenderTexture.ReleaseTemporary(rt);
+            try
+            {
+                if (request.hasError || from == null)
+                    return; // made the slow way when the look is
+                Color32[] px = request.GetData<Color32>().ToArray();
+                if (px.Length == w * h)
+                    restores[key] = MakeRestore(from, px, w, h, shared);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("painter: reading a map back: " + e.Message);
+            }
+            finally
+            {
+                restoresWorking.Remove(key);
+            }
+        });
+        return false;
+    }
+
+    /// <summary>The image file a paint file puts in place of a map, or null.</summary>
+    internal static string MapFile(string paintFile, Map map)
+    {
+        if (paintFile == null || !File.Exists(paintFile))
+            return null;
+        Match m = Regex.Match(File.ReadAllText(paintFile), "\"" + map + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)+)\"");
+        return m.Success ? Path.Combine(TexturesDir, Regex.Unescape(m.Groups[1].Value)) : null;
+    }
+
     private static Texture2D Restore(Texture from, bool[] shared)
     {
         if (shared == null)
             return null;
-        Color32[] px = Pixels(from, out int w, out int h);
+        var key = (from, from.updateCount, shared);
+        if (restores.TryGetValue(key, out Texture2D had) && had != null)
+            return had;
+        foreach (var stale in restores.Keys.Where(k => k.Item1 == null || k.Item1 == from).ToList())
+        {
+            if (restores[stale] != null)
+                Object.Destroy(restores[stale]);
+            restores.Remove(stale);
+        }
+        Color32[] read = Pixels(from, out int rw, out int rh);
+        return restores[key] = MakeRestore(from, read, rw, rh, shared);
+    }
+
+    private static Texture2D MakeRestore(Texture from, Color32[] px, int w, int h, bool[] shared)
+    {
         for (int i = 0; i < px.Length; i++)
             px[i].a = shared[i] ? (byte)255 : (byte)0;
         Texture2D t = new(w, h, TextureFormat.RGBA32, false) { name = $"{from.name} (shared texels)", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -455,6 +521,20 @@ internal sealed class Painter
         string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetFullPath(TexturesDir), StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileName(file)
             : file;
+
+    /// <summary>The image files a paint file puts in place of maps (to read them ahead: <see cref="LookCache"/>).</summary>
+    internal static IEnumerable<string> MapFiles(string paintFile)
+    {
+        if (paintFile == null || !File.Exists(paintFile))
+            yield break;
+        string text = File.ReadAllText(paintFile);
+        for (int i = 0; i < Maps; i++)
+        {
+            Match m = Regex.Match(text, "\"" + (Map)i + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)+)\"");
+            if (m.Success)
+                yield return Path.Combine(TexturesDir, Regex.Unescape(m.Groups[1].Value));
+        }
+    }
 
     private void Load()
     {

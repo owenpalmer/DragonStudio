@@ -92,6 +92,7 @@ internal static class Hooks
         finally
         {
             GameLooks.LateUpdate();
+            DesignsTab.LateUpdate(); // back from the studio: the journal on the dragon's Designs tab
         }
     }
 
@@ -119,6 +120,7 @@ public static class Patches
     {
         Uninstall();
         GameSession.RemoveButtons(); // an earlier build's (their clicks would run its code)
+        DesignsTab.RemoveAll(); // the same for the customize screen's Designs tab
         Plugin.Harmony.PatchAll(typeof(Patches).Assembly);
         DevBoot.Install(Plugin.Harmony);
         string result = "installed";
@@ -132,6 +134,7 @@ public static class Patches
     public static void Uninstall()
     {
         Plugin.Harmony.UnpatchSelf();
+        DesignsTab.RemoveAll();
         GameLooks.RefreshAll(); // the dragons in the game get their own looks back (the mod switched off)
     }
 }

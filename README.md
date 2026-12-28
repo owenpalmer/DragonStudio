@@ -1,8 +1,8 @@
 # Dragon Studio
 
-A dragon designer inside School of Dragons (SoDOff), as a BepInEx mod. Open the studio from your dragon's page in the
-journal and reshape your dragon, add spikes to it, recolour it, give it your own textures and watch its animations.
-Back in the game, your dragon wears the design: beside you, in the journal and while you ride it.
+A dragon designer inside School of Dragons (SoDOff), as a BepInEx mod. Open the studio from the **Designs** tab on
+your dragon's page in the journal and reshape your dragon, add spikes to it, recolour it, give it your own textures and
+watch its animations. Back in the game, your dragon wears the design: beside you, in the journal and while you ride it.
 
 **Made on the Broad Wing (adult) Deadly Nadder**: the studio opens every dragon model the game has (each species'
 Baby, Broad Wing and Titan Wing), but its tools are only tried on the Nadder so far. The design is **only on your
@@ -10,16 +10,22 @@ computer**: other players see your dragon as it always was, and nothing is sent 
 
 ## Features
 
-- **A Studio button** on the journal's dragon page (next to Stats) for a Baby, Broad Wing or Titan Wing dragon (a
-  Short Wing shows its Broad Wing's model, smaller: not yet). It opens the studio on the design that dragon's model
-  wears (none yet: a new one, worn) in place of the level you're in (the level is unloaded while you design: nothing of it runs or plays behind the
-  studio); **Back to game** loads the level again, with its usual loading screen, and puts you back where you stood.
+- **A Designs tab** on the journal's dragon page, under Saddles, Skins and Glow, for a Baby, Broad Wing or Titan Wing
+  dragon (a Short Wing shows its Broad Wing's model, smaller: not yet). Its grid: **New design**, **Original** (the
+  dragon as the game made it) and your designs for that dragon's model. Click one and the dragon wears it, at once;
+  **each dragon wears its own** (two Nadders can look different). Under the grid, the worn one (its dragon, when you
+  last edited it, its colours) and **Edit in Studio**. **New design** asks whether to start from the original look or
+  a copy of the worn design, then opens the studio on it. The studio opens in place of the level you're in (the level
+  is unloaded while you design: nothing of it runs or plays behind the studio); **Back to game** loads the level
+  again, with its usual loading screen, puts you back where you stood and opens the journal on that dragon's Designs
+  tab, the design worn.
 - **Designs** (top bar): **My Designs**, every design you made, for any dragon, the latest edited first, in the
   store's look. Each card has the design's picture (taken when you leave it in the studio), its name and its dragon;
-  **In game** marks the one its dragon model wears. **Show** narrows the list to one kind of dragon. On the right, the
-  picked design: its name (type to rename it), **Edit** (opens it in the studio; double-clicking its card too), **Wear
-  in game** (each dragon model wears at most one design; click again and that model looks as the game made it),
-  **Duplicate** and **Delete** (click twice). Esc or the red X closes it. The studio opens on the design you had last.
+  **In game** marks the ones a dragon of yours wears (which one wears what is picked on the dragon's Designs tab).
+  **Show** narrows the list to one kind of dragon. On the right, the picked design: its name (type to rename it),
+  **Edit** (opens it in the studio; double-clicking its card too), **Duplicate** and **Delete** (click twice; a dragon
+  wearing it goes back to its original look). Esc or the red X closes it. The studio opens on the design you had
+  last.
 - **New design** (the first card in My Designs): the dragon browser, every dragon model in the game found the way the
   store finds dragons: class tabs (**All Dragons** lists the ones you have designs for first), a card with each
   species' portrait (drawn once, in the pose the game photographs it in, then kept), and on the right the picked one
@@ -82,7 +88,7 @@ computer**: other players see your dragon as it always was, and nothing is sent 
   **Copy image to clipboard** (then Ctrl+V in Discord shares it). Nothing is copied unless that's clicked.
 
 - **Help**: the **?** button in the top bar lists every mouse move and key.
-- **In the game**: your dragons wear the design their model wears (**Wear in game**) wherever the game shows them: beside you, in the
+- **In the game**: each dragon wears the design picked on its Designs tab wherever the game shows it: beside you, in the
   journal's preview and while you ride (the rider sits on the reshaped back, and longer legs keep the feet on the
   ground).
 - Saved automatically, per design, as you go.
@@ -111,16 +117,16 @@ in `BepInEx/config/DragonStudio/`.
 
 ## Use
 
-1. Have a Baby, Broad Wing or Titan Wing dragon as your active dragon. Open the **journal**, go to **Dragons** and
-   pick it.
-2. Click **Studio** (left of Stats). The studio opens with your dragon.
-
+1. Have a Baby, Broad Wing or Titan Wing dragon as your active dragon. Open the **journal**, go to **Dragons** (or
+   right-click your dragon: **Customize**) and pick the **Designs** tab, the pencil under Glow.
+2. Click **New design**, or a design and then **Edit in Studio**. The studio opens with your dragon.
 3. Pick a mode in the top bar: **Shape**, **Texture** or **Preview**. The **?** (top right) explains the mouse and
    keys. **Advanced** (folded, at the bottom of the right panel) has the controls list and **Show bones**, which draws
    the bones that aren't controls.
-4. **Designs** (top bar) lists your designs: open another, start a new one for any dragon, or choose which one your
-   dragons wear.
-5. **Back to game** (top right): your dragon wears its model's design.
+4. **Designs** (top bar) lists all your designs: open another, or start a new one for any dragon (even one you don't
+   have).
+5. **Back to game** (top right): you're back on your dragon's Designs tab, wearing the design. Click another card
+   there to change what it wears, or **Original** for its own look.
 
 The camera: right drag orbits, Shift + right drag (or middle drag) and W A S D pan, the wheel zooms, F focuses on the
 selection (nothing selected: the whole dragon). It centres on the space between the panels, not the whole screen.
@@ -133,7 +139,9 @@ Everything is in `BepInEx/config/DragonStudio/` in the game's folder:
 
 - `designs/`: a folder per design (named for when it was made): `design.json` (its name and dragon), `shape.json`,
   `parts.json` (with each part's own colours), `paint.json` (colours and images), `decals.json` and `picture.png`.
-- `worn.txt`: which design each dragon model wears in the game. `last.txt`: the design the studio opens.
+- `worn.txt`: which design each of your dragons wears in the game (by its pet id; the lines per dragon model are from
+  before, when every dragon of a model wore the same one, and still count for a dragon without its own line).
+  `last.txt`: the design the studio opens.
 - Per dragon model, shared by its designs: `DeadlyNadder.part-shapes.json` (the parts you made with New part) and
   `controls/DeadlyNadder.json` (your own controls). That's the Broad Wing's; a Baby's or Titan Wing's are named
   `DeadlyNadder-Baby...`, `DeadlyNadder-Titan...`.
@@ -152,7 +160,10 @@ Copy the folder to keep a backup or to move your designs to another computer. Th
   or the server. That's on purpose for now: it can't make dragons look different (or bigger) to anyone else.
 - The tools are made and tried on the Broad Wing Deadly Nadder; on other rigs some may not work yet. Short Wing
   (and child) dragons are left alone.
-- One worn design per model: all your Broad Wing Nadders wear the same one.
+- The journal's dragon page only shows your active dragon, so that's the one whose Designs tab you see; make another
+  dragon active to dress it.
+- A design is for one model: a dragon that grows up (Broad Wing to Titan Wing) looks as the game made it until you
+  pick or make a design for its new model.
 - A part you made can't be deleted from the studio yet: save another with the same name to replace it, or remove it
   from `DeadlyNadder.part-shapes.json`.
 - PC only (BepInEx doesn't run on the Android client).

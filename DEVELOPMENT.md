@@ -6,22 +6,49 @@ the build order are in `PLAN.md`.
 
 Status: **development boot**, **bone scaling**, **parts**, **paint** (colours; Detail, Mask and Normal images) and
 **animations**, in the dev scene behind panels made of the game's own widgets. The studio also opens from inside
-the game (the **Studio** button on the dragon customization screen, see below), and the design shows on your own
-Broad Wing Nadders in the game.
+the game (the **Designs** tab on the dragon customization screen, see below), and each of your dragons wears the
+design picked there.
 
-## In the game (`GameSession.cs`, `GameLooks.cs`)
+## In the game (`DesignsTab.cs`, `GameSession.cs`, `GameLooks.cs`)
 
-- **The Studio button**: the dragon customization screen (the journal's dragon page, `UiDragonCustomization`,
-  `PfUiDragonCustomization`) gets a copy of its own Stats button, labelled Studio, 150 to the left of Stats. Shown for
-  a **Broad Wing** (`RaisedPetStage.ADULT`, the game's name for the stage) Deadly Nadder, the one dragon the studio
-  knows, while Stats is shown and Make Active (which stands there for a dragon that isn't the active one) isn't. Added
-  and kept up by a postfix on the window's `Update`; a hot reload removes the old build's buttons first. Its click
-  comes through a postfix on the window's `OnClick`: the copy is the window's widget, and the game's UI camera
-  (`KAUICamera.NotifyEvent`) hands a window's widgets' clicks to the window (`pEvents.ProcessClickEvent` →
-  `KAUI.OnClick`) instead of sending `OnClick` to the widget, so a `UIEventListener` on it never hears one (sending
-  `OnClick` by hand does reach it: test clicks through `NotifyEvent`). The studio UI's widgets belong to no window, so
-  theirs come through as plain NGUI events.
-- **Over the game** (`GameSession.cs`): the button opens the same studio as the dev boot (scene `DragonStudio`, its
+- **The Designs tab** (`DesignsTab.cs`; the user's direction 2026-12-16, mockup `docs/mockups/designs-tab.html`): the
+  dragon customization screen (the journal's dragon page, `UiDragonCustomization`, `PfUiDragonCustomization`; it's
+  always on the active dragon: `pPetData = SanctuaryManager.pCurPetInstance.pData`) gets a fourth tab under Saddles,
+  Skins and Glow. The game's way of adding a tab: `DuplicateWidget("CatTemplateBtn")` into the category menu
+  (`_MenuList[0]`), icon by `SetTexture` (a pencil and spark drawn in code), tooltip `_TooltipInfo._Text`; added by a
+  postfix on the window's `Update` once the game's own tabs are in, shown for a dragon `GameSession.IsStudioDragon`
+  takes (not during first-time naming). The game marks the picked tab by disabling it: any click `OnClick` doesn't
+  know ends in a loop over the category menu doing `SetDisabled(item.name == clicked.name)`, so the tab's own click
+  goes through the game's code (marked like the others) and a postfix shows ours, while the cards' and Edit's clicks
+  are taken in a prefix that returns false (through the game, they'd un-mark the tab). The window's widgets' clicks
+  reach `KAUI.OnClick` only (the UI camera hands them to the window, `KAUICamera.NotifyEvent`), never `OnClick` on the
+  widget; and a widget that `GetVisibility()` calls hidden gets none (copies of the hidden `Template` must
+  `SetVisibility(true)`).
+  - **Showing it**: the current tab's `OnSelected(false)` (hides its panel: the colour picker, the glow's), the item
+    menu (`mMenu`, `KAUISelectDragonMenu`, protected) switched off, the glow off as leaving the Glow tab does; kept so
+    every frame while it's up. `ChangeCategory` isn't used: an unknown category maps to 0 and loads the store. Another
+    tab's click switches the item menu back on in the prefix, and the game's `SelectTab` shows that tab's panel.
+  - **The grid**: a soft-clipped `UIPanel` (depth: the window's + 1) with a vertical `UIScrollView` over the item
+    menu's backing (`BkgMenu/BkgItemMenu`, 416 x 356 around (202, 92) in Anchor-Center), three cards a row at 126 x
+    116. Cards are copies of the item menu's `Template` (`TemplateBkg` frame and backing, `CellBkg`, `Background` the
+    picture, `AddIcon` the "+" for New), a caption strip and a name label; the worn one's frame gold and a check
+    drawn in code. Pictures: the design's `picture.png`; Original: the dragon browser's saved portrait
+    (`ModelStage.SavedPortrait`, never drawn here: there's no stage). Rebuilt when the dragon, `Designs.Version` or
+    the worn design changes.
+  - **Labels** are made fresh (`UILabel` in Stats' label's bitmap font), not copied: a copy of Stats' label is
+    anchored to its button and NGUI resets its width when it starts, whatever's set.
+  - **The panel below**: copies of the colour picker's `BkgInfoTooltip` and `BkgBasePreviewBuy` at (203, -202), the
+    worn design's name, dragon, edit time, `paint.json`'s three colours, and **Edit in Studio** (a copy of Stats,
+    76 wider).
+  - **New design**: wearing nothing, a design from the original look; otherwise a `KAUIGenericDB` (Yes: Original,
+    No: Copy, its X: cancel; `OnMessageReceived`). Either way the dragon wears it and the studio opens on it.
+  - **Back to game** ends in `DesignsTab.ReturnTo(pet, level)` (the pet id rides in `GameSession`'s state, index 9):
+    once the level is in (not loading, the avatar and the active dragon there) and 1.5 s more, if the active dragon
+    is that one, `JournalLoader.Load("EquipBtn", "CustomiseDragon", true, null)` (as the dragon's right-click
+    Customize does) and the tab opens itself on the next `Update`. Given up after 120 s.
+  - A hot reload (and the Mods-tab switch) takes the old build's tab and grid away first (`DesignsTab.RemoveAll`),
+    giving the item menu back. The old Studio button is removed too (`GameSession.RemoveButtons`), from builds before.
+- **Over the game** (`GameSession.cs`): the tab opens the same studio as the dev boot (scene `DragonStudio`, its
   stage still 5000 below the origin) **in place of the level** (the user's call: nothing of the level should run behind
   the studio). Freezing the level in place was tried first: deactivating its roots saved about half a core but lost
   its ambient sounds on the way back and destroyed the dragon's `AvatarFollower`, so the level goes the game's way
@@ -37,14 +64,14 @@ Broad Wing Nadders in the game.
   objects go, what was switched off comes back on, and `RsResourceManager.LoadLevel` loads the level again (its
   loading screen replaces the studio's scene, the dragon is made again, the MMO room joined), with
   `AvAvatar.pStartLocation = pSpawnAtSetPosition` and the kept position, as the avatar customization does it. The
-  journal the studio was opened from goes with the level; tested from its Studio button: back on the same spot, the
-  avatar idle, no window left holding input. What was changed is kept in AppDomain data (Unity objects and plain
+  journal the studio was opened from goes with the level; tested from the Designs tab: back on the same spot, the
+  avatar idle, the journal on the tab again, no window left holding input. What was changed is kept in AppDomain data (Unity objects and plain
   values), so a build hot-reloaded while the studio is open can still close it.
-- The studio edits the species' design (the same files as the dev boot); which Broad Wing Nadder it was opened from
-  doesn't matter.
+- The studio edits the design picked on the tab (the same files as the dev boot); the dragon it was opened from wears
+  it.
 - **The design on the dragons in the game** (`GameLooks.cs`): every one of the player's own Broad Wing Nadders the
   game shows (the one beside you, the customization screen's own preview copy, the HUD portrait's) wears the design
-  from the species' files: shape (control sizes, bone lengths and radii), paint (colours, replaced maps) and parts.
+  picked for it (`Designs.WornFor`): shape (control sizes, bone lengths and radii), paint (colours, replaced maps) and parts.
   Each gets a `GameLook`: the studio's own `BoneEditor` (inactive: no default pose, no mouse, nothing drawn),
   `Painter` and `Parts`, built on the game's pet once it has loaded. Other players' dragons, other species and stages,
   and the studio's own dragon are left alone. Not saved to the pet or the server: it's local, from the files.
@@ -221,14 +248,19 @@ dragon model (species + stage). A new one starts from the dragon browser.
 
 - **Storage** (`Designs`): `config/DragonStudio/designs/<Id>/` with `design.json` (name, species, stage, read with a
   regex), `shape.json`, `parts.json`, `paint.json`, `picture.png`. The id is the creation time
-  (`yyyy-MM-dd_HH-mm-ss`, `_2` if taken; no `:` on NTFS). `worn.txt` maps a model ("DeadlyNadder ADULT") to the design
-  its game dragons wear; `last.txt` is what the studio opens. Delete moves the folder to `deleted/`. Part shapes
+  (`yyyy-MM-dd_HH-mm-ss`, `_2` if taken; no `:` on NTFS). `worn.txt` has a line per dragon, `pet <RaisedPetID>
+  <design id | none>` (the user's call, 2026-12-17: designs are worn per dragon, not per species), and the lines from
+  before that map a model ("DeadlyNadder ADULT") to a design: they still count for a dragon with no line of its own,
+  so nobody's dragon changed look. `Designs.WornFor(dragon)` only returns a design for the dragon's current model (a
+  dragon grown into another stage looks as the game made it); `SetWorn(dragon, design)` writes the dragon's line
+  (null: `none`). Deleting a design sets its dragons to `none`; `last.txt` is what the studio opens. Delete moves the folder to `deleted/`. Part shapes
   (`<Key>.part-shapes.json`) and `controls/` stay **per model**, shared by its designs.
 - **Migration** runs once, when `designs/` doesn't exist: each old `<Key>.json` / `.parts.json` / `.paint.json` set
   becomes a worn design named "My <Name>"; `recent.txt` picks `last.txt` and is deleted.
 - **Editors take the design's files**: `BoneEditor`, `Painter` and `Parts` get a file path in their constructor, not a
   model key. `DevScene.Open(Design)` rebuilds the studio round another design; `DevScene.Design` is the open one.
-  `GameLooks` reads `Designs.WornFor(model)`; no worn design = the model as the game made it.
+  `GameLooks` reads `Designs.WornFor(dragon)`; no worn design = the dragon as the game made it. `GameLooks.Refresh(pet)`
+  drops a dragon's look so the next scan builds the new one (the tab's click).
 - **Pictures**: `ModelStage.Photograph(dragon, design)` renders the studio's dragon (its skin and `Part …` renderers,
   moved to layer 19 for the shot) over black and white for exact alpha, into `picture.png`. Taken 15 frames after a
   design opens, when My Designs opens, and on teardown. Cached in `ModelStage.DesignPicture`.
@@ -410,7 +442,7 @@ its exact mirror image. Its height is 0.045 of the body mesh's biggest measure (
   with the colours painted in, and no palette.
 - `PartShape.Colors` are the colours a shape comes with: a part without its own uses them, never the body's. They
   always go on through the property block. `PartShape.Slots` name them in Texture.
-- The mesh and maps are made once and shared by every dragon.
+- The mesh and maps are made once and shared (`LookCache.Warm` makes them ahead for the dragons in the game).
 
 ## The dragon's own spikes as parts (`SkinParts.cs`)
 
@@ -785,7 +817,9 @@ the panel's frame that folded it; the user prefers the arrows.)
 - `DevBoot.cs`: the `-dragonstudio` flag and the `UiStartup.LoadFirstScene` patch.
 - `DevScene.cs`: the scene (stage, camera, dragon, animation switching, boot timeline) and `StudioPetItemData`; opened
   by the dev boot or over the game.
-- `GameSession.cs`: the Studio button on the customization screen, opening the studio in place of the level and loading the level again after.
+- `DesignsTab.cs`: the Designs tab on the customization screen (the grid, wearing per dragon, New design, coming back
+  from the studio).
+- `GameSession.cs`: opening the studio in place of the level and loading the level again after.
 - `GameLooks.cs`: the design on the player's Broad Wing Nadders in the game.
   Per-frame work runs in the plugin's hooks; loading runs as a coroutine on the plugin component.
 - `BoneEditor.cs`: bones and their skin, default pose on hover, length and radius, controls, feet on the ground, the

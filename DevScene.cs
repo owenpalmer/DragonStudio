@@ -73,19 +73,11 @@ internal static class DevScene
     }
 
     /// <summary>Opens the studio from the running game (<see cref="GameSession"/> unloads the level once this scene is
-    /// the active one), on the design that dragon's model wears (none: a new one, worn: it's that dragon you came to
-    /// design).</summary>
-    public static void OpenOverGame(RaisedPetData dragon)
+    /// the active one), on this design (the dragon's Designs tab: New design or Edit), which that dragon wears.</summary>
+    public static void OpenOverGame(RaisedPetData dragon, Design next)
     {
-        if (DragonModel.Of(dragon) is { } shown)
-        {
-            design = Designs.WornFor(shown);
-            if (design == null)
-            {
-                design = Designs.Create(shown);
-                Designs.SetWorn(design, true);
-            }
-        }
+        if (next != null)
+            design = next;
         Scene scene = SceneManager.GetSceneByName(SceneName);
         if (!scene.IsValid())
             scene = SceneManager.CreateScene(SceneName);

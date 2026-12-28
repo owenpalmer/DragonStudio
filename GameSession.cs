@@ -9,11 +9,10 @@ using Object = UnityEngine.Object;
 namespace SoDMods.DragonStudio;
 
 /// <summary>
-/// The studio from inside the game. The dragon customization screen (the journal's dragon page,
-/// <see cref="UiDragonCustomization"/>) gets a <b>Studio</b> button, a copy of its own Stats button, beside it, for a
-/// dragon whose stage has a model of its own (<see cref="DragonModel.Of"/>: Baby, Broad Wing, Titan Wing). It opens the
-/// studio on that dragon's model in place of the level: the
-/// same scene the dev boot opens (<see cref="DevScene"/>), with a <b>Back to game</b> button that closes it again.
+/// The studio from inside the game: the dragon customization screen's Designs tab (<see cref="DesignsTab"/>: New design,
+/// Edit) opens it on a design for that dragon, in place of the level: the same scene the dev boot opens
+/// (<see cref="DevScene"/>), with a <b>Back to game</b> button that closes it again and, for your active dragon, opens
+/// the journal on its Designs tab once the level is back.
 /// <para>
 /// The level goes while the studio is open (the user's call: nothing of it should run behind the studio): its scene is
 /// unloaded and its bundle released, the player is put away (<c>AvAvatar.SetActive(false)</c>), and its dragon goes
@@ -29,7 +28,6 @@ namespace SoDMods.DragonStudio;
 /// every build understands), so a hot reload while the studio is open can still close it.
 /// </para>
 /// </summary>
-[HarmonyPatch]
 internal static class GameSession
 {
     public const string ButtonName = "DragonStudioBtn";
@@ -38,69 +36,17 @@ internal static class GameSession
     /// <summary>Where the studio's stage stands while it's open from the game (from when the level stayed loaded beside it).</summary>
     public static readonly Vector3 Origin = new(0, -5000, 0);
 
-    private static string lastError;
-
     /// <summary>The studio is open over the game (not the dev boot's).</summary>
     public static bool Active => AppDomain.CurrentDomain.GetData(Key) is object[];
 
-    // ------------------------------------------------------------------ the button
-
-    [HarmonyPatch(typeof(UiDragonCustomization), "Update"), HarmonyPostfix]
-    private static void CustomizationUpdate(UiDragonCustomization __instance)
-    {
-        try
-        {
-            UpdateButton(__instance);
-        }
-        catch (Exception e)
-        {
-            if (e.ToString() != lastError)
-                Plugin.Log.LogError("studio button: " + (lastError = e.ToString()));
-        }
-    }
-
-    /// <summary>Left of Stats; shown for a dragon the studio opens while Stats is (and Make Active, which stands there for a
-    /// dragon that isn't the active one, isn't).</summary>
-    private static void UpdateButton(UiDragonCustomization window)
-    {
-        Transform stats = window.transform.Find("Anchor-Center/StatsBtn");
-        if (stats == null)
-            return;
-        Transform mine = stats.parent.Find(ButtonName) ?? MakeButton(window, stats);
-        Transform makeActive = stats.parent.Find("MakeActiveBtn");
-        KAWidget statsWidget = stats.GetComponent<KAWidget>();
-        bool show = !Active && IsStudioDragon(window.pPetData) && statsWidget != null && statsWidget.GetVisibility() &&
-                    (makeActive == null || !makeActive.gameObject.activeInHierarchy ||
-                     makeActive.GetComponent<KAWidget>() is { } m && !m.GetVisibility());
-        KAWidget widget = mine.GetComponent<KAWidget>();
-        if (widget.GetVisibility() != show)
-            widget.SetVisibility(show);
-    }
-
-    private static Transform MakeButton(UiDragonCustomization window, Transform stats)
-    {
-        GameObject go = Object.Instantiate(stats.gameObject, stats.parent, false);
-        go.name = ButtonName;
-        go.transform.localPosition = stats.localPosition + new Vector3(-150, 0, 0);
-        go.GetComponent<KAWidget>().SetText("Studio");
-        return go.transform;
-    }
-
-    /// <summary>The button's click. It's the window's widget, and the game's UI camera (KAUICamera.NotifyEvent) hands a
-    /// window's widgets' clicks to the window (KAUI.OnClick) instead of sending OnClick to the widget, so a
-    /// UIEventListener on it never hears one.</summary>
-    [HarmonyPatch(typeof(UiDragonCustomization), nameof(UiDragonCustomization.OnClick)), HarmonyPostfix]
-    private static void CustomizationClick(UiDragonCustomization __instance, KAWidget inItem)
-    {
-        if (inItem != null && inItem.name == ButtonName)
-            Open(__instance.pPetData);
-    }
+    // ------------------------------------------------------------------ the old Studio button
 
     /// <summary>The dragons the studio can open: those whose stage has a model of its own (not a Short Wing, which
     /// shows the Broad Wing's smaller).</summary>
     public static bool IsStudioDragon(RaisedPetData dragon) => DragonModel.Of(dragon) != null;
 
-    /// <summary>Takes the buttons of an earlier build away (a hot reload: their clicks would run its code).</summary>
+    /// <summary>Takes the Studio buttons of earlier builds away (before the Designs tab, the journal's dragon page had
+    /// one beside Stats; a hot reload: their clicks would run that build's code).</summary>
     public static void RemoveButtons()
     {
         foreach (UiDragonCustomization window in Object.FindObjectsOfType<UiDragonCustomization>(true))
@@ -110,8 +56,8 @@ internal static class GameSession
 
     // ------------------------------------------------------------------ opening and closing
 
-    /// <summary>Opens the studio over the game, on this dragon.</summary>
-    public static void Open(RaisedPetData dragon)
+    /// <summary>Opens the studio over the game, on this design for this dragon.</summary>
+    public static void Open(RaisedPetData dragon, Design design)
     {
         if (Active || DevScene.IsOpen || !IsStudioDragon(dragon))
             return;
@@ -138,7 +84,7 @@ internal static class GameSession
         AppDomain.CurrentDomain.SetData(Key, new object[]
         {
             off, ui, ui.cullingMask, events != null ? events.eventReceiverMask.value : 0, Cursor.visible,
-            level, spot, where, facing,
+            level, spot, where, facing, dragon.RaisedPetID,
         });
         ui.cullingMask = 1 << StudioUi.Layer;
         if (events != null)
@@ -149,7 +95,7 @@ internal static class GameSession
         // unloaded once the studio's is the active one, then its bundle is released.
         SnChannel.KillAll();
         AvAvatar.SetActive(inActive: false);
-        DevScene.OpenOverGame(dragon);
+        DevScene.OpenOverGame(dragon, design);
         var leaving = new List<AsyncOperation>();
         for (int i = 0; i < SceneManager.sceneCount; i++)
             if (SceneManager.GetSceneAt(i) is { isLoaded: true } s && s.name != DevScene.SceneName)
@@ -254,6 +200,8 @@ internal static class GameSession
         }
         Plugin.Log.LogInfo($"studio: back to the game ({level})");
         RsResourceManager.LoadLevel(level);
+        if (state.Length > 9)
+            DesignsTab.ReturnTo((int)state[9], level);
     }
 
     /// <summary>The game's NGUI camera (PfKAUIManager, kept across levels): the one that draws the windows.</summary>

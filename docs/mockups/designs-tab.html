@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: Designs tab in the dragon's customize screen</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0d1114; overflow: hidden;
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif; user-select: none; }
+  #stage { position: absolute; left: 50%; top: 46%; width: 1280px; height: 800px; overflow: hidden;
+    background: linear-gradient(90deg, #5d6b4a, #7c8460 60%, #6b5b45); }
+
+  /* the journal: parchment, its top strip of tabs */
+  .book { position: absolute; left: 0; top: 0; width: 1180px; height: 800px;
+    background: radial-gradient(ellipse at 30% 40%, #efe2c2, #dccaa0 70%, #c9b385); }
+  .book::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 120px;
+    background: linear-gradient(90deg, #cdb98e, #e8dab6 40%, #c7b086); box-shadow: 6px 0 10px #0003; }
+  .strip { position: absolute; left: 122px; right: 0; top: 0; height: 104px; background: #e2d3ad;
+    border-bottom: 4px solid #8e7c58; box-shadow: 0 3px 6px #0004; }
+  .jtab { position: absolute; top: 6px; width: 66px; height: 74px; border-radius: 8px;
+    background: linear-gradient(#4a4741, #2d2b27); border: 3px solid #1c1b18; box-shadow: 0 3px 0 #0006; }
+  .jtab.lit { background: linear-gradient(#ffa140, #e2690c); border-color: #8a3c05; }
+  .jtab i { position: absolute; inset: 14px; border-radius: 50%; border: 4px solid #d8d2c4; opacity: .8; }
+  .money { position: absolute; top: 18px; height: 30px; border-radius: 15px; padding: 2px 46px 0 14px;
+    font-size: 19px; color: #e8f35a; background: #1d1f12; border: 3px solid #b9a530; }
+  .money.gem { color: #c8b9ff; border-color: #7b63d9; background: #19162c; }
+  .store { position: absolute; left: 905px; top: 64px; width: 136px; height: 34px; border-radius: 17px;
+    background: #10331a; border: 3px solid #3aa651; color: #fff; font-size: 21px; padding: 2px 0 0 20px; }
+  .x { position: absolute; left: 1124px; top: 8px; width: 50px; height: 50px; border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #ff6a55, #c41a10 70%); border: 3px solid #f3e3d0;
+    color: #fff; font-size: 28px; text-align: center; line-height: 42px; font-weight: bold; }
+
+  /* left page: the dragon */
+  .plate { position: absolute; color: #fff; text-shadow: 0 2px 2px #000a; }
+  .nameplate { left: 236px; top: 116px; width: 300px; height: 40px; font-size: 22px; padding: 6px 0 0 62px;
+    background: linear-gradient(90deg, transparent, #3b3a35 20%, #3b3a35 80%, transparent); }
+  .emblem { position: absolute; left: 232px; top: 100px; width: 62px; height: 62px; border-radius: 50%;
+    background: radial-gradient(#5b5850, #34322d); border: 4px solid #1f1e1b; }
+  .level { left: 282px; top: 154px; width: 300px; white-space: nowrap; height: 42px; font-size: 18px; padding: 9px 0 0 12px;
+    background: #2c2b27; border: 3px solid #6c6a63; border-radius: 6px; }
+  .level b { font-size: 20px; margin-right: 10px; }
+  .preview { position: absolute; left: 190px; top: 210px; width: 430px; height: 430px; }
+  .turn { position: absolute; left: 318px; top: 600px; width: 140px; height: 50px; border: 6px solid #bdbab2aa;
+    border-radius: 50%; border-left-color: transparent; border-right-color: transparent; }
+  .pill { position: absolute; height: 58px; border-radius: 29px; color: #f6ecd6; font-size: 24px; text-align: center;
+    line-height: 50px; background: linear-gradient(#5b4333, #3a2a20); border: 3px solid #b59358; box-shadow: 0 3px 0 #0007; }
+
+  /* right page: the customize panel */
+  .panel { position: absolute; left: 636px; top: 118px; width: 532px; height: 642px; border-radius: 10px;
+    background: #2c2b26; border: 3px solid #556169; box-shadow: inset 0 0 0 3px #222; }
+  .grid { position: absolute; left: 12px; top: 10px; width: 412px; height: 346px; padding: 12px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-content: start;
+    background: #242421; border: 2px solid #4b6876; border-radius: 10px; }
+  .card { position: relative; height: 150px; border-radius: 16px; cursor: pointer; text-align: center;
+    background: linear-gradient(#45433c, #2f2e29); border: 3px solid #c4b48c; box-shadow: 0 0 0 3px #1c1b18, 0 4px 0 #0007; }
+  .card svg { width: 100%; height: 104px; margin-top: 4px; }
+  .card .n { color: #f3ead7; font-size: 14px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.pick { border-color: #ffd34d; box-shadow: 0 0 0 3px #1c1b18, 0 0 14px 3px #ffc23acc; }
+  .card.new { border-style: dashed; }
+  .card.new .plus { font-size: 76px; line-height: 104px; color: #f7c447; text-shadow: 0 3px 3px #0008; }
+  .worn { position: absolute; right: -8px; top: -8px; width: 32px; height: 32px; border-radius: 50%;
+    background: linear-gradient(#73da42, #2c9112); border: 3px solid #f2ecd9; color: #fff; font-size: 18px; line-height: 26px; font-weight: bold; }
+  .fresh { position: absolute; left: 8px; top: 8px; padding: 1px 8px; border-radius: 9px; font-size: 12px; color: #3b2300;
+    background: #ffd34d; }
+
+  .vtabs { position: absolute; left: 440px; top: 6px; width: 80px; height: 626px; background: #26251f;
+    border: 2px solid #4b6876; border-radius: 8px; }
+  .vtab { position: absolute; left: 4px; width: 68px; height: 68px; border-radius: 8px;
+    background: linear-gradient(#7a5a3e, #5a3e29); border: 2px solid #a37f55; cursor: pointer; }
+  .vtab.lit { background: linear-gradient(#ffa140, #e2690c); border-color: #ffe0a8; box-shadow: 0 0 12px #ff9a2e; }
+  .vtab svg { width: 100%; height: 100%; }
+  .newtab { position: absolute; left: -96px; width: 88px; text-align: right; font-size: 13px; color: #ffd34d; }
+
+  .detail { position: absolute; left: 12px; top: 370px; width: 412px; height: 258px; padding: 14px 18px;
+    background: #2a2735; border: 3px solid #6b5ca8; border-radius: 10px; }
+  .detail .t { color: #ffd34d; font-size: 26px; text-shadow: 0 2px 2px #0009; }
+  .detail .s { color: #d9d3e8; font-size: 15px; margin: 2px 0 12px; }
+  .row { display: flex; align-items: center; gap: 10px; color: #e8e2f2; font-size: 16px; margin-bottom: 8px; }
+  .sw { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #f2ecd9; }
+  .btns { position: absolute; left: 18px; right: 18px; bottom: 14px; display: flex; gap: 10px; }
+  .btn { flex: 1; height: 44px; border-radius: 22px; color: #f6ecd6; font-size: 18px; text-align: center; line-height: 38px;
+    background: linear-gradient(#5b4333, #3a2a20); border: 3px solid #b59358; cursor: pointer; }
+  .btn.on { background: linear-gradient(#73da42, #2c9112); border-color: #d9f5c8; color: #fff; }
+  .btn.soon { opacity: .55; }
+
+  /* step 2: new design */
+  .dim { position: absolute; inset: 0; background: #0009; }
+  .ask { position: absolute; left: 380px; top: 200px; width: 560px; padding: 22px 26px 24px; border-radius: 16px;
+    background: linear-gradient(#22394a, #1a2d3a); border: 4px solid #3f5a6b; box-shadow: 0 0 0 3px #0c161d, 0 14px 50px #000a; }
+  .ask .t { color: #f7bb37; font-size: 28px; text-align: center; }
+  .ask .s { color: #cfe1ea; font-size: 16px; text-align: center; margin: 4px 0 16px; }
+  .choices { display: flex; gap: 16px; }
+  .choice { flex: 1; border-radius: 14px; padding: 6px 8px 10px; text-align: center; cursor: pointer; color: #fff; font-size: 17px;
+    background: linear-gradient(#3d97bc, #2a7598); border: 3px solid #1a4e66; box-shadow: 0 3px 0 #123a4c; }
+  .choice svg { width: 100%; height: 120px; }
+  .choice small { display: block; color: #d7edf6; font-size: 13px; margin-top: 2px; }
+  .ask .cancel { margin: 18px auto 0; width: 150px; position: relative; height: 44px; line-height: 38px; font-size: 19px; }
+  .toast { position: absolute; left: 50%; top: 116px; transform: translateX(-50%); padding: 8px 22px; border-radius: 20px;
+    color: #fff; font-size: 18px; background: #1b3b12ee; border: 3px solid #73da42; box-shadow: 0 4px 12px #0008; }
+
+  /* storyboard controls, outside the game */
+  #story { position: absolute; left: 0; right: 0; bottom: 0; height: 9%; display: flex; align-items: center; justify-content: center;
+    gap: 14px; color: #c9d4da; font-size: 16px; padding: 0 20px; }
+  #story button { white-space: nowrap; font: inherit; font-size: 15px; padding: 7px 14px; border-radius: 16px; cursor: pointer;
+    color: #f6ecd6; background: #3a2a20; border: 2px solid #b59358; }
+  #story button.on { background: #d4630b; border-color: #ffd79a; color: #fff; }
+  #caption { max-width: 760px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <!-- a drawn placeholder dragon (side view); colours from the use element -->
+    <symbol id="dragon" viewBox="0 0 200 150">
+      <path d="M58 92 C40 96 22 108 6 104 C22 112 42 110 60 102 Z" fill="var(--b)"/>
+      <path d="M84 70 L50 18 L104 60 Z" fill="var(--w)" opacity=".85"/>
+      <path d="M96 66 L132 8 L128 64 Z" fill="var(--w)"/>
+      <ellipse cx="96" cy="88" rx="42" ry="22" fill="var(--b)"/>
+      <path d="M126 80 C140 60 146 46 150 36 L162 40 C158 56 148 74 136 92 Z" fill="var(--b)"/>
+      <path d="M146 30 C160 22 178 26 190 34 C180 40 168 42 156 44 Z" fill="var(--b)"/>
+      <circle cx="170" cy="32" r="2.6" fill="#ffe14d"/>
+      <path d="M150 30 L140 14 L156 26 M156 27 L152 10 L162 25" stroke="var(--s)" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M76 104 L70 134 L80 134 L86 106 M110 104 L116 134 L126 134 L118 102" fill="var(--b)"/>
+      <path d="M70 70 L62 56 L78 66 M84 66 L80 50 L92 64 M100 66 L100 50 L108 66" stroke="var(--s)" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M86 96 Q98 104 112 96" stroke="var(--p)" stroke-width="5" fill="none" opacity=".8"/>
+    </symbol>
+    <symbol id="ico-saddle" viewBox="0 0 68 68"><path d="M12 40 Q34 18 56 40 L52 46 Q34 32 16 46 Z" fill="#f2ecd9"/><path d="M30 44 L30 56 M38 44 L38 56" stroke="#f2ecd9" stroke-width="4"/></symbol>
+    <symbol id="ico-skin" viewBox="0 0 68 68"><path d="M14 50 L36 22 L44 28 L22 56 Z" fill="#f2ecd9"/><path d="M40 18 L50 26 L54 14 Z" fill="#f2ecd9"/><rect x="40" y="40" width="16" height="16" rx="3" fill="#f2ecd9"/></symbol>
+    <symbol id="ico-glow" viewBox="0 0 68 68"><path d="M28 12 h12 v10 q12 6 12 20 a18 18 0 0 1 -36 0 q0 -14 12 -20 Z" fill="#f2ecd9"/><circle cx="30" cy="44" r="4" fill="#5a3e29"/><circle cx="40" cy="50" r="3" fill="#5a3e29"/></symbol>
+    <symbol id="ico-design" viewBox="0 0 68 68"><g transform="translate(4 12) scale(.3)"><use href="#dragon" style="--b:#f2ecd9;--w:#f2ecd9;--s:#f2ecd9;--p:#f2ecd9"/></g><path d="M40 56 L58 36 L63 41 L45 61 L38 63 Z" fill="#ffd34d" stroke="#5a3e29" stroke-width="2"/></symbol>
+  </defs>
+</svg>
+
+<div id="stage">
+  <div class="book"></div>
+  <div class="strip"></div>
+  <div class="jtab" style="left:150px"><i></i></div><div class="jtab" style="left:236px"><i></i></div>
+  <div class="jtab" style="left:322px"><i></i></div><div class="jtab lit" style="left:408px"><i></i></div>
+  <div class="jtab" style="left:494px"><i></i></div><div class="jtab" style="left:580px"><i></i></div>
+  <div class="money" style="left:846px">446</div><div class="money gem" style="left:982px">5105</div>
+  <div class="store">Store</div><div class="x">✕</div>
+
+  <div class="emblem"></div>
+  <div class="plate nameplate">Stormfly</div>
+  <div class="plate level"><b>Level 12</b>Adult Deadly Nadder</div>
+  <svg class="preview" id="preview" viewBox="0 0 200 150"><use href="#dragon"/></svg>
+  <div class="turn"></div>
+  <div class="pill" style="left:440px;top:716px;width:200px">Stats</div>
+
+  <div class="panel">
+    <div class="grid" id="grid"></div>
+    <div class="detail" id="detail"></div>
+    <div class="vtabs">
+      <div class="vtab" style="top:8px" title="Saddles"><svg><use href="#ico-saddle"/></svg></div>
+      <div class="vtab" style="top:84px" title="Skins"><svg><use href="#ico-skin"/></svg></div>
+      <div class="vtab" style="top:160px" title="Glow"><svg><use href="#ico-glow"/></svg></div>
+      <div class="vtab lit" style="top:236px" title="Designs"><svg><use href="#ico-design"/></svg></div>
+    </div>
+  </div>
+  <div id="overlay"></div>
+</div>
+
+<div id="story">
+  <button data-step="0">1. Designs tab</button>
+  <button data-step="1">2. New design</button>
+  <button data-step="2">3. Back from the studio</button>
+  <span id="caption"></span>
+</div>
+
+<script>
+const looks = {
+  original: { name: "Original", sub: "As the game made it", b: "#3f8fb0", w: "#2f6f8c", s: "#e7e1cf", p: "#f0c341", skin: "Default", sw: ["#3f8fb0", "#e7e1cf", "#f0c341"] },
+  ember:    { name: "Ember spikes", sub: "Broad Wing · edited 14 Dec", b: "#7a2b1c", w: "#4c1a12", s: "#ffb347", p: "#ff6a2a", skin: "Ember (yours)", sw: ["#7a2b1c", "#ffb347", "#ff6a2a"] },
+  racer:    { name: "Sky racer", sub: "Broad Wing · edited 9 Dec", b: "#5aa7d8", w: "#e8f2f8", s: "#ffffff", p: "#2b5d9a", skin: "Default", sw: ["#5aa7d8", "#ffffff", "#2b5d9a"] },
+  moss:     { name: "Mossback", sub: "Broad Wing · from a friend", b: "#4f6b2e", w: "#344a1d", s: "#c9d77a", p: "#8fb14a", skin: "Mossback (imported)", sw: ["#4f6b2e", "#c9d77a", "#8fb14a"] },
+  fresh:    { name: "Stormfly's design 2", sub: "Broad Wing · just made", b: "#c9a227", w: "#8a6a12", s: "#3b2a14", p: "#2f8f6b", skin: "Stormfly gold (yours)", sw: ["#c9a227", "#3b2a14", "#2f8f6b"] },
+};
+const style = l => `--b:${l.b};--w:${l.w};--s:${l.s};--p:${l.p}`;
+const pic = l => `<svg viewBox="0 0 200 150"><use href="#dragon" style="${style(l)}"/></svg>`;
+
+let step = 0, picked = "ember", worn = "ember", list = ["original", "ember", "racer", "moss"];
+
+function render() {
+  const grid = document.getElementById("grid");
+  grid.innerHTML = `<div class="card new" data-act="new"><div class="plus">+</div><div class="n">New design</div></div>` +
+    list.map(k => `<div class="card ${k === picked ? "pick" : ""}" data-pick="${k}">${pic(looks[k])}<div class="n">${looks[k].name}</div>` +
+      (k === worn ? `<div class="worn">✓</div>` : "") + (k === "fresh" ? `<div class="fresh">New</div>` : "") + `</div>`).join("");
+  const l = looks[picked];
+  document.getElementById("detail").innerHTML =
+    `<div class="t">${l.name}</div><div class="s">${l.sub}</div>` +
+    `<div class="row">Skin: ${l.skin} ${l.sw.map(c => `<span class="sw" style="background:${c}"></span>`).join("")}</div>` +
+    (picked === "original" ? `<div class="row" style="color:#b9b2c9">No design: the dragon's own shape</div>` : `<div class="row" style="color:#b9b2c9">Its skin is picked with it; change it in Skins</div>`) +
+    `<div class="btns"><div class="btn ${picked === worn ? "on" : ""}" data-act="wear">${picked === worn ? "Worn ✓" : "Wear"}</div>` +
+    (picked === "original" ? "" : `<div class="btn" data-act="edit">Edit in Studio</div><div class="btn soon">Share</div>`) + `</div>`;
+  document.querySelector("#preview use").setAttribute("style", style(looks[worn]));
+
+  const overlay = document.getElementById("overlay");
+  overlay.innerHTML = step === 1 ? `<div class="dim"></div><div class="ask">
+      <div class="t">New design for Stormfly</div><div class="s">Adult Deadly Nadder (Broad Wing): opens Dragon Studio</div>
+      <div class="choices">
+        <div class="choice" data-act="start">${pic(looks.original)}Start from the original<small>The dragon as the game made it</small></div>
+        <div class="choice" data-act="start">${pic(looks[worn])}Copy of ${looks[worn].name}<small>What Stormfly wears now</small></div>
+      </div><div class="pill cancel" data-act="cancel">Cancel</div></div>`
+    : step === 2 ? `<div class="toast">Worn: Stormfly's design 2</div>` : "";
+
+  document.querySelectorAll("#story button").forEach(b => b.classList.toggle("on", +b.dataset.step === step));
+  document.getElementById("caption").textContent = [
+    "Journal → Stormfly → the new Designs tab under Saddles, Skins and Glow. Click a card to wear it: the dragon on the left changes at once, its skin with it.",
+    "New design asks where to start, then opens Dragon Studio on it: species and age are known, so no dragon browser.",
+    "Back to game returns here, not to the world: the new design is picked and worn, with its skin.",
+  ][step];
+}
+
+function go(s) {
+  step = s;
+  if (s === 0) { list = ["original", "ember", "racer", "moss"]; picked = worn = "ember"; }
+  if (s === 1) { list = ["original", "ember", "racer", "moss"]; picked = worn = "ember"; }
+  if (s === 2) { list = ["original", "fresh", "ember", "racer", "moss"]; picked = worn = "fresh"; }
+  render();
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-step],[data-pick],[data-act]");
+  if (!t) return;
+  if (t.dataset.step) return go(+t.dataset.step);
+  if (t.dataset.pick) { picked = t.dataset.pick; worn = picked; return render(); }
+  const act = t.dataset.act;
+  if (act === "new") go(1);
+  else if (act === "cancel") go(0);
+  else if (act === "start") go(2);
+  else if (act === "wear") { worn = picked; render(); }
+  else if (act === "edit") { document.getElementById("caption").textContent = "Edit in Studio opens Dragon Studio on this design; Back to game returns to this tab."; }
+});
+
+function fit() {
+  const s = Math.min(innerWidth / 1280, innerHeight * 0.9 / 800);
+  document.getElementById("stage").style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+addEventListener("resize", fit);
+fit();
+go(0);
+</script>
+</body>
+</html>
