@@ -12,15 +12,15 @@ namespace SoDMods.DragonStudio;
 
 /// <summary>
 /// Parts added onto the dragon (Shape > Parts). Shapes so far: a spike cut from the dragon's own mesh (its biggest
-/// tail spike). Dragged from the sidebar onto the dragon, a part sits on the skin under the mouse, its base on
-/// the surface (up = the skin's normal there), and on
+/// tail spike), a mushroom (<see cref="Mushroom"/>), and the ones the player makes. Dragged from the sidebar onto the
+/// dragon, a part sits on the skin under the mouse, its base on the surface (up = the skin's normal there), and on
 /// release it's attached to the bone that moves that bit of skin most, so it follows the animation (and grows with a
 /// control above it). Saved to the design's <c>parts.json</c> (<see cref="Design.PartsFile"/>): each part's
 /// shape, bone, and position / rotation / size relative to the bone.
 /// </summary>
 internal sealed class Parts
 {
-    private const float MinSize = 0.02f, MaxSize = 4f, SizePerNotch = 1.06f, MinLength = 0.2f, MaxLength = 6f;
+    private const float MinSize = 0.004f, MaxSize = 4f, SizePerNotch = 1.06f, MinLength = 0.2f, MaxLength = 6f;
     // Picking, in pixels at 600 high: a part this near the mouse is under it (thin and small ones are hard to hit),
     // and the hovered part stays hovered while the mouse is this near it.
     private const float NearPx = 6, StickPx = 10;
@@ -43,10 +43,14 @@ internal sealed class Parts
         public bool User;        // made in the studio (Add new part), not one of the mod's own
         public Island Island;    // one of the dragon's own spikes, taken out of its skin (not offered as a tile)
         public int Submesh = -1; // drawn with the dragon's own material for this submesh (-1: clay)
+        public Material Material; // drawn with this one instead (the mushroom's), with these colours to start with
+        public Color[] Colors;    // (null: a part starts with the body's), called this in Texture (null: as the body's)
+        public string[] Slots;
         public Quaternion RestFrame = Quaternion.identity; // its angle on the dragon at rest (root space): Keeps its angle
         public float Side;       // + on the dragon's right, - on its left, 0: either (Mirror: the other side's)
         public float Lift => -BaseY - Sink; // from the skin to the part's origin, along its up, of its size
-        public bool OwnLook => Bone != null || Submesh >= 0; // the dragon's materials, a glow over them when lit
+        public bool OwnLook => Bone != null || Submesh >= 0 || Material != null; // the dragon's materials or its own, a glow over them when lit
+        public bool Paintable => OwnLook && (Material == null || Material.HasProperty(ColorIds[0]));
     }
 
     private readonly Dictionary<string, PartShape> shapes = new();
@@ -82,8 +86,9 @@ internal sealed class Parts
         /// moving, sizing and removing one does the same to the other. Off: edited on its own (a twin it has stays,
         /// edited apart). On for parts dragged in from the shapes, off for the dragon's own spikes.</summary>
         public bool Mirroring;
-        /// <summary>Its own Skin, Pattern and Details colours (Texture > Parts); null: the body's. Only parts drawn with
-        /// the dragon's materials have them (<see cref="PartShape.OwnLook"/>).</summary>
+        /// <summary>Its own Skin, Pattern and Details colours (Texture > Parts); null: its shape's
+        /// (<see cref="PartShape.Colors"/>), else the body's. Only parts drawn with the dragon's shader have them
+        /// (<see cref="PartShape.Paintable"/>).</summary>
         public Color[] Colors;
         public Transform T => Go.transform;
     }
@@ -358,14 +363,15 @@ internal sealed class Parts
         Name(pet.transform);
         SkinnedMeshRenderer body = skins.OrderByDescending(s => s.sharedMesh.vertexCount).First();
         dragonMaterials = body.sharedMaterials;
+        shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         // From the mesh as shipped (the design's copy has the tail spikes taken out), at the dragon's size.
         if (SpikeFromSkin(BoneShape.SkinOf(prefab) ?? body, body.transform.lossyScale.x) is { } spike)
             shapes["spike"] = spike;
+        AddMushroom(body);
         AddIslandShapes();
         foreach (PartDefinition d in PartDefinitions.Load(species))
             AddBoneShape(d);
         layer = body.gameObject.layer;
-        shader = DevScene.FindShader("Legacy Shaders/Diffuse", "Diffuse", "Mobile/Diffuse", "Standard");
         loose = new GameObject("Loose parts").transform;
         loose.SetParent(pet.transform.parent, false);
         gizmo = new PartGizmo(pet.transform.parent, layer);
@@ -390,6 +396,9 @@ internal sealed class Parts
         if (loose != null)
             Object.Destroy(loose.gameObject);
         gizmo.Dispose();
+        foreach (PartShape k in shapes.Values)
+            if (k.Material != null)
+                Object.Destroy(k.Material);
         Object.Destroy(baked);
         Object.Destroy(bakedPart);
         foreach (PartShape shape in shapes.Values)
@@ -459,6 +468,18 @@ internal sealed class Parts
             Title = d.Name, Mesh = cut.Mesh, Bone = cut, BaseY = 0, TopY = cut.TopY, Sink = d.Sink * cut.RingRadius,
             NewSize = pet.lossyScale.x, BaseRadius = cut.RingRadius, Ours = true, User = true,
             Vertices = cut.Vertices, Triangles = cut.Triangles, RestFrame = cut.Frame, Side = cut.Side,
+        };
+    }
+
+    /// <summary>The mushroom, a twentieth of the dragon's biggest measure tall (a Nadder's: half a metre).</summary>
+    private void AddMushroom(SkinnedMeshRenderer body)
+    {
+        Vector3 size = (BoneShape.SkinOf(prefab) ?? body).sharedMesh.bounds.size;
+        shapes[Mushroom.Key] = new PartShape
+        {
+            Mesh = Mushroom.Mesh, BaseY = 0, TopY = Mushroom.Mesh.bounds.max.y, Sink = Mushroom.Sink, BaseRadius = Mushroom.CapRadius,
+            NewSize = 0.045f * Mathf.Max(size.x, size.y, size.z) * body.transform.lossyScale.x,
+            Material = Mushroom.Material(dragonMaterials, shader), Colors = Mushroom.Colors, Slots = Mushroom.Slots,
         };
     }
 
@@ -1097,20 +1118,30 @@ internal sealed class Parts
     private MaterialPropertyBlock block;
     private bool paintPress;
 
-    /// <summary>The selected part can have colours of its own (it's drawn with the dragon's materials, not clay).</summary>
-    public bool SelectedPaintable => selected is { Kind.OwnLook: true };
+    /// <summary>The selected part can have colours of its own (it's drawn with the dragon's shader, not clay).</summary>
+    public bool SelectedPaintable => selected is { Kind.Paintable: true };
 
-    /// <summary>The selected part's own colours (null: the body's).</summary>
-    public Color[] SelectedColors => selected?.Colors;
+    /// <summary>The selected part's colours: its own, else its shape's (a mushroom's); null: the body's.</summary>
+    public Color[] SelectedColors => selected?.Colors ?? selected?.Kind.Colors;
 
-    /// <summary>A slot's colour on the selected part (and its twin, if mirrored); its other slots start from the body's.</summary>
+    /// <summary>The selected part has been given colours of its own (they can be taken off again).</summary>
+    public bool SelectedPainted => selected?.Colors != null;
+
+    /// <summary>The selected part's shape comes with colours (a mushroom), so it never takes the body's.</summary>
+    public bool SelectedHasShapeColors => selected?.Kind.Colors != null;
+
+    /// <summary>What the selected part's three colours are called (null: as the body's).</summary>
+    public string[] SelectedSlots => selected?.Kind.Slots;
+
+    /// <summary>A slot's colour on the selected part (and its twin, if mirrored); its other slots start from its
+    /// shape's, or the body's.</summary>
     public void SetSelectedColor(int slot, Color color, Color[] body, bool save)
     {
         if (!SelectedPaintable)
             return;
         foreach (Part p in SelectedPair())
         {
-            p.Colors ??= (Color[])body.Clone();
+            p.Colors ??= (Color[])(p.Kind.Colors ?? body).Clone();
             p.Colors[slot] = color;
             ApplyColors(p);
         }
@@ -1118,7 +1149,7 @@ internal sealed class Parts
             Save();
     }
 
-    /// <summary>The selected part (and its twin) painted as the body again.</summary>
+    /// <summary>The selected part (and its twin) painted as the body again, or as its shape is (a mushroom).</summary>
     public void SelectedLikeBody()
     {
         foreach (Part p in SelectedPair())
@@ -1142,9 +1173,10 @@ internal sealed class Parts
     /// to them) still show through. None: the materials' own (the body's colours).</summary>
     private void ApplyColors(Part p)
     {
-        if (p.Renderer == null || !p.Kind.OwnLook)
+        if (p.Renderer == null || !p.Kind.Paintable)
             return;
-        if (p.Colors == null)
+        Color[] colors = p.Colors ?? p.Kind.Colors;
+        if (colors == null)
         {
             p.Renderer.SetPropertyBlock(null);
             return;
@@ -1152,7 +1184,7 @@ internal sealed class Parts
         block ??= new MaterialPropertyBlock();
         block.Clear();
         for (int i = 0; i < 3; i++)
-            block.SetColor(ColorIds[i], p.Colors[i]);
+            block.SetColor(ColorIds[i], colors[i]);
         p.Renderer.SetPropertyBlock(block);
     }
 
@@ -1221,9 +1253,10 @@ internal sealed class Parts
         MeshRenderer r = go.AddComponent<MeshRenderer>();
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.receiveShadows = false;
-        if (kind.Submesh >= 0 && dragonMaterials.Length > 0) // the dragon's own spike: its own material (painted with it)
+        if (kind.Material != null || kind.Submesh >= 0 && dragonMaterials.Length > 0)
         {
-            Material own = dragonMaterials[Mathf.Min(kind.Submesh, dragonMaterials.Length - 1)];
+            // The shape's material, or for the dragon's own spike the dragon's (painted with it).
+            Material own = kind.Material != null ? kind.Material : dragonMaterials[Mathf.Min(kind.Submesh, dragonMaterials.Length - 1)];
             p.Material ??= GlowMaterial();
             p.Plain = new[] { own };
             p.Glowing = p.Material != null ? new[] { own, p.Material } : p.Plain;
@@ -1409,6 +1442,8 @@ internal sealed class Parts
         }
         Transform t = p.T;
         Vector3 o = t.InverseTransformPoint(ray.origin), d = t.InverseTransformVector(ray.direction);
+        if (p.Rig == null && !kind.Mesh.bounds.IntersectRay(new Ray(o, d)))
+            return false; // nowhere near it: no need to try its triangles (a mushroom has a thousand)
         Vector3[] v = kind.Vertices;
         if (p.Renderer is SkinnedMeshRenderer skinned) // as posed now: baked in its own space (see HitSkin)
         {

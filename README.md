@@ -43,8 +43,8 @@ computer**: other players see your dragon as it always was, and nothing is sent 
   head), or **not at all** / **keeps its size**. A control inside it follows the same way its own dropdowns say: a
   foot set to scale with thickness gets bigger as the leg thickens. The sliders try it out and are put back on Done.
 - **Parts**: drag shapes from the library on the right onto the dragon (spikes cut from the Nadder's own mesh, so they
-  look like its own, and the parts you make). Move them over the skin with their arrows, make them longer or shorter
-  (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
+  look like its own, mushrooms, and the parts you make). Move them over the skin with their arrows, make them longer or
+  shorter (a wing or tail you made grows along its own bones), bigger or smaller, delete them. They sit on the body, not on
   the spikes already there. **Mirror left / right** gives the selected one a twin on the other side, edited with it: on
   for parts you drag in, off for the dragon's own spikes. Parts follow the animation and stay on the skin when you
   reshape the dragon (a thinner tail takes its spikes in with it).
@@ -64,8 +64,9 @@ computer**: other players see your dragon as it always was, and nothing is sent 
 - **Texture**: the Skin, Pattern and Details colours with the game's own palette, and your own PNG images for the
   Detail, Mask and Normal maps. Copies of the originals are written to the Textures folder to start from, and the
   dragon updates as soon as you save the image in your image editor. **Use default** goes back to the game's own.
-  The panel shows what you click: the **body** (all that), a **part** (its own colours, or the body's again with
-  **Same as the body**) or a **decal** (below); off the dragon, nothing. The decals to drag on are on the right. The
+  The panel shows what you click: the **body** (all that), a **part** (its **Size**, its own colours, or the body's
+  again with **Same as the body**; a mushroom has a **Cap**, **Spots** and **Stem** colour, and **Original colours**)
+  or a **decal** (below); off the dragon, nothing. The decals to drag on are on the right. The
   dragon holds still here, as in Shape.
 - **Decals**: drag a shape (spot, ring, stripes, star, scales, claws) or your own PNG onto the dragon and it's
   painted on the skin, where it lands. Drag it to move it; **Size** sizes it; **Turn** turns

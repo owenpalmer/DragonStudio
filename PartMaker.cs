@@ -453,7 +453,7 @@ internal sealed class PartMaker : IDisposable
         if (!Fitting || shape == null)
             return null;
         PartDefinition d = definition;
-        if (string.Equals(d.Name, "spike", StringComparison.OrdinalIgnoreCase))
+        if (new[] { "spike", Mushroom.Key }.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
             d.Name += " 2"; // the mod's own
         PartDefinitions.Save(species, d);
         Plugin.Log.LogInfo($"new part: \"{d.Name}\" saved (at {d.Bone}, cut {d.Cut:0.00}, sink {d.Sink:0.00})");

@@ -398,6 +398,20 @@ A shape (`PartShape`) is its mesh at size 1, where its base is, how far it sinks
   bake comes out at world size already. The bone editor's hover test used the unscaled bake with a scale-free matrix,
   so it tested a dragon a fifth the size inside the real one; both use the full matrix now.
 
+### The mushroom (`Mushroom.cs`)
+
+A shape made in code (no game art): a lathed stem, cap and gills, and raised spots laid on the cap (1085 vertices, 1750
+triangles; `HitsMesh` tries a part's box before its triangles because of it). The same left and right, so a twin is
+its exact mirror image. Its height is 0.045 of the body mesh's biggest measure (0.5 m on the Nadder).
+
+- **Its look** is a copy of the dragon's body material (`PartShape.Material`, made per `Parts`, freed with it), so it's
+  lit as the dragon is, with a detail and a mask map made in code: black is the cap, green the spots, blue the stem
+  and gills, which makes the shader's three tints its three colours. A dragon with no such material gets a plain one
+  with the colours painted in, and no palette.
+- `PartShape.Colors` are the colours a shape comes with: a part without its own uses them, never the body's. They
+  always go on through the property block. `PartShape.Slots` name them in Texture.
+- The mesh and maps are made once and shared by every dragon.
+
 ## The dragon's own spikes as parts (`SkinParts.cs`)
 
 The tail's spikes are taken out of the skin and put back as parts, so they're moved, sized, lengthened and removed

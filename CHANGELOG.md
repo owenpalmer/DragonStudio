@@ -12,6 +12,9 @@ Each version's section is its release notes on the Releases page.
 - The side panels fold away (the arrow on their inner edge, or Tab) when they're in the way, mode by mode.
 - **Decals**: shapes or your own PNGs dragged onto the dragon and painted on its skin; moved, sized, turned, faded,
   coloured.
+- **Mushrooms**: a new shape to drag onto the dragon, placed, sized and mirrored like a spike, its cap, spots and stem
+  coloured in Texture.
+- A part's **Size** slider is in Texture too, and parts can be made smaller than before.
 - The dragon holds still in Texture, as in Shape.
 - **The scene**: New Berk's round stone slab on grass, under a sky, in place of the grey squares.
 - **Animations** is now **Preview**; in a flight animation the floor drops a few metres, so the dragon flies over it.

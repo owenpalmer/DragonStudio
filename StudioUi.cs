@@ -568,8 +568,8 @@ internal sealed class StudioUi
             Edge.Right, depth: 10, layer: layer);
     }
 
-    /// <summary>The shapes to add, as tiles, three to a row: the mod's own (the spike), then the player's (cut at a bone
-    /// with New part), then New part itself. Press a shape and drag it onto the dragon.</summary>
+    /// <summary>The shapes to add, as tiles, three to a row: the mod's own (the spike, the mushroom), then the player's
+    /// (cut at a bone with New part), then New part itself. Press a shape and drag it onto the dragon.</summary>
     private IEnumerable<Node> ShapeTiles()
     {
         if (DevScene.Parts is not { } parts)
@@ -1111,9 +1111,11 @@ internal sealed class StudioUi
     private readonly Dictionary<string, Texture2D> iconOf = new(); // by shape key and mesh (made once per cut)
     private Texture2D IconFor(Parts parts, string key, bool user)
     {
-        if (!user)
-            return iconOf.TryGetValue(key, out Texture2D spike) ? spike : iconOf[key] = Keep(SpikeIcon(128));
+        if (!user && iconOf.TryGetValue(key, out Texture2D own))
+            return own;
         (Vector3[] v, int[] tri) = parts.ShapeMesh(key);
+        if (!user)
+            return iconOf[key] = Keep(key == Mushroom.Key ? MushroomIcon(128, v, tri) : SpikeIcon(128));
         string id = key + "#" + (v?.Length ?? 0) + "#" + (tri?.Length ?? 0);
         if (iconOf.TryGetValue(id, out Texture2D made))
             return made;
@@ -1266,10 +1268,18 @@ internal sealed class StudioUi
         return Icon(n, "Spike icon", new[] { new[] { tip, left, mid }, new[] { tip, mid, right } }, new[] { 1f, 0.6f });
     }
 
+    /// <summary>The mushroom in its own colours, from a little above, leaning as the spike does.</summary>
+    private static Texture2D MushroomIcon(int n, Vector3[] v, int[] tri)
+    {
+        Quaternion seen = Quaternion.Euler(0, 0, 10) * Quaternion.Euler(20, 0, 0);
+        return MeshIcon(n, "Mushroom icon", v.Select(p => seen * p).ToArray(), tri, Mushroom.FaceColors, standing: true);
+    }
+
     /// <summary>A part's mesh drawn like the spike's icon: seen along its thinnest direction (a wing's membrane face
     /// on), its longest across (the vertices' principal axes), each triangle shaded by how squarely it faces the eye,
-    /// nearest in front, outlined.</summary>
-    private static Texture2D MeshIcon(int n, string name, Vector3[] v, int[] tri)
+    /// nearest in front, outlined. In clay, or a colour per triangle (<paramref name="colors"/>).
+    /// <paramref name="standing"/>: seen from the front (+z) as it stands instead.</summary>
+    private static Texture2D MeshIcon(int n, string name, Vector3[] v, int[] tri, Color[] colors = null, bool standing = false)
     {
         Texture2D t = new(n, n, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
         Color32[] pixels = new Color32[n * n];
@@ -1309,6 +1319,8 @@ internal sealed class StudioUi
                 rest[i, j] -= l1 * across[i] * across[j];
         Vector3 up = Vector3.ProjectOnPlane(Dominant(rest, Vector3.ProjectOnPlane(new Vector3(0.3f, 0.9f, 0.2f), across)), across);
         up = up.sqrMagnitude > 1e-10f ? up.normalized : Vector3.Cross(across, Vector3.right).normalized;
+        if (standing)
+            (across, up) = (Vector3.right, Vector3.up);
         Vector3 eye = Vector3.Cross(across, up);
         Vector3[] q = v.Select(p => new Vector3(Vector3.Dot(p - mean, across), Vector3.Dot(p - mean, up), Vector3.Dot(p - mean, eye))).ToArray();
         Bounds b = new(q[0], Vector3.zero);
@@ -1319,6 +1331,7 @@ internal sealed class StudioUi
         Vector3 P(int i) => new(offset.x + (q[i].x - b.min.x) * k, offset.y + (q[i].y - b.min.y) * k, q[i].z);
         float[] depth = Enumerable.Repeat(float.MaxValue, n * n).ToArray();
         float[] shade = new float[n * n];
+        int[] shown = new int[n * n]; // the triangle there
         bool[] filled = new bool[n * n];
         for (int f = 0; f + 2 < tri.Length; f += 3)
         {
@@ -1345,6 +1358,7 @@ internal sealed class StudioUi
                         continue;
                     depth[at] = z;
                     shade[at] = 0.55f + 0.45f * facing;
+                    shown[at] = f / 3;
                     filled[at] = true;
                 }
         }
@@ -1356,7 +1370,7 @@ internal sealed class StudioUi
                 if (!filled[at])
                     continue;
                 bool rim = x == 0 || y == 0 || x == n - 1 || y == n - 1 || !filled[at - 1] || !filled[at + 1] || !filled[at - n] || !filled[at + n];
-                Color c = rim ? edge : face * shade[at];
+                Color c = rim ? edge : (colors != null ? colors[shown[at]] : face) * shade[at];
                 c.a = 1;
                 pixels[at] = c;
             }
@@ -1467,7 +1481,7 @@ internal sealed class StudioUi
         pickSub = Label(page, "PickSub", ScrollX, InsetTop - 42, ScrollWidth, 22, 15, "", Faint, lines: 1);
         Panel panel = paintPanel = BuildPanel(page, top: ClipTop - 50);
         AddSection(panel, "Colours", 208, BuildColours).When = ColoursShown;
-        AddSection(panel, "Part", 116, BuildPartPaint).When = () => TexPick == TexturePick.Part;
+        AddSection(panel, "Part", 152, BuildPartPaint).When = () => TexPick == TexturePick.Part;
         AddSection(panel, "Decal", 278, BuildDecal).When = () => TexPick == TexturePick.Decal;
         foreach (Map m in new[] { Map.Detail, Map.Mask, Map.Normal })
             AddSection(panel, m.ToString(), 154, s => BuildMap(s, m)).When = () => TexPick == TexturePick.Body;
@@ -1516,27 +1530,40 @@ internal sealed class StudioUi
     // ------------------------------------------------------------------ Texture > Parts
 
     private UILabel partPaintLabel;
+    private UISlider partPaintSize;
     private KAButton likeBody;
     private string partPaintShown;
 
     private void BuildPartPaint(Section s)
     {
         partPaintLabel = Label(s.Body, "Which", 0, -22, ScrollWidth - 16, 40, 16, "", Faint, lines: 2);
-        likeBody = Button(s.Body, "LikeBody", 0, -76, 220, 40, "Same as the body", 18, () => DevScene.Parts?.SelectedLikeBody(), scale: 0.72f);
+        // Its size here too, as a decal has (Shape's Size slider: the same value, the twin with it).
+        Label(s.Body, "SizeLabel", -96, -62, 70, 30, 16, "Size", Faint);
+        partPaintSize = Slider(s.Body, "Size", 30, -62, 170, v => EditParts(p => p.SetSelectedSize(Parts.SizeSliderMin * Mathf.Pow(Parts.SizeSliderMax / Parts.SizeSliderMin, v))));
+        likeBody = Button(s.Body, "LikeBody", 0, -110, 220, 40, "Same as the body", 18, () => DevScene.Parts?.SelectedLikeBody(), scale: 0.72f);
     }
 
     private void TickPartPaint()
     {
         Parts parts = DevScene.Parts;
         string text = parts is not { HasSelection: true } ? "Click a part on the dragon to give it its own colours"
-            : !parts.SelectedPaintable ? parts.SelectedName + ": a clay part, it has no paint"
-            : parts.SelectedColors == null ? parts.SelectedName + ": the body's colours" : parts.SelectedName + ": its own colours";
+            : !parts.SelectedPaintable ? parts.SelectedName + ": it has no paint"
+            : parts.SelectedPainted ? parts.SelectedName + ": its own colours"
+            : parts.SelectedName + (parts.SelectedHasShapeColors ? ": the colours it came with" : ": the body's colours");
         if (text != partPaintShown)
         {
             partPaintShown = text;
             Show(partPaintLabel, text);
+            if (likeBody.GetComponentInChildren<UILabel>(true) is { } back)
+                Show(back, parts is { SelectedHasShapeColors: true } ? "Original colours" : "Same as the body");
         }
-        bool can = parts is { SelectedPaintable: true } && parts.SelectedColors != null;
+        if (parts is { HasSelection: true } && !Input.GetMouseButton(0))
+        {
+            syncingSliders = true;
+            partPaintSize.value = Mathf.InverseLerp(Mathf.Log(Parts.SizeSliderMin), Mathf.Log(Parts.SizeSliderMax), Mathf.Log(Mathf.Max(parts.SelectedSize, 1e-4f)));
+            syncingSliders = false;
+        }
+        bool can = parts is { SelectedPaintable: true, SelectedPainted: true };
         if ((likeBody.GetState() == KAUIState.DISABLED) == can)
             likeBody.SetDisabled(!can);
     }
@@ -2019,8 +2046,10 @@ internal sealed class StudioUi
             for (int i = 1; i < 3; i++)
                 slotButtons[i].gameObject.SetActive(!one);
             slotButtons[0].transform.localPosition = new Vector3(one ? 0 : -84, slotButtons[0].transform.localPosition.y, 0);
-            if (slotButtons[0].GetComponentInChildren<UILabel>(true) is { } first)
-                Show(first, one ? "Colour" : Painter.Slots[0]);
+            string[] names = one ? new[] { "Colour" } : (TexPick == TexturePick.Part ? DevScene.Parts?.SelectedSlots : null) ?? Painter.Slots;
+            for (int i = 0; i < names.Length; i++) // a mushroom's: Cap, Spots, Stem
+                if (slotButtons[i].GetComponentInChildren<UILabel>(true) is { } called)
+                    Show(called, names[i]);
             markerPlaced = false;
         }
         for (int i = 0; i < 3; i++)
