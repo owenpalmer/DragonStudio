@@ -18,7 +18,7 @@ namespace SoDMods.DragonStudio;
 [BepInDependency("sodmods.sodui")] // SodUi lays out the top bar
 public class Plugin : BaseUnityPlugin
 {
-    public const string Guid = "sodmods.dragonstudio", Name = "Dragon Studio", Version = "0.1.0";
+    public const string Guid = "sodmods.dragonstudio", Name = "Dragon Studio", Version = "0.2.0";
     internal static readonly Harmony Harmony = new(Guid);
     private static ManualLogSource log;
     internal static Plugin Instance; // the installed build's, from Awake (BepInEx registers it only after Awake)

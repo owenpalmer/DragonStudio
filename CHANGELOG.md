@@ -2,7 +2,7 @@
 
 Each version's section is its release notes on the Releases page.
 
-## Unreleased
+## 0.2.0
 
 - **My Designs** (top bar: Designs): every design you made, for any dragon, with its picture; rename, edit, wear in
   game (one per dragon model), duplicate, delete. **New design** picks the dragon in the dragon browser.
@@ -22,6 +22,9 @@ Each version's section is its release notes on the Releases page.
   (the Settings window's look) playing it, with **Copy image to clipboard** to paste it in Discord.
 - Animations always loop (the Loop switch is gone).
 - Decals follow the mouse smoothly (painted on the graphics card); the wheel zooms over them too.
+
+Install: put **both** `DragonStudio.dll` and `SodUi.dll` (below; new since 0.1.0, the studio doesn't load without it)
+into `BepInEx/plugins/`. Details in the README.
 
 ## 0.1.0
 
