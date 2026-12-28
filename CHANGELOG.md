@@ -2,13 +2,16 @@
 
 Each version's section is its release notes on the Releases page.
 
-## Unreleased
+## 0.3.0
 
 - **Designs tab** on your dragon's page in the journal, under Saddles, Skins and Glow: New design, Original and your
   designs for that dragon; click one and the dragon wears it. **Each dragon wears its own**: two Nadders can look
   different. **Edit in Studio** and **New design** open the studio; **Back to game** comes back to the tab. It replaces
   the journal's Studio button, and picking what's worn in **My Designs**.
 - A design worn by a whole model before is still worn by each of those dragons.
+- Switching designs no longer stalls the game for a moment.
+
+Install: put **both** `DragonStudio.dll` and `SodUi.dll` (below) into `BepInEx/plugins/`. Details in the README.
 
 ## 0.2.0
 
